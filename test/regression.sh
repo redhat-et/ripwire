@@ -705,6 +705,7 @@ for _g in \
     goreceiverparamscheck \
     goscopecheck \
     gpuaffectedcheck \
+    gpunameboundcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
     graphquerydoccheck \

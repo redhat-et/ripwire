@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# gpunameboundcheck.sh — METAL-NAMEBOUND (AUDIT-1227 finding M1, work-list row 3; CUDA driver-API twin).
+#
+#   test/gpunameboundcheck.sh [BIN]
+#   RIPWIRE_BIN=asan/ripwire test/gpunameboundcheck.sh
+#
+# THE FAILURE THIS PINS (measured 2026-12-29 on 0.7.3-dev.20+g9732d8ddd): a GPU entry point a host loads BY NAME STRING
+# (Swift `library.makeFunction(name: "blurKernel")`, ObjC `[library newFunctionWithName:@"sceneFragment"]`, CUDA driver API
+# `cuModuleGetFunction(&fn, mod, "addKernel")`) has no call edge, so `--safe-delete=blurKernel` answered `uses="0"
+# risk="none-found"`, byte for byte the answer of `unusedKernel`, which nothing names. Now --callers, --uses and --safe-delete
+# carry name_bound="1" for an entry point (the test --affected's name_bound= uses), and --uses / --safe-delete count each string
+# literal whose WHOLE text is the name, in an indexed file, as a use (role="string" rows); --callers' count does not move.
+#
+# Fixture test/gpunameboundfix/ (written for this gate): Shaders/*.metal (kernel, vertex, fragment entry points; helperTone, a
+# plain function), App/Renderer.swift (the Swift host, plus a literal that only CONTAINS a name, a sentence that holds one, a
+# name in a comment, and the non-entry helper's name as a string), App/ObjCRenderer.m (the ObjC host), cuda/kernels.cu (three
+# kernels: one loaded by the driver API only, one named nowhere indexed, one launched by <<<>>> AND named), host/driver.cpp
+# (cuModuleGetFunction), py/load.py (a single-quoted literal), tools/launch.hip (unindexed: .hip is unsupported-ext; it names
+# orphanKernel, which therefore stays none-found).
+#
+# Exit 0 = ALL PASS, non-zero = SOME FAILED.
+
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+FIX="$ROOT/test/gpunameboundfix"
+TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+fail=0
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
+
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+[ -d "$FIX" ] || { echo "no fixture at $FIX"; exit 2; }
+echo "gpunameboundcheck: BIN=$BIN  FIX=$FIX"
+
+rw(){ "$BIN" "$FIX" --no-cache "$@" 2>/dev/null; }
+check(){ local y=$1 n=$2; shift 2; if "$@"; then ok "$y"; else no "$n"; fi; }
+has(){ grep -q -- "$1" "$2"; }
+lacks(){ [ -s "$2" ] && ! grep -q -- "$1" "$2"; }   # a negative verdict needs a document to read: an empty one proves nothing
+attr(){ sed -n "s/.*<$1 [^>]*$2=\"\([^\"]*\)\".*/\1/p" | head -1; }   # attr ROOTTAG NAME < doc
+# srow FILE LINE DOC: a role="string" use row at FILE:LINE (the file-grouped <f p=><u role= l=> form, l= may list several lines)
+srow(){ grep -Eq "<f p=\"$1\"><u role=\"string\" l=\"([0-9]+,)*$2(,[0-9]+)*\"" "$3"; }
+# nstring DOC: how many role="string" LINES the document lists (each l= value is a comma list)
+nstring(){ grep -oE '<u role="string" l="[0-9,]+"' "$1" | sed 's/.*l="//; s/"//' | tr ',' '\n' | grep -c . ; }
+mcp_text(){
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' "$1" \
+        | "$BIN" --mcp 2>/dev/null | tail -1 | python3 -c '
+import sys, json
+r = json.load(sys.stdin)
+print("__ERROR__:" + r["error"].get("message","") if "error" in r else r["result"]["content"][0]["text"])
+'
+}
+
+# ── A) a string-loaded entry point: name_bound=1, a role="string" use at the host line, risk not none-found ─────────────────
+# spec: SYMBOL|FILE:LINE[ FILE:LINE…]  (every exact-name literal of SYMBOL in an indexed file)
+for spec in "blurKernel|App/Renderer.swift:14" "sceneVertex|App/Renderer.swift:13" "sceneFragment|App/ObjCRenderer.m:9" \
+            "addKernel|host/driver.cpp:7 py/load.py:5"; do
+    s="${spec%%|*}"; sites="${spec#*|}"; want=0
+    for site in $sites; do   # premise: the fixture line really holds the quoted name
+        f="${site%%:*}"; l="${site##*:}"; want=$(( want + 1 ))
+        if sed -n "${l}p" "$FIX/$f" | grep -qE "[\"']$s[\"']"; then ok "A: premise $f:$l holds the literal \"$s\""
+        else no "A: premise $f:$l does not hold \"$s\" (fixture moved?)"; fi
+    done
+    rw --uses="$s" --legend=full >"$TMP/u"
+    nb="$( attr uses name_bound <"$TMP/u" )"
+    check "A: --uses=$s name_bound=1" "A: --uses=$s name_bound=${nb:-absent}, want 1" [ "$nb" = "1" ]
+    for site in $sites; do
+        f="${site%%:*}"; l="${site##*:}"
+        check "A: --uses=$s lists role=\"string\" at $f:$l" "A: --uses=$s has no role=\"string\" row at $f:$l" srow "$f" "$l" "$TMP/u"
+    done
+    n="$( nstring "$TMP/u" )"
+    check "A: --uses=$s string rows=$n (every literal, nothing else)" "A: --uses=$s string rows=$n, want $want" [ "$n" = "$want" ]
+    c="$( attr uses count <"$TMP/u" )"
+    check "A: --uses=$s count=$c counts them" "A: --uses=$s count=${c:-?}, want >= $want" [ "${c:-0}" -ge "$want" ]
+    check "A: --uses=$s legend defines name_bound= and role=\"string\"" "A: --uses=$s full legend lacks a clause" \
+          eval 'has "name_bound=1:" "$TMP/u" && has "role=\\\"string\\\": a string literal" "$TMP/u"'
+    rw --uses="$s" --legend=compact >"$TMP/uc"
+    check "A: --uses=$s compact legend defines name_bound= and role=string" "A: --uses=$s compact legend lacks a reading" \
+          eval 'has "name_bound=1:" "$TMP/uc" && has "<u role=string>" "$TMP/uc"'
+    rw --safe-delete="$s" --legend=full >"$TMP/sd"
+    risk="$( attr safe-delete risk <"$TMP/sd" )"; nb="$( attr safe-delete name_bound <"$TMP/sd" )"; u="$( attr safe-delete uses <"$TMP/sd" )"
+    check "A: --safe-delete=$s risk=$risk (not none-found)" "A: --safe-delete=$s risk=${risk:-?}, want uses-exist" [ "$risk" = "uses-exist" ]
+    check "A: --safe-delete=$s name_bound=1 uses=$u" "A: --safe-delete=$s name_bound=${nb:-absent} uses=${u:-?}, want 1 and >= $want" \
+          eval '[ "$nb" = "1" ] && [ "${u:-0}" -ge "$want" ]'
+    check "A: --safe-delete=$s legend defines name_bound= and the uses= clause" "A: --safe-delete=$s legend lacks a clause" \
+          eval 'has "name_bound=1:" "$TMP/sd" && has "uses= counts the string literals" "$TMP/sd"'
+    rw --safe-delete="$s" --legend=compact >"$TMP/sdc"
+    check "A: --safe-delete=$s compact legend defines name_bound=" "A: --safe-delete=$s compact legend lacks name_bound=" has "name_bound=1:" "$TMP/sdc"
+    rw --callers="$s" --legend=full >"$TMP/c"
+    nb="$( attr callers name_bound <"$TMP/c" )"; c="$( attr callers count <"$TMP/c" )"
+    check "A: --callers=$s name_bound=1 count=$c (no edge added)" "A: --callers=$s name_bound=${nb:-absent} count=${c:-?}, want 1 and 0" \
+          eval '[ "$nb" = "1" ] && [ "$c" = "0" ]'
+    check "A: --callers=$s legend defines name_bound=" "A: --callers=$s legend lacks name_bound=" has "name_bound=1:" "$TMP/c"
+    rw --callers="$s" --legend=compact >"$TMP/cc"
+    check "A: --callers=$s compact legend defines name_bound=" "A: --callers=$s compact legend lacks name_bound=" has "name_bound=1:" "$TMP/cc"
+done
+
+# ── B) an entry point launched by <<<>>> AND named by a string: --callers keeps its proven count, --uses adds the literal ──────
+rw --callers=launchedKernel >"$TMP/lc"
+c="$( attr callers count <"$TMP/lc" )"; nb="$( attr callers name_bound <"$TMP/lc" )"
+check "B: --callers=launchedKernel count=$c name_bound=$nb (the <<<>>> edge, nothing more)" \
+      "B: --callers=launchedKernel count=${c:-?} name_bound=${nb:-absent}, want 1 and 1" eval '[ "$c" = "1" ] && [ "$nb" = "1" ]'
+rw --uses=launchedKernel >"$TMP/lu"
+check "B: --uses=launchedKernel role=\"string\" at host/driver.cpp:8" "B: --uses=launchedKernel lacks the driver literal" srow host/driver.cpp 8 "$TMP/lu"
+check "B: --uses=launchedKernel keeps its call row" "B: --uses=launchedKernel lost its call row" has 'role="call"' "$TMP/lu"
+
+# ── C) an entry point nobody names in an indexed file: verdict unchanged, plus name_bound=1 ──────────────────────────────────
+# unusedKernel: named only inside a comment (App/Renderer.swift:17); orphanKernel: named only in tools/launch.hip (unindexed)
+check "C: premise — a comment holds \"unusedKernel\"" "C: premise — no comment names unusedKernel (fixture moved?)" \
+      eval 'sed -n 17p "$FIX/App/Renderer.swift" | grep -q "// .*\"unusedKernel\""'
+check "C: premise — tools/launch.hip holds \"orphanKernel\"" "C: premise — launch.hip lost the literal" grep -q '"orphanKernel"' "$FIX/tools/launch.hip"
+rw --skipped >"$TMP/sk"
+check "C: premise — tools/launch.hip is not indexed (unsupported-ext)" "C: premise — launch.hip is indexed now; arm C2 tests nothing" \
+      grep -q 'p="tools/launch.hip" why="unsupported-ext"' "$TMP/sk"
+for s in unusedKernel orphanKernel; do
+    rw --safe-delete="$s" >"$TMP/sd"
+    risk="$( attr safe-delete risk <"$TMP/sd" )"; nb="$( attr safe-delete name_bound <"$TMP/sd" )"; u="$( attr safe-delete uses <"$TMP/sd" )"
+    check "C: --safe-delete=$s risk=$risk uses=$u name_bound=$nb (no literal counted; a host outside the tree may load it)" \
+          "C: --safe-delete=$s risk=${risk:-?} uses=${u:-?} name_bound=${nb:-absent}, want none-found 0 1" \
+          eval '[ "$risk" = "none-found" ] && [ "$u" = "0" ] && [ "$nb" = "1" ]'
+    rw --uses="$s" >"$TMP/u"
+    check "C: --uses=$s lists no role=\"string\" row" "C: --uses=$s counted a comment or an unindexed literal" lacks 'role="string"' "$TMP/u"
+done
+
+# ── D) a NON-entry function whose name is a string: unchanged, no name_bound, no string row ─────────────────────────────────
+check "D: premise — App/Renderer.swift holds \"helperTone\"" "D: premise lost" grep -q '"helperTone"' "$FIX/App/Renderer.swift"
+for v in uses safe-delete callers; do
+    rw --"$v"=helperTone >"$TMP/d"
+    check "D: --$v=helperTone carries no name_bound" "D: --$v=helperTone carries name_bound or answered nothing" lacks 'name_bound' "$TMP/d"
+    check "D: --$v=helperTone lists no role=\"string\" row" "D: --$v=helperTone counted a non-entry string" lacks 'role="string"' "$TMP/d"
+done
+
+# ── E) a literal that only CONTAINS the name is not counted ───────────────────────────────────────────────────────────────
+check "E: premise — Renderer.swift:15 holds \"blurKernelV2\", :16 a sentence naming blurKernel" "E: premise lost" \
+      eval 'sed -n 15p "$FIX/App/Renderer.swift" | grep -q "\"blurKernelV2\"" && sed -n 16p "$FIX/App/Renderer.swift" | grep -q "\"use blurKernel here\""'
+rw --uses=blurKernel >"$TMP/u"
+for l in 15 16; do
+    check "E: --uses=blurKernel has no row at App/Renderer.swift:$l" "E: --uses=blurKernel counted the line-$l literal (substring match)" \
+          eval '[ -s "$TMP/u" ] && ! srow App/Renderer.swift '"$l"' "$TMP/u"'
+done
+
+# ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
+for s in blurKernel addKernel; do
+    mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$FIX"'","symbol":"'"$s"'","legend":"full"}}}' >"$TMP/m"
+    rw --uses="$s" --legend=full >"$TMP/u"
+    nb="$( attr uses name_bound <"$TMP/m" )"
+    check "F: MCP uses $s name_bound=1" "F: MCP uses $s name_bound=${nb:-absent}" [ "$nb" = "1" ]
+    grep -oE '<f p="[^"]*"><u role="string" l="[0-9,]+"' "$TMP/m" | sort >"$TMP/ms"
+    grep -oE '<f p="[^"]*"><u role="string" l="[0-9,]+"' "$TMP/u" | sort >"$TMP/cs"
+    n="$( grep -c . "$TMP/cs" )"
+    check "F: MCP uses $s string rows == CLI's ($n)" "F: MCP uses $s string rows differ from the CLI's (or none)" \
+          eval '[ "$n" -ge 1 ] && cmp -s "$TMP/ms" "$TMP/cs"'
+    check "F: MCP uses $s legend defines name_bound=" "F: MCP uses $s legend lacks name_bound=" has "name_bound=1:" "$TMP/m"
+done
+
+[ "$fail" -eq 0 ] && echo "gpunameboundcheck: ALL PASS" || echo "gpunameboundcheck: SOME FAILED"
+exit "$fail"
