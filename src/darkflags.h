@@ -1351,6 +1351,10 @@ struct ShellCallGraph
     std::vector<Call>        sources;              // `source FILE` / `. FILE`: a file the scan does not read may call any
                                                    // function here (#1082). Beside dynamicCalls, never in it: #1015's spans
                                                    // are certified against dynamicCalls alone
+    std::vector<Call>        computedNames;        // a command-position `$( … )`: the command NAME is computed, so any
+                                                   // function may run here (#1082). New-rule-only, like `sources`: entry
+                                                   // evidence for the call-aware shadow rule, never dynamicCalls — that
+                                                   // channel is what #1015's certified spans are keyed on
     bool                     hasUntrackedBody = false;   // a body the call graph cannot name (`f() ( … )`, `f() (( … ))`):
                                                          // its writes look top-level, so the rule cannot trust them
 };
@@ -1385,6 +1389,8 @@ struct ShellScan
         bool          isDeclKeep = false;    // a bare NAME keeps its inherited value (readonly, -x, -g, top-level declare)
         bool          isDeclGlobal = false;  // declare -g / typeset -g: the write is the global's, whatever the function made local
         char          optArg = 0;            // the option letter whose argument the next word is (read -p, mapfile -d, …)
+        char          wrapper = 0;           // `builtin` / `command` at command position: 'b' / 'c', upper-cased once a
+                                             // -v / -V makes it a lookup (which runs nothing); 0 when none is due (#1163)
         std::uint8_t  wordsLeft = 0;         // getopts: optstring to skip before the name
         std::vector<Pending>     pending;    // this command's writes, until it ends
         std::vector<std::size_t> childWrites;   // a subshell frame: fh.writes indices committed inside it
@@ -1657,9 +1663,16 @@ inline void shellHeadOrCall( std::string_view line, std::size_t at, const ShellW
     {
         // `source FILE` / `. FILE` runs a file this scan never reads, and that file may call any function here (#1082).
         // Recorded BESIDE dynamicCalls, never in it: #1015's spans are certified against dynamicCalls alone, and a
-        // source position there would move them. A function named `source` is not special-cased: the word is always a
-        // source to this rule, which can only keep a read, never drop one.
+        // source position there would move them.
         st.callGraph.sources.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
+        // The word is ALSO the ordinary call candidate: Bash runs a user function named `source` in place of the
+        // builtin, so the record is truthful, and without it shellFollowedFunctions sees a mention with no call to
+        // explain it and refuses to follow the function — which un-drops a #1015 read the merge-base hid (#1163 review).
+        // With no such definition the record is inert, and a `.` word is no plain name (no `.` function is followable).
+        if( shellIsPlainName( w.word ) )
+        {
+            st.callGraph.calls.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
+        }
     }
     else if( !st.isFunctionName && shellIsPlainName( w.word ) && w.word != "eval" )
     {
@@ -1669,6 +1682,45 @@ inline void shellHeadOrCall( std::string_view line, std::size_t at, const ShellW
     {
         st.callGraph.dynamicCalls.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
     }
+}
+
+// Arm the wrapper state when a `builtin` / `command` word starts a command (#1163 review): the next non-option word is
+// the command it wraps. A named helper, not an inline branch, so shellCommandWord's own decision count does not move.
+inline void shellNoteWrapper( const ShellWord& w, ShellScan::Frame& f )
+{
+    if( w.word == "builtin" || w.word == "command" )
+    {
+        f.wrapper = w.word == "builtin" ? 'b' : 'c';
+    }
+}
+
+// A word offered to an armed `builtin` / `command` wrapper (#1163 review): skip its option words, upper-case the state
+// on a -v / -V (a lookup runs nothing, so it is never a site), and record a wrapped `source` / `.` at the word's OWN
+// position and enclosing function. No call record: both wrappers run the builtin, so no user function shadows it here.
+inline void shellWrapperWord( const ShellWord& w, std::size_t at, std::uint32_t lineNo, ShellScan& st )
+{
+    ShellScan::Frame& f = st.frames.back();
+    if( f.wrapper == 0 )
+    {
+        return;
+    }
+    if( w.isAssign )
+    {
+        return;   // `command X=1 cmd`: the prefix assignment only reaches the command still to come
+    }
+    if( w.word.size() > 1 && w.word.front() == '-' )
+    {
+        if( w.word.find( 'v' ) != std::string_view::npos || w.word.find( 'V' ) != std::string_view::npos )
+        {
+            f.wrapper = char( std::toupper( static_cast<unsigned char>( f.wrapper ) ) );
+        }
+        return;   // an option word: the command word is still to come
+    }
+    if( !std::isupper( static_cast<unsigned char>( f.wrapper ) ) && ( w.word == "source" || w.word == "." ) )
+    {
+        st.callGraph.sources.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
+    }
+    f.wrapper = 0;
 }
 
 // The COMMAND word of a simple command: a test opens a test context, a keyword opens its argument list, a group or
@@ -1688,6 +1740,7 @@ inline void shellCommandWord( std::string_view line, std::size_t at, const Shell
         return;   // reserved words: a command still follows
     }
     shellHeadOrCall( line, at, w, lineNo, st );
+    shellNoteWrapper( w, f );
     f.isTest    = w.word == "[" || w.word == "[[" || w.word == "test";
     f.isDblTest = w.word == "[[";
     f.isCmdPos  = std::find( std::begin( kShellReservedWords ), std::end( kShellReservedWords ), w.word ) != std::end( kShellReservedWords );
@@ -1939,6 +1992,7 @@ inline void shellWordAt( std::string_view line, std::size_t at, std::uint32_t li
         return;   // `X=v >/dev/null`: the file a redirection names; X=v is still an assignment-only command
     }
     const ShellWord w = shellWordShape( line, at, lineNo, st );
+    shellWrapperWord( w, at, lineNo, st );   // a word due to an armed `builtin` / `command` (#1163 review)
     if( f.kw == ShellScan::Kw::Shopt )
     {
         shellShoptWord( w, f, st );
@@ -2118,7 +2172,7 @@ inline bool shellSeparator( char c, std::size_t col, std::uint32_t lineNo, Shell
         return false;   // `[[ -n $A && -z $B ]]`: one test
     }
     shellEndCommand( st, f, fh, lineNo, col, sep );
-    f.isCmdPos = true;  f.isTest = false;  f.kw = ShellScan::Kw::None;  f.optArg = 0;
+    f.isCmdPos = true;  f.isTest = false;  f.kw = ShellScan::Kw::None;  f.optArg = 0;  f.wrapper = 0;
     return false;
 }
 
@@ -2134,7 +2188,7 @@ inline void shellLineStart( std::uint32_t lineNo, ShellScan& st, FileHarvest& fh
         f.atWordStart = true;
         if( !f.isDblTest )
         {
-            f.isCmdPos = true;  f.isTest = false;  f.kw = ShellScan::Kw::None;  f.optArg = 0;
+            f.isCmdPos = true;  f.isTest = false;  f.kw = ShellScan::Kw::None;  f.optArg = 0;  f.wrapper = 0;
         }
     }
     st.isContinued = false;
@@ -2194,7 +2248,7 @@ inline bool shellIsSignatureParen( const ShellScan& st, ShellParen kind, std::st
 
 // Push the frame whatever opens at `i` needs (shellParenAt). Returns the index of its last opening byte, or npos when
 // nothing opens here. `((` is arithmetic (`<<` a shift, words assignments); one `(` is a child shell.
-inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellScan& st )
+inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, std::uint32_t lineNo, ShellScan& st )
 {
     ShellScan::Frame& f    = st.frames.back();
     const ShellParen  kind = shellParenAt( f, line, i );
@@ -2218,6 +2272,11 @@ inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellSc
         {
             f.pending.clear();
             f.isCmdPos = false;
+            // The command NAME is computed, so whichever function the substitution prints may run here (#1082). Entry
+            // evidence only, and in the new-rule-only channel: a dynamicCalls record would move #1015's certified
+            // spans — the hazard that keeps the `source` record beside that channel (#1163 review, finding 2).
+            st.callGraph.computedNames.push_back( ShellCallGraph::Call{ line.substr( i, std::min<std::size_t>( 2, line.size() - i ) ), lineNo,
+                                                                       std::uint32_t( i ), st.function() } );
         }
     }
     f.atWordStart = false;
@@ -2385,7 +2444,7 @@ inline void harvestShellLine( std::string_view line, std::uint32_t lineNo, FileH
             if( c == '\'' ) { st.isInSingle = false; }
             continue;
         }
-        if( const std::size_t opened = shellOpenFrame( line, i, st ); opened != std::string_view::npos )
+        if( const std::size_t opened = shellOpenFrame( line, i, lineNo, st ); opened != std::string_view::npos )
         {
             ShellScan::Frame& inner = st.frames.back();
             inner.cmd.writesFrom = fh.writes.size();   // the new frame's first command starts here
@@ -2866,10 +2925,12 @@ inline void shellWidenForDynamicCalls( const ShellScan& shell, std::vector<Shell
 // inside a followed caller contributes that caller's entry, and a call inside a function the rule does not follow
 // makes the callee's entry UNKNOWN ({0,0}, before every read) — the same silence as before #1082, because "not called"
 // is not provable there. A function with no call in the file keeps the infinite entry, which is the fix: it never ran,
-// so its write cannot shadow a later top-level read. A command the scan cannot name (`eval`, `"$1"`, `source FILE`)
-// may run any followed function at its own position — or at the entry of the followed function it sits in — so it
-// widens every entry to that position, as shellWidenForDynamicCalls widens #1015's spans. Edges carry no weight, so
-// sources are applied in position order and each function settles once; no recursion, no fixpoint loop.
+// so its write cannot shadow a later top-level read. A command the scan cannot name (`eval`, `"$1"`), a `source FILE`,
+// or a command-position `$( … )` whose substitution computes the NAME may run any followed function at its own
+// position — or at the entry of the followed function it sits in — so it widens every entry to that position, as
+// shellWidenForDynamicCalls widens #1015's spans. The last two live in their own vectors (sources, computedNames) and
+// never in dynamicCalls, so #1015's certified spans stay where they were. Edges carry no weight, so sources are
+// applied in position order and each function settles once; no recursion, no fixpoint loop.
 struct ShellEntrySource
 {
     std::pair<std::uint32_t, std::uint32_t> at;
@@ -2947,8 +3008,9 @@ inline std::vector<std::pair<std::uint32_t, std::uint32_t>> shellMinEntry( const
         return edges.isFollowed[ c.function ] != 0 ? entry[ c.function ] : kUnknown;
     };
     Pos reach = kInfinite;
-    for( const ShellCallGraph::Call& c : shell.callGraph.dynamicCalls ) { reach = std::min( reach, posOf( c ) ); }
-    for( const ShellCallGraph::Call& c : shell.callGraph.sources )      { reach = std::min( reach, posOf( c ) ); }
+    for( const ShellCallGraph::Call& c : shell.callGraph.dynamicCalls )   { reach = std::min( reach, posOf( c ) ); }
+    for( const ShellCallGraph::Call& c : shell.callGraph.sources )        { reach = std::min( reach, posOf( c ) ); }
+    for( const ShellCallGraph::Call& c : shell.callGraph.computedNames )  { reach = std::min( reach, posOf( c ) ); }
     if( reach != kInfinite )
     {
         for( Pos& p : entry ) { p = std::min( p, reach ); }
