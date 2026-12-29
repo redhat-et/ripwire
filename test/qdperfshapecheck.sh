@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # qdperfshapecheck.sh — --quality-delta's perf-shape kind (the fifteenth): a HINT row for a shape the change added inside a
-# symbol it wrote. One rule today, deprecated-call. (src/perfshape.h, quality.h perfShapeCountsBySym / appendPerfShapeRows)
+# symbol it wrote. One rule today, deprecated-call. (src/perfshape.h, quality.h perfShapeCountsBySym, qdkind_perfshape.h)
 #
 #   test/qdperfshapecheck.sh
 #   RIPWIRE_BIN=asan/ripwire test/qdperfshapecheck.sh

@@ -1,7 +1,7 @@
 // perfshape.h — the text predicates behind --quality-delta's `perf-shape` kind (the fifteenth).
 //
 // perf-shape is a HINT kind: a row says the change added a shape that costs at run time or at upgrade time, inside a
-// symbol the change touched. It never gates and is never a verdict (quality.h appendPerfShapeRows). Each row names its
+// symbol the change touched. It never gates and is never a verdict (qdkind_perfshape.h perfshape_kind::judge). Each row names its
 // rule in rule=. The rules are principles with per-language shape tables, not a C++ rule with ports:
 //
 //   deprecated-call — a call the change ADDED to an in-repo symbol whose own declaration is marked deprecated.
