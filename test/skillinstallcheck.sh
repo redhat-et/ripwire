@@ -637,6 +637,14 @@ else
     { [ "$uoBefore" -eq "$shipped" ] && [ "$uoAfter" -eq 0 ] && [ ! -e "$UO/home/.config/opencode/skills/.ripwire-manifest-v1" ]; } \
         && ok "(U) the documented uninstall removes the $shipped skills --opencode installed, and their manifest" \
         || no "(U) opencode skills: $uoBefore installed, $uoAfter left after the documented uninstall (want $shipped then 0)"
+    # CodeRabbit #1167: a relative XDG_CONFIG_HOME is refused by the installer (J), so the uninstall must not walk it either
+    UR="$TMP/uninstall-relxdg"; mkdir -p "$UR/home" "$UR/relxdg/opencode/skills" "$UR/target"
+    ln -s "$UR/target" "$UR/relxdg/opencode/skills/ripwire-user"
+    ( cd "$UR" && env -u AGENTS_HOME -u CODEX_HOME -u HERMES_HOME -u CLAUDE_CONFIG_DIR HOME="$UR/home" XDG_CONFIG_HOME=relxdg sh -c "$UNINSTALL" ) >"$UR.out" 2>&1
+    urRc=$?
+    { [ "$urRc" -eq 0 ] && [ -L "$UR/relxdg/opencode/skills/ripwire-user" ]; } \
+        && ok "(U) a relative XDG_CONFIG_HOME is skipped: the uninstall deletes nothing under ./relxdg (the installer refuses it too)" \
+        || no "(U) relative XDG_CONFIG_HOME: rc=$urRc, ./relxdg/opencode/skills/ripwire-user $( [ -L "$UR/relxdg/opencode/skills/ripwire-user" ] && echo kept || echo DELETED )"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
