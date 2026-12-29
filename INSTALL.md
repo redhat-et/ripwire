@@ -155,7 +155,7 @@ sessions as a control arm by default, and those get no primer.
 ### MCP server (optional)
 
 The CLI is the cheaper interface; the MCP server is a second way in. `ripwire wrap <agent>` prints the exact
-configuration for `claude`, `codex`, `cursor`, `gemini`, `windsurf`, `opencode`, `hermes` or `openclaw`, plus
+configuration for `claude`, `codex`, `cursor`, `gemini`, `windsurf`, `zed`, `opencode`, `hermes` or `openclaw`, plus
 a short block to paste into that agent's rules file. For Claude Code, `ripwire wrap claude` prints:
 
 ```bash
@@ -165,6 +165,35 @@ claude mcp add ripwire -- ripwire --mcp --mcp-tools=no-edit
 `--mcp-tools=no-edit` leaves out the three edit twins (Claude Code edits through a ranged Read and its native
 Edit); `ripwire wrap claude --mcp-tools=full` keeps them, and a bare `claude mcp add ripwire -- ripwire --mcp`
 serves all 33 tools.
+
+#### Zed
+
+Run `ripwire wrap zed`. Zed's agent can use its terminal to run `ripwire . --for="<your task>"`
+without registering a server.
+Paste the rules block into the project's `AGENTS.md` unless a [higher-priority instruction file](https://zed.dev/docs/ai/instructions)
+exists. Zed reads only the first match, so use the first existing file in this order instead:
+`.rules`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `AGENT.md`.
+
+For an optional MCP server with a warm index across calls, open **zed: open settings file**
+(normally `~/.config/zed/settings.json` on macOS/Linux) and merge the printed `ripwire` entry
+into [`context_servers`](https://zed.dev/docs/ai/mcp).
+Keep any other servers. If Zed cannot find `ripwire`, use the executable's absolute path as `command`.
+
+```json
+{
+  "context_servers": {
+    "ripwire": { "command": "ripwire", "args": ["--mcp"] }
+  }
+}
+```
+
+In a new Zed Agent thread, ask it to use Ripwire's `for` tool on a task and check the tool result.
+
+On 2026-12-28, Zed 1.33.0 on macOS arm64 passed all 33 tools from ripwire 0.7.3-dev.7
+to a scripted local model endpoint. Zed exposed Ripwire's `grep` as `ripwire_grep` alongside its own
+`grep`. Zed ran `for` and returned a map with both the bare command on PATH and an absolute path
+after terminal and desktop launches. The endpoint received the project instructions and requested
+the call explicitly. This test did not measure whether a model would choose Ripwire on its own.
 
 ## Check and upgrade
 
@@ -241,6 +270,7 @@ every session in control; `arm=treatment` spells out the default.
 
 - Claude Code: `claude mcp remove ripwire`.
 - Codex: delete the `[mcp_servers.ripwire]` table from `~/.codex/config.toml`.
+- Zed: remove only `ripwire` from `context_servers` in `~/.config/zed/settings.json`.
 - Cursor, Gemini CLI, Windsurf: delete the `"ripwire"` entry under `mcpServers` in `.cursor/mcp.json` or
   `~/.cursor/mcp.json`, `~/.gemini/settings.json`, or `~/.codeium/windsurf/mcp_config.json`.
 - opencode: delete `"ripwire"` under `"mcp"` in `opencode.json` or `~/.config/opencode/opencode.json`.

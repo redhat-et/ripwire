@@ -1965,6 +1965,7 @@ ripwire wrap hermes      # CLI-first: hermes mcp add as the warm-index alternati
 ripwire wrap cursor      # MCP:       the mcpServers stanza for .cursor/mcp.json (or ~/.cursor/mcp.json)
 ripwire wrap windsurf    # MCP:       that client's stanza
 ripwire wrap gemini      # MCP:       that client's stanza
+ripwire wrap zed         # MCP:       context_servers in ~/.config/zed/settings.json
 ripwire wrap aider       # no MCP:    a ranked map file, and the aider invocation that reads it
 ripwire wrap --all       # detect every installed agent and emit each one's config
 ```
@@ -1973,7 +1974,7 @@ ripwire wrap --all       # detect every installed agent and emit each one's conf
 <summary><b>One stdio server, 33 verbs</b> — 17 read, 13 flagship-reflex, 3 span-addressed edit</summary>
 
 **One stdio server, 33 verbs** — 17 read, 13 flagship-reflex, 3 span-addressed edit — and a client
-that isn't one of the six above can be pointed at the same process by hand.
+without a recipe can be pointed at the same process by hand.
 </details>
 
 <details>
