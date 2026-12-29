@@ -1,7 +1,8 @@
 ### Documented — the quality docs count what the arrays hold: sixteen kinds, fourteen defect shapes
 
-Three pages still counted the `--quality-delta` surface from before `coupling`, `super-linear` and `perf-shape`
-landed. `docs/EVALS.md`'s kind section now says sixteen and lists the binary's own set — the sixteen names in
+`docs/EVALS.md` still counted the `--quality-delta` kinds from before `coupling`, `super-linear` and `perf-shape`
+landed; the two skill pages were stale on the defect-shape count and the facet list, not the kind count. Its
+kind section now says sixteen and lists the binary's own set — the sixteen names in
 `src/quality.h`'s `kQualityKindNames`, whose `static_assert` pins the count — with a one-line provenance for the
 three that were missing (`coupling`/QD-COUPLING, `super-linear`, and `perf-shape`, whose one rule today is
 `deprecated-call`). The same page's legend-budget record carries the same number. The quality-bar skill now
@@ -14,5 +15,6 @@ The two precision sentences say what the gates do. `format-arity` alone gates at
 `unsigned-wrap` gate in a changed function, and their rows outside one are `sev="minor"` too — the arms that pin
 both halves are `test/nposwrapcheck.sh` §5 (a changed function's row carries `gating="1"` at either origin) and
 §7 (a site in a function whose own body did not change prints `sev="minor"`). The precision ledger's bar is
-stated whole: `labelled` ≥ 20, a Wilson lower bound of (valuable + minor) / labelled ≥ 0.8, and `wrong` /
-`labelled` ≤ 1/6 (`docs/precision_ledger.py`). No behavior, no attribute and no generated document changes.
+stated whole: a BLIND row with `labelled` ≥ 20, a Wilson lower bound of (valuable + minor) / labelled ≥ 0.8,
+and `wrong` / `labelled` ≤ 1/6 — replay and fixture rows never meet it (`docs/precision_ledger.py`). No
+behavior, no attribute and no generated document changes.
