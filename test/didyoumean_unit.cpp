@@ -113,13 +113,18 @@ bool checkOracleHeapFallback()
     return true;
 }
 
-bool checkLatePrefixTie()
+bool checkLateTies()
 {
     // The first two are one edit away and match six raw bytes. Folding extends the second prefix to eight.
     // The third matches all nine but costs two edits: an over-limit sentinel must not look like a tie.
     constexpr std::array<std::string_view, 3> names = { "parseAagh", "parseArGs", "parseArghXY" };
     const auto got = rw::nearestNameByEditDistance( names.begin(), names.end(), "parseARgh", 3, std::identity{} );
-    return got == "parseArGs";
+    if( got != "parseArGs" ) { return false; }
+
+    // All three basenames are one edit away. The smallest full path comes second, not first or last.
+    rw::IngestResult ing;
+    ing.files = { "z/map.h", "a/mat.h", "m/man.h" };
+    return rw::nearestIndexedFile( ing, "z/max.h" ) == "a/mat.h";
 }
 
 bool checkNearestNamesDuplicates()
@@ -172,7 +177,15 @@ bool checkSiteBodyScores()
     scan.scoreSite( 1, 4, rel );
     if( scan.why != std::vector<std::uint8_t>{ 0, rw::kLikelyText, rw::kLikelyText } ) { return false; }
     scan.scoreSite( 2, 5, rel );
-    return scores( 1.0f ) && scan.why == std::vector<std::uint8_t>( 3, 0 );
+    if( !scores( 1.0f ) || scan.why != std::vector<std::uint8_t>( 3, 0 ) ) { return false; }
+
+    // Switch row 1 to token 0 so the six rows give document frequencies 4 and 2. Check the raw cosine before the site maximum cancels a common factor.
+    ing.lexTokenIds[1] = 0;
+    const auto weighted = poolWords( ing, pool, { 3, 4, 5 } );
+    std::vector<float> body, siteWeight;
+    weighted.scoreBodies( pool.size(), pool.size(), body, siteWeight );
+    // Site 3 has only token 0. Row 2 has both: cos = a / hypot(a, b) for a = ln(7/4.5), b = ln(7/2.5).
+    return std::abs( body[2] - 0.39434701f ) <= 1e-6f;
 }
 
 int gCases    = 0;
@@ -192,7 +205,7 @@ int main()
     recordCase( "(U) boundedEditDistance matches unbanded OSA oracle on mixed-case/edge-ASCII/UTF-8 fuzz", checkOracleSmallAlphabet() );
     recordCase( "(U) boundedEditDistance matches oracle on band/transposition/mask/early-exit boundaries", checkOracleTargetedBoundaries() );
     recordCase( "(U) boundedEditDistance matches oracle across 250-270 byte heap fallback", checkOracleHeapFallback() );
-    recordCase( "(U) nearestNameByEditDistance prefers a later, longer mixed-case prefix", checkLatePrefixTie() );
+    recordCase( "(U) edit-distance ties favor a longer folded name prefix or the smallest indexed path", checkLateTies() );
     recordCase( "(U) nearestNames excludes headings, deduplicates and replaces a full-list tie", checkNearestNamesDuplicates() );
     recordCase( "(U) plainOrder ranks infinities and subnormals and keeps NaNs with signed zeros", checkPlainOrderSpecialFloats() );
     recordCase( "(U) site scans isolate word weights and retain the best relation", checkSiteBodyScores() );
