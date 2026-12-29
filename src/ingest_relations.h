@@ -5,7 +5,7 @@
 
 // ingest_relations.h — cross-symbol relation capture, moved VERBATIM from ingest.cpp in the
 // 2026-08-29 split: base-clause type references (isBaseTypeNode/emitBaseRef/captureBases, and since slice 4d
-// the reader of Rust's `impl Trait for Type` capture, emitCapturedRustImplBase), function-like #define body call edges (the macro-edges round), field/composition
+// the reader of the Rust `impl Trait for Type` and Swift `extension Type: Protocol` captures, emitCapturedImplBase), function-like #define body call edges (the macro-edges round), field/composition
 // capture (captureFields), and the import/include layer — importName and the per-language
 // specifier readers (PHP use, JS module loads, preproc include/import; C# using moved to ingest_importcap.h in #358), the
 // import-container tables by language, directiveTargetOf and captureIncludes. Everything that turns
@@ -1131,8 +1131,9 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 //               under delegation_specifier with no constructor_invocation wrapper.
 // So after matching a clause we scan its children for type nodes AND recurse one level into any wrapper
 // child, collecting type nodes at both depths. Rust's `impl Trait for T` is a SIBLING of T, not a clause of it, so it
-// does not come through here: queries/rust/tags.scm captures it as @reference.base with @implementor (slice 4d, #489),
-// read by emitCapturedRustImplBase below through the same emitBaseRef.
+// does not come through here: queries/rust/tags.scm captures it as @reference.base with @implementor (slice 4d, #489; Swift's
+// `extension T: P` likewise, #1126, its class_declaration being no @definition),
+// read by emitCapturedImplBase below through the same emitBaseRef.
 void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::string_view src, std::vector<RawRef>& refs )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest/relations: base classes of one class" );
@@ -1193,6 +1194,60 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
     } );
 }
 
+// Swift: a written type path as dotted segments, generic arguments and whitespace dropped (emitCapturedImplBase below; ingest_names.h
+// swiftTypeOwnerPathOf) — `Foundation.PredicateExpressions`,
+// `Array<Int>` → `Array`. A user_type's segments are its type_identifier children (a type_arguments child holds its own).
+inline std::string swiftWrittenTypePath( TSNode userType, std::string_view src )
+{
+    std::string out;
+    ChildCursor cursor( userType );
+    forEachNamedChild( userType, cursor.cur, [ & ]( TSNode seg )
+    {
+        if( kindIs( ts_node_type( seg ), "type_identifier" ) )
+        {
+            out.append( out.empty() ? "" : "." ).append( nodeTextOf( seg, src ) );
+        }
+        return true;
+    } );
+    return out;
+}
+
+// #1153 review: the type a base is written for when parse recovery folded several declarations into `self`. An interface file's
+// bodyless members can merge `extension P384.PublicKey : A { … }` and the next `extension P521.PrivateKey : B { … }` into one
+// declaration named by the first type, B's own header surviving in an ERROR child before B as a user_type whose first segment is
+// the keyword (`extension`, `P521`, `KeyAgreement`, `PrivateKey`). The last such user_type between the declaration's name and the
+// base is then B's type; with none, `typeNode` (the declaration's own name) stands. Only a base written after the name can be
+// affected (Rust's `impl Trait for Type` writes the trait first).
+inline bool startsWithExtensionWord( TSNode userType, std::string_view src )
+{
+    const TSNode first = ts_node_named_child_count( userType ) > 1 ? ts_node_named_child( userType, 0 ) : TSNode{};
+    return !ts_node_is_null( first ) && nodeTextOf( first, src ) == "extension";
+}
+inline TSNode recoveredImplementorOf( TSNode self, TSNode typeNode, TSNode traitNode, std::string_view src )
+{
+    if( ts_node_is_null( self ) || !ts_node_has_error( self ) )
+    {
+        return typeNode;
+    }
+    const std::uint32_t from = ts_node_end_byte( typeNode ), to = ts_node_start_byte( traitNode );
+    TSNode              found = typeNode;
+    ChildCursor         cursor( self );
+    forEachChild( self, cursor.cur, [ & ]( TSNode c )
+    {
+        if( ts_node_is_error( c ) && ts_node_start_byte( c ) >= from && ts_node_start_byte( c ) < to )
+        {
+            ChildCursor inner( c );
+            forEachNamedChild( c, inner.cur, [ & ]( TSNode tok )
+            {
+                found = kindIs( ts_node_type( tok ), "user_type" ) && startsWithExtensionWord( tok, src ) ? tok : found;
+                return true;
+            } );
+        }
+        return ts_node_start_byte( c ) < to;
+    } );
+    return found;
+}
+
 // Rust `impl Trait for Type` (family 4, slice 4d, #489): the base relation a queries/rust/tags.scm @reference.base match
 // names, read here when the match also carries the @implementor capture (ingest_sidecap.h specialReferenceFate). The impl
 // is a SIBLING of `struct Type;`, not a child of it, so the inherit reference cannot name its derived type by byte span
@@ -1203,33 +1258,40 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
 // Both spans must be non-empty, as they had to be for the visitor this replaced: a zero-width MISSING `type:` (or trait)
 // emits nothing. emitBaseRef's `lang != Ruby && != Rust` guard keeps baseBind / memberRoot empty for this reference.
 //
-// Rust is the only emitter of @implementor today. The capture name is language-neutral and the consumer arm reaches it
-// with no Lang:: test, so the language arrives from the call site and is asserted here. Only the member separator (already
-// LangFacts::memberSeparator) and the `<` generic opener are Rust's, so a language-neutral emitCapturedImplBase could let
-// another sibling-implementation form (Swift `extension Type: Protocol`) reuse this path; that is a follow-up.
-inline void emitCapturedRustImplBase( TSNode traitNode, TSNode typeNode, std::uint32_t fileId, Lang lang, std::string_view src,
-                                      std::vector<RawRef>& refs )
+// Language-neutral: the capture's presence selects this reader (ingest_sidecap.h emitCapturedBase), and the member separator that
+// marks a qualified base is LangFacts::memberSeparator. Swift's `extension Type: Protocol` (#1126) is the second emitter. `self` is
+// the declaration whose header writes the base (emitBaseRef): the impl or extension node.
+inline void emitCapturedImplBase( TSNode traitNode, TSNode capturedType, TSNode self, std::uint32_t fileId, Lang lang, std::string_view src,
+                                  std::vector<RawRef>& refs )
 {
-    EXPECTS( lang == Lang::Rust );   // the only emitter of @implementor; see the note above
+    const TSNode        typeNode = recoveredImplementorOf( self, capturedType, traitNode, src );
     const std::uint32_t da = ts_node_start_byte( typeNode ), db = ts_node_end_byte( typeNode );
     if( da >= db || db > src.size() )
     {
         return;
     }
     const std::size_t before = refs.size();
-    emitBaseRef( traitNode, fileId, lang, src, refs );   // refuses an empty or out-of-range trait span itself
+    emitBaseRef( traitNode, fileId, lang, src, refs, self );   // refuses an empty or out-of-range trait span itself
     if( refs.size() == before )
     {
         return;
     }
     RawRef& r   = refs.back();
     r.qualifier = finalSegment( src.substr( da, db - da ) );   // the DERIVED type name (Car/Bike) — resolved by name in buildGraph
+    // #1153 review: Swift keeps the extended type's written path when it is qualified (`Right.Item`, `Swift.Range`), which
+    // graph.h siblingPathAdmits matches against each candidate's declared owner (LangFacts::implementorWrittenPath); Rust keeps none
+    if( langFacts( lang ).implementorWrittenPath && kindIs( ts_node_type( typeNode ), "user_type" ) && ts_node_named_child_count( typeNode ) > 1 )
+    {
+        const std::string path = swiftWrittenTypePath( typeNode, src );
+        const std::size_t dot  = path.find( '.' );   // a recovered header's `extension` word is no segment
+        r.setMemberVia( dot != std::string::npos && startsWithExtensionWord( typeNode, src ) ? std::string_view( path ).substr( dot + 1 ) : std::string_view( path ) );
+    }
     // lane L6: the trait's path as written when qualified (`render::Renderer`; generic arguments dropped), which graph.h's
     // base evidence resolves like a written type at the impl (provenBasesOf); "" for a bare trait name (model.h memberPath)
     const std::uint32_t    ta      = ts_node_start_byte( traitNode ), tb = ts_node_end_byte( traitNode );
     const std::string_view written = src.substr( ta, tb - ta );
     const std::string_view path    = written.substr( 0, std::min( written.find( '<' ), written.size() ) );
-    if( path.find( "::" ) != std::string_view::npos )
+    if( path.find( langFacts( lang ).memberSeparator ) != std::string_view::npos )
     {
         std::string spelled( path );
         std::erase_if( spelled, []( char ch ) { return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'; } );

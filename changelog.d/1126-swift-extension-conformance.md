@@ -1,0 +1,3 @@
+### Added — a Swift type that conforms in an extension is listed as an implementor (#1126, thanks @pfalor)
+
+`extension E: P {}` now makes `E` an implementor of `P` (`--lego=P` lists it and `--uses=P` has an `extends` row at the extension), the extended type matched by its written path (a bare name takes only a top-level type, `A.B` only a `B` declared in `A`, and a leading segment that names no in-tree type is dropped only when it names a directory of the candidate's path, as `Sources/Kit/` does for `Kit.Widget`), a tie among the matches going to the one type the extension's own file declares, and nobody listed, with `implementors_floor="1"`, when no type matches or the tie stays undecided.

@@ -1551,12 +1551,15 @@ struct Reference : RefColdFields
     //   StdMemberGate receiver exception (stdReceiverOf); chainOf reads memberPath only beside memberCall. A C/C++ type alias
     //   record and a composeRel "elem" field record carry the std container's whole written text here (ingest_relations.h
     //   stdElementContainerText). Rust (lane L6): an `impl Trait for T` inherit ref carries the trait's path as written when it is
-    //   qualified (`render::Renderer`, generic arguments dropped), "" for a bare trait name (ingest_relations.h emitCapturedRustImplBase).
+    //   qualified (`render::Renderer`, generic arguments dropped), "" for a bare trait name (ingest_relations.h emitCapturedImplBase);
+    //   a Swift `extension T: Mod.P` inherit ref carries `Mod.P` the same way, and no reader takes it (its memberRoot holds `Mod`).
     // memberPath() and memberCtor() (RefColdFields) hold the two texts above.
     // FE-B on #373: a Ruby receiver the code BUILDS (`User.new`, a finder, a FactoryBot build, a let or local holding one)
     //   carries its type here, out of band: memberCtor = the class's constant as written (or the factory name when
     //   memberFactory), memberVia = the method that built it. recvVar is then empty. Read through rubyTypedRecvOf.
-    // memberVia() (RefColdFields) holds it.
+    // memberVia() (RefColdFields) holds it. A second reading, on a Swift `extension A.B: P` inherit reference (#1153 review): the
+    //   extended type's path as written when qualified (`A.B`, `Swift.Range`; "" for a bare name, whose name is `qualifier`),
+    //   read by graph.h siblingPathAdmits (ingest_relations.h emitCapturedImplBase; LangFacts::implementorWrittenPath).
     bool          memberFactory = false;
     // lane fcall-forward fix 1 (test/fcallforwardcheck.sh N7 N8 N10 N11 H): a JS/TS call reference the value-ref walk
     //   FORWARDED from `f.call( … )` / `f.apply( … )` (ingest_valuerefs.h forwardCallAt) — it stands for the bare call
