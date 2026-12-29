@@ -45,17 +45,6 @@ inline bool isBaseTypeNode( const char* nt ) noexcept
     return false;
 }
 
-// The base-type test for one base-clause child, by language. Ruby names a base with its OWN node kinds, and only Ruby
-// does: `class Child < Parent` hands the `superclass` clause a (constant), `class Derived < Space::Base` a
-// (scope_resolution). They are asked under a language test here, rather than added as rows of isBaseTypeNode's shared
-// table, because both kind names are generic enough to occur in another grammar with another meaning, and that table is
-// consulted for every base clause in every language. `class Dynamic < Struct.new( :a )` hands over a (call) and is
-// correctly nothing — a computed superclass is not a name this tool can resolve. test/rubyinheritcheck.sh.
-inline bool isBaseTypeNodeIn( const char* nt, Lang lang ) noexcept
-{
-    return lang == Lang::Ruby ? ( kindIs( nt, "constant" ) || kindIs( nt, "scope_resolution" ) ) : isBaseTypeNode( nt );
-}
-
 // One use-site RawRef sited at node `at`: its start byte (the byte-span sweep attributes the ref to the enclosing def)
 // and its 1-based line (ABS-3: --uses p="file:line"), with the role and name the caller decides; every other field keeps
 // RawRef's default.
@@ -1104,11 +1093,9 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 
 // Capture base classes for the inheritance/Lego view: walk a class node's base clause and emit an
 // inherit RawRef per base (derived → base). startByte sits inside the class header, so the enclosing
-// attribution assigns fromSymbol = the derived class. Explicit-syntax langs: C++/Java/Swift/
-// C#/PHP/Kotlin/Ruby. Ruby reuses the `superclass` clause name Java's extends clause already has, and
-// names its base with (constant)/(scope_resolution) — see isBaseTypeNodeIn. A Ruby MIXIN
-// (`include M` / `extend M` / `prepend M`) is a call in the class BODY, not a clause, so it is captured where
-// the call is read instead: the @reference.mixin capture (parser version 131; test/rubyreachcheck.sh). Lua is deliberately absent and it is a DISCLOSED non-goal, not an omission: Lua inheritance IS
+// attribution assigns fromSymbol = the derived class. Languages with basesAsCaptures set read their
+// clauses in tags.scm instead. C++ still uses this walk for template specializations.
+// Lua is deliberately absent. Its inheritance idiom is
 // `setmetatable( Derived, { __index = Base } )`, an ordinary runtime call over an ordinary table, so there
 // is no syntax to read and a Lua corpus correctly reports no inheritance edges at all.
 //
@@ -1163,16 +1150,9 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
         forEachChild( clause, clauseCursor.cur, [ & ]( TSNode bn )
         {
             const char* bt = ts_node_type( bn );
-            if( isBaseTypeNodeIn( bt, lang ) )         // DIRECT: type node right under the clause
+            if( isBaseTypeNode( bt ) )                 // DIRECT: type node right under the clause
             {
                 emitBaseRef( bn, fileId, lang, src, refs, classNode );
-                return true;
-            }
-            // Ruby has no wrapper: its `superclass` clause holds ONE expression, and anything but a constant is
-            // COMPUTED (`class Dynamic < Struct.new( :a )`). Descending into that (call) lands on its receiver
-            // `Struct` and minted an edge to it — the receiver is not the base (test/rubyinheritcheck.sh floor (a)).
-            if( lang == Lang::Ruby )
-            {
                 return true;
             }
             // WRAPPED: descend ONE level into a wrapper (primary_constructor_base_type / constructor_invocation)
@@ -2489,6 +2469,8 @@ inline std::vector<TSNode> rubyMixinTargets( TSNode n, std::string_view src )
     return rubyConstantArguments( n );
 }
 
+inline bool isRubyConstantNode( TSNode node ) noexcept;   // ingest_binds.h (included later in this translation unit)
+
 // The constant (or constant-path) arguments of call `n`, in source order — a mixin directive's targets
 inline std::vector<TSNode> rubyConstantArguments( TSNode n )
 {
@@ -2501,7 +2483,7 @@ inline std::vector<TSNode> rubyConstantArguments( TSNode n )
     ChildCursor cursor( args );   // O(children): `include A, # … B` — 58x at 16 000 (childwalkscalecheck B20)
     forEachNamedChild( args, cursor.cur, [ & ]( TSNode a )
     {
-        if( isBaseTypeNodeIn( ts_node_type( a ), Lang::Ruby ) )   // a constant or a constant path: rubyConstantText's set
+        if( isRubyConstantNode( a ) )
         {
             out.push_back( a );
         }

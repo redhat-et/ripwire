@@ -71,7 +71,9 @@
 #   guard with it; TS and JS class bases are @reference.base captures (queries/{typescript,tsx,javascript}/tags.scm).
 # 304 -> 303 (#1126): the sibling-implementation base reader (ingest_relations.h emitCapturedImplBase) serves Rust and Swift, so its
 #   `lang == Lang::Rust` assertion went. Measured with the head binary by langidentitycheck (303).
-ceiling	303
+# 303 -> 301 (#1125): Ruby superclasses moved to @reference.base. The Ruby checks in isBaseTypeNodeIn and
+#   captureBases left ingest_relations.h. Measured by langidentitycheck.
+ceiling	301
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h
