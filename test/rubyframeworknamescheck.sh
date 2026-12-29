@@ -14,7 +14,9 @@
 #     names one's class, and otherwise the call loses its edge — declined, counted on the definitions it could have meant;
 #   * a method the tree itself gives the framework's objects needs no mention in the file: one of a reopened framework class
 #     (`class ActiveRecord::Relation`), or of a module handed to one (`ActiveRecord::Base.prepend( M )`, `.send( :include, M )`,
-#     `prepend M` in an ActiveSupport.on_load block). So does one the tree adds to Object, Kernel or BasicObject: every object's;
+#     `prepend M` anywhere in an ActiveSupport.on_load block), or of a module either of those includes. So does one the tree adds
+#     to Object, Kernel or BasicObject: every object's. The framework class is one of a framework the tree does not define, and
+#     any table's name counts on it (`ActiveRecord::Relation#present?` is ActiveSupport's name on ActiveRecord's class);
 #   * a name in no table keeps the ladder, and a tree with no evidence of the framework keeps it for every name.
 #
 # Stated floors, each pinned below:
@@ -23,6 +25,8 @@
 #   (b) the evidence is the TREE's: a file in a Rails tree that never touches a model is gated like any other.
 #   (c) a module its patching file first passes to something else (`Log.info( M )`, then `ActiveRecord::Relation.prepend( M )`)
 #       is not seen as handed over: the index keeps a constant's first mention in a scope.
+#   (d) a bare `include M` written AFTER an on_load block, in the same class or module body, reads as the block's own: the index
+#       holds no end for a block.
 #
 # Usage:  test/rubyframeworknamescheck.sh   |   RIPWIRE_BIN=asan/ripwire test/rubyframeworknamescheck.sh
 # Exits non-zero on any failure. Self-contained via mktemp.
@@ -212,7 +216,54 @@ module ActiveRecord
     def scoped( rel )
       rel.where( id: 1 ) # @home_where
     end
+
+    def empty_rel?( rel )
+      rel.blank? # @home_blank
+    end
   end
+end
+RUBY
+# ActiveRecord's own tree uses ActiveSupport, and defines a method of ActiveSupport's name on its own class: no patch.
+cat > "$FW/lib/active_record/relation.rb" <<'RUBY'
+module ActiveRecord
+  class Relation
+    def blank?
+      true
+    end
+  end
+end
+RUBY
+
+# ── trees with no Ruby superclass and no mixin: the constants they open still say what is the framework's ─────────────────
+NOBASE="$DIR/nobase"
+mkdir -p "$NOBASE/lib"
+cat > "$NOBASE/lib/relation_ext.rb" <<'RUBY'
+ActiveRecord::Base.connection
+class ActiveRecord::Relation
+  def pluck( *columns )
+    columns
+  end
+end
+RUBY
+cat > "$NOBASE/lib/run.rb" <<'RUBY'
+def run( rows )
+  rows.pluck( :id ) # @nobase_reopened
+end
+RUBY
+HOME_NOBASE="$DIR/homenobase"
+mkdir -p "$HOME_NOBASE/lib"
+cat > "$HOME_NOBASE/lib/query_methods.rb" <<'RUBY'
+module ActiveRecord
+  module QueryMethods
+    def where( *args )
+      ActiveRecord::Base.connection
+    end
+  end
+end
+RUBY
+cat > "$HOME_NOBASE/lib/run.rb" <<'RUBY'
+def run( rows )
+  rows.where( 1 ) # @nobase_home
 end
 RUBY
 
@@ -276,6 +327,16 @@ class Parcel
     list.include?( self )
   end
 end
+
+module Reading
+  def to_query( key )
+    key
+  end
+end
+
+class Object
+  include Reading
+end
 RUBY
 cat > "$ROOTS/lib/sorter.rb" <<'RUBY'
 class Sorter
@@ -289,6 +350,10 @@ class Sorter
 
   def held?( item )
     item.in?( [] ) # @plain_class
+  end
+
+  def link( item )
+    item.to_query( "q" ) # @object_mixin
   end
 end
 RUBY
@@ -361,6 +426,90 @@ module ActiveRecord
   end
 end
 RUBY
+# The block's own calls between it and the mixin; a mixin of another class's body in the same file, and one after the block.
+cat > "$PATCH/config/initializers/late_mixins.rb" <<'RUBY'
+module LateMixins
+  module AfterCall
+    def increment!( name )
+      super
+    end
+  end
+
+  module OfShelf
+    def decrement!( name )
+      super
+    end
+  end
+
+  module AfterBlock
+    def becomes( klass )
+      klass
+    end
+  end
+end
+
+module LateMixins
+  ActiveSupport.on_load( :active_record ) do
+    puts "loading"
+    Journal.open( "patches" )
+    prepend LateMixins::AfterCall
+  end
+
+  class Rack
+    include LateMixins::OfShelf
+  end
+
+  include LateMixins::AfterBlock
+end
+RUBY
+# What a handed-over module or a reopened framework class includes comes along; what a module extends itself with does not.
+cat > "$PATCH/lib/wrapped.rb" <<'RUBY'
+module Wrapped
+  module Finders
+    def rewhere( *conditions )
+      self
+    end
+  end
+
+  module Tools
+    def unscope( *names )
+      self
+    end
+  end
+
+  module Sums
+    def calculate( name )
+      name
+    end
+  end
+
+  module Shared
+    def find_each( &block )
+      self
+    end
+  end
+
+  module Outer
+    include Wrapped::Finders
+    extend Wrapped::Tools
+  end
+end
+
+class ActiveRecord::Relation
+  include Wrapped::Sums
+
+  def present?
+    true
+  end
+end
+
+class Crate
+  include Wrapped::Shared
+end
+RUBY
+cat > "$PATCH/config/initializers/wrapped.rb" <<'RUBY'
+ActiveRecord::Relation.prepend( Wrapped::Outer )
+RUBY
 # The same shapes on the application's own classes hand the framework nothing.
 cat > "$PATCH/lib/shelf.rb" <<'RUBY'
 module Sortable
@@ -389,6 +538,14 @@ class Sweep
     rows.find_by( 1 ) # @own_class
     rows.delete_by( 1 ) # @passed_along
     row.toggle!( :on ) # @passed_first
+    row.increment!( :n ) # @on_load_late
+    row.decrement!( :n ) # @other_body
+    row.becomes( Sweep ) # @after_block
+    rows.rewhere( 1 ) # @wrapped
+    rows.unscope( :a ) # @wrapped_extend
+    rows.calculate( :sum ) # @reopened_mixin
+    rows.find_each # @own_class_mixin
+    rows.present? # @cross_table
   end
 end
 RUBY
@@ -403,7 +560,7 @@ census(){
     fi
     return 0
 }
-for tree in app framework plain support roots patch
+for tree in app framework nobase homenobase plain support roots patch
 do
     census "$DIR/$tree" "$tree" || exit 1
 done
@@ -478,6 +635,8 @@ splits app group "Fellowship::group" "FlagPresenter::group" app/services/team_se
 
 echo "=== a tree that is the framework, or does not use it, keeps the ladder ==="
 binds framework where "QueryMethods::where" lib/active_record/scoping.rb home_where "the tree opens ActiveRecord::QueryMethods"
+declined framework blank? lib/active_record/scoping.rb home_blank "ActiveSupport's name on ActiveRecord's own class, in ActiveRecord's own tree"
+binds homenobase where "QueryMethods::where" lib/run.rb nobase_home "the same open in a tree with no superclass and no mixin"
 binds plain where  "Store::where"  lib/finder.rb plain_where "no Rails constant in the tree"
 binds plain blank? "Store::blank?" lib/finder.rb plain_blank "no Rails constant in the tree"
 declined support blank? lib/finder.rb plain_blank "an ActiveSupport::Concern is ActiveSupport evidence"
@@ -486,6 +645,7 @@ binds support where "Store::where" lib/finder.rb plain_where "but no ActiveRecor
 echo "=== a method the tree adds to every object is every receiver's ==="
 binds roots presence_in  "Object::presence_in"   lib/sorter.rb object_method "class Object defines it: any receiver answers"
 binds roots with_options "Kernel::with_options"  lib/sorter.rb kernel_method "and so does module Kernel"
+binds roots to_query     "Reading::to_query"     lib/sorter.rb object_mixin "and a module class Object includes"
 declined roots in? lib/sorter.rb plain_class "but not an ordinary class of the same file"
 
 echo "=== a method the tree gives the framework's own objects is a relation's or a record's ==="
@@ -495,6 +655,14 @@ binds patch update_columns "ForRecord::update_columns" $SWEEP on_load   "prepend
 binds patch touch_all      "Touchable::touch_all"      $SWEEP sent      "ActiveRecord::Relation.send( :include, M ), M defined in another file"
 binds patch pluck          "Relation::pluck"           $SWEEP reopened  "class ActiveRecord::Relation, reopened"
 binds patch reload         "Base::reload"              $SWEEP reopened_nested "module ActiveRecord; class Base, reopened"
+binds nobase pluck         "Relation::pluck"           lib/run.rb nobase_reopened "the same reopen in a tree with no superclass and no mixin"
+binds patch present?       "Relation::present?"        $SWEEP cross_table "ActiveSupport's name on ActiveRecord's class, reopened"
+binds patch increment!     "AfterCall::increment!"     $SWEEP on_load_late "prepend M in an on_load block, after the block's other calls"
+binds patch rewhere        "Finders::rewhere"          $SWEEP wrapped "a module the handed-over module includes"
+binds patch calculate      "Sums::calculate"           $SWEEP reopened_mixin "a module the reopened ActiveRecord::Relation includes"
+declined patch decrement!  $SWEEP other_body "a class's own include, in a file with an on_load block, is not"
+declined patch unscope     $SWEEP wrapped_extend "nor is a module the handed-over one only extends itself with"
+declined patch find_each   $SWEEP own_class_mixin "nor one an application class includes"
 declined patch in_order_of $SWEEP own_mixin "a module prepended to the application's own class is not"
 declined patch find_by     $SWEEP own_class "nor is that class's own method"
 declined patch delete_by   $SWEEP passed_along "nor a module the patching file only passes to something else"
@@ -502,6 +670,7 @@ declined patch delete_by   $SWEEP passed_along "nor a module the patching file o
 echo "=== stated floors ==="
 declined app valid? app/services/signup_flow.rb injected "a: an injected form, its class never named in the file"
 declined patch toggle! $SWEEP passed_first "c: a module handed over after another call named it"
+binds patch becomes "AfterBlock::becomes" $SWEEP after_block "d: a bare include after the on_load block, in the same body"
 
 echo "=== determinism and warm == cold ==="
 MAP="$DIR/a.xml"
