@@ -434,7 +434,13 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 470;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 472;          // bump on any grammar/.scm/extraction change
+                                                      // 472 = 2026-12-27, audit F8, vendored tree_sitter/002 (PLACEHOLDER above main's 470 (#1164, the Swift
+                                                      //   train); the landing renumbers; rich file tag 473): the query engine's
+                                                      //   start depth is 32-bit, so a file whose tree nests past 65 535 visible levels now keeps the calls
+                                                      //   below that depth. A cache written by 470 holds such a file as a WHOLE record with those calls
+                                                      //   missing, which a warm run would serve, so this bump is required by the patch itself. Also: the
+                                                      //   re-vendor fallback (treeDeeperThan) rows such a file extract-partial. kCacheVersion unchanged (66).
                                                       // 470 = 2026-12-28, #1126 train, #1164 CodeRabbit round (PLACEHOLDER above main's 464 (#1145) and the open branches'
                                                       //   464/465; the landing renumbers): no record format moves. A Swift type local to a closure records scope
                                                       //   "{closure}"; an unindented nested type keeps its errored owner unless a `}` line closed that owner above it;

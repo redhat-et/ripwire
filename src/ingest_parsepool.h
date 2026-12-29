@@ -9,6 +9,8 @@
 #include "poolworkers.h" // rw::choosePoolWorkers — ONE statement of a pool's worker count: its knob, its work, its ceiling, its memory
 #include "memstats.h" // M0 MEM-STATS: RIPWIRE_STATS footprint readings at the pool join and after the cache write
 
+#include <charconv>   // std::from_chars — the RIPWIRE_TEST_QUERY_DEPTH_LIMIT seam
+
 // ingest_parsepool.h — the parallel parse pool, moved VERBATIM out of ingest() in the 2026-08-30
 // decomposition: the per-thread raw-fact accumulators (one RawFacts each), the cold-path reserve
 // calibration, the lock-free work-stealing worker (cache-hit reuse, hostile-input guards, the
@@ -721,6 +723,28 @@ inline MinifiedDropSeam minifiedDropSeam() noexcept
     return seam;
 }
 
+// THE TEST SEAM: RIPWIRE_TEST_QUERY_DEPTH_LIMIT=N (a decimal uint32) replaces kQueryEngineMaxStartDepth (ingest.h) as the
+// depth past which a tree is disclosed extract-partial. With tree_sitter/002 vendored the real bound is UINT32_MAX and the
+// fallback never fires, so vendorpatchcheck arm N sets a small N to keep the disclosure path (treeDeeperThan's walk, the
+// shortfall, the --skipped row) exercised in CI. Unset, empty or unparsable = the real bound (unparsable fails a VALIDATE). A cache written under the
+// seam never holds a disclosed file whole, but one written without it is served warm: the arm uses its own RIPWIRE_HOME.
+inline std::uint32_t queryDepthLimit() noexcept
+{
+    static const std::uint32_t limit = []
+    {
+        const char* const value = std::getenv( "RIPWIRE_TEST_QUERY_DEPTH_LIMIT" );
+        std::uint32_t     parsed = 0;
+        if( value == nullptr || *value == '\0' )
+        {
+            return kQueryEngineMaxStartDepth;
+        }
+        const std::string_view text( value );
+        const auto [ end, ec ] = std::from_chars( text.data(), text.data() + text.size(), parsed );
+        return VALIDATE( ec == std::errc{} && end == text.data() + text.size(), "RIPWIRE_TEST_QUERY_DEPTH_LIMIT is a decimal uint32" ) ? parsed : kQueryEngineMaxStartDepth;
+    }();
+    return limit;
+}
+
 inline bool insideSpans( const ByteSpans& spans, std::uint32_t byte )
 {
     const auto* span = spanStartingAtOrBefore( spans, byte );
@@ -1135,6 +1159,11 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 // above), which is why it is computed here and not inside either driver.
                 std::vector<PreprocDeadRange> ppDead = preprocDeadRangesFor( *le, root, bytes );
                 ExtractShortfall shortfall;   // every pass's disclosure for THIS file; noted on its slot once both have run
+                if( treeDeeperThan( root, queryDepthLimit() ) )   // F8: both passes below query this tree, and the engine would drop captures
+                {
+                    DISCLOSE( shortfall, ExtractShortfall::DisclosureWhy::TreeDeeperThanQueryRange,
+                              "ingest: a syntax tree nests deeper than the query engine's depth range — its captures are unreliable (--skipped why=extract-partial)" );
+                }
                 underExtractScope<ExtractPhase::SideFacts>( le->lang, [ & ]
                 {
                     captureSideFacts( *le, static_cast<std::uint32_t>( fileId ), bytes, root, out.refs, out.incs, out.binds, out.ffis, out.routeDefs, out.routeUses, out.constOpens, sh.captureValueUses, ppDead, shortfall );

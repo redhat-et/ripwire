@@ -105,6 +105,12 @@
 #      convention), rather than passing while unproven. A re-vendor that reintroduces this shape in
 #      any grammar — not just swift — turns this arm red the moment it lands, before it ever reaches
 #      a Windows build.
+#   N  tree depth past the query engine's start-depth range (audit 12-27 F8) — generated 70 001-term expression chains in
+#      C, Python, Kotlin and Ruby and a 70 001-level C block nest, each premised on the grep verb's real hit rows (a no-call
+#      file must count 0). With tree_sitter/002: count=1 and no disclosure. Without it: --skipped rows the file
+#      why=extract-partial cold and warm. Either way the run exits 0 (asan flavour: the live tripwire for the uint16
+#      start_depth store), the ingest constant agrees with the field width, and a 60 000-term control answers 1
+#      undisclosed. The fallback disclosure runs in every mode through RIPWIRE_TEST_QUERY_DEPTH_LIMIT (exact bound, warm).
 #
 # Usage:
 #   test/vendorpatchcheck.sh
@@ -1015,6 +1021,146 @@ else
         ok "M: no \`long\` 1 shifted past its 32-bit width (unsigned >= 32, signed >= 31) or by an operand the audit cannot establish under third_party/deps/ ($( wc -l < "$TMP/shiftwidth.out" | tr -d ' ' ) bare-long-1 shift site(s) checked)"
     fi
 fi
+
+# ── N: a tree deeper than the query engine's 16-bit match start depth (audit 12-27 F8) ─────────────────────────
+# query.c's QueryState.start_depth was a uint16_t beside a 32-bit cursor depth: a match starting below visible depth
+# 65 535 wrapped it, and the engine dropped captures with exit 0 — `x = foo(1) + 1 + …` with 70 000 terms answered
+# `--callers=foo` count=0 graph_unresolved=0 in every language tried (60 000 terms answered 1), and the asan build
+# aborted at the store (implicit truncation). tree_sitter/002 widens the field; src/ingest.h kQueryEngineMaxStartDepth
+# follows the width (UINT32_MAX patched, 65535u not), and past it the parse worker rows the file extract-partial
+# (treeDeeperThan) — the fallback a re-vendor that drops 002 lands on. Rows, each on a generated file whose deepest
+# call is foo(1): a 70 001-term chain in C, Python, Kotlin and Ruby (the last two external-scanner grammars) and a
+# 70 001-level nest of C blocks. Patched: count=1 (C/Python/nest also not rowed). Unpatched: rowed cold and warm.
+# Every row first counts the grep verb's real hit rows for foo(1) (the premise), and a no-call file must count zero.
+# FALLBACK: with 002 in force the real bound never fires, so RIPWIRE_TEST_QUERY_DEPTH_LIMIT drives the same path at a
+# small depth: a C file whose call sits at visible depth K + 6 under K nested blocks is rowed at limit K + 5 and not at
+# K + 6 (exact), cold and warm, beside a wide shallow function the walk must enter and abandon.
+qc="$DEPS_DIR/tree_sitter/lib/src/query.c"
+depthPatched=0
+grep -q 'RIPWIRE_VENDOR_PATCH(tree_sitter/002-query-start-depth-u32)' "$qc" && depthPatched=1
+fieldLine="$( grep -E '^\s*uint(16|32)_t start_depth;' "$qc" )"
+constLine="$( grep -E 'constexpr std::uint32_t kQueryEngineMaxStartDepth' "$ROOT/src/ingest.h" )"
+# Exact tokens, not substrings: the field's type alone, and the constant's whole initializer (`UINT32_MAX - 1`, `165535u`
+# and a second match line all leave a value that is neither pair).
+fieldType="$( printf '%s\n' "$fieldLine" | sed -nE 's/^[[:space:]]*(uint(16|32)_t)[[:space:]]+start_depth;.*$/\1/p' )"
+constValue="$( printf '%s\n' "$constLine" | sed -nE 's/^[[:space:]]*constexpr std::uint32_t kQueryEngineMaxStartDepth[[:space:]]*=[[:space:]]*([^;]*[^;[:space:]])[[:space:]]*;.*$/\1/p' )"
+case "$fieldType:$constValue" in
+    uint16_t:65535u|uint32_t:UINT32_MAX)
+        ok "N: QueryState.start_depth's width and src/ingest.h kQueryEngineMaxStartDepth agree ($( echo "$fieldLine" | tr -s ' ' ) / patched=$depthPatched)" ;;
+    *)
+        no "N: QueryState.start_depth ('$fieldLine') and kQueryEngineMaxStartDepth ('$constLine') disagree — re-audit the depth disclosure" ;;
+esac
+python3 - "$TMP/deepq" <<'PYEOF'
+import os, sys
+root = sys.argv[1]
+def put( name, ext, text ):
+    d = os.path.join( root, name )
+    os.makedirs( d, exist_ok = True )
+    with open( os.path.join( d, 'f.' + ext ), 'w' ) as f:
+        f.write( text )
+def chain( n ):
+    return 'foo(1)' + ' + 1' * ( n - 1 )
+CHAIN = { 'c':  ( 'c',  'int foo(int x) { return x; }\nint deep(void) { int x = %s; return x; }\n' ),
+          'py': ( 'py', 'def foo(x):\n    return x\n\ndef deep():\n    x = %s\n    return x\n' ),
+          'kt': ( 'kt', 'fun foo(x: Int): Int { return x }\nfun deep(x0: Int): Int {\n  var x = x0\n  x = %s\n  return x\n}\n' ),
+          'rb': ( 'rb', 'def foo(x)\n  x\nend\ndef deep(x)\n  x = %s\n  x\nend\n' ) }
+for lang, ( ext, text ) in CHAIN.items():
+    put( 'chain_%s' % lang, ext, text % chain( 70001 ) )
+put( 'control_c', 'c', CHAIN['c'][1] % chain( 60000 ) )
+put( 'nocall_c', 'c', 'int foo(int x) { return x; }\nint deep(void) { int x = %s; return x; }\n' % ( '1' + ' + 1' * 99 ) )
+def nest( k ):   # the call sits at visible depth k + 6: unit > function > body > k blocks > statement > call > args > literal
+    return 'int foo(int x) { return x; }\nint deep(int x) {\n' + '{\n' * k + 'foo(1);\n' + '}\n' * k + 'return x;\n}\n'
+WIDE = 'int wide(int x) {\n' + '  x = 1;\n' * 40 + '  return x;\n}\n'
+put( 'nest_c', 'c', nest( 70001 ) )
+put( 'fallback_c', 'c', nest( 20 ) + WIDE )   # depth 26; `wide` holds > 26 visible nodes but reaches depth 5
+put( 'wide_c', 'c', WIDE )
+PYEOF
+attrOf(){ printf '%s' "$1" | grep -o "<$2 [^>]*>" | head -1 | grep -o " $3=\"[^\"]*\"" | head -1 | sed 's/.*="\(.*\)"/\1/'; }
+hitRows(){   # real rows, never the legend's `<hit l= in=>`; "rc=N" when the grep verb itself failed
+    local g; g="$( "$BIN" "$1" --grep='foo(1)' --no-cache 2>/dev/null )" || { echo "rc=$?"; return; }
+    printf '%s' "$g" | grep -o '<hit l="[0-9]' | wc -l | tr -d ' '
+}
+rowedPartial(){ printf '%s' "$1" | grep -q "<f p=\"f.$2\" why=\"extract-partial\"" && echo 1 || echo 0; }
+skippedRow(){   # EXT CMD…: 1/0 = CMD's --skipped answer rows/omits f.EXT; "rc=N" or "malformed" = it did not answer (never 0)
+    local ext="$1" out rc; shift
+    out="$( "$@" 2>/dev/null )"; rc=$?
+    [ "$rc" = 0 ] || { echo "rc=$rc"; return; }
+    if ! printf '%s' "$out" | xmllint --noout - 2>/dev/null || ! printf '%s' "$out" | grep -q '<skipped indexed="1" '; then
+        echo "malformed"; return   # well-formed, and exactly the one generated file indexed, or the absence judges nothing
+    fi
+    rowedPartial "$out" "$ext"
+}
+nocallRows="$( hitRows "$TMP/deepq/nocall_c" )"
+[ "$nocallRows" = 0 ] && ok "N: premise control — a file with no foo(1) call counts 0 hit rows (the premise can go red)" \
+                      || no "N: premise control — the no-call file counted $nocallRows hit row(s): the premise counts something other than call sites"
+for row in chain_c:c chain_py:py chain_kt:kt chain_rb:rb nest_c:c; do
+    name="${row%%:*}"; ext="${row#*:}"; deep="$TMP/deepq/$name"
+    sites="$( hitRows "$deep" )"
+    if [ "${sites#rc=}" = "$sites" ] && [ "$sites" -ge 1 ]; then
+        ok "N[$name]: premise — the grep verb finds the deep call site ($sites hit row)"
+    else
+        no "N[$name]: premise — the grep verb found no foo(1) row in the generated file (the row would judge nothing)"
+        continue
+    fi
+    out="$( "$BIN" "$deep" --callers=foo --no-cache 2> "$TMP/deepq_$name.err" )"; rc=$?
+    if [ "$rc" -ne 0 ]; then
+        no "N[$name]: --callers=foo exited rc=$rc (asan: the start_depth truncation)"
+        head -3 "$TMP/deepq_$name.err" | sed 's/^/        /'
+        continue
+    fi
+    count="$( attrOf "$out" callers count )"
+    rowed="$( skippedRow "$ext" "$BIN" "$deep" --skipped --no-cache )"
+    if [ "$depthPatched" = 1 ]; then
+        [ "$count" = 1 ] && ok "N[$name]: patched engine — --callers=foo count=1 past depth 65 535" \
+                         || no "N[$name]: patched engine — --callers=foo count=$count (want 1): the widened start_depth does not capture the call"
+        case "$name:$rowed" in
+            chain_kt:[01]|chain_rb:[01])   # these grammars may row the file for an unrelated nesting bound; the count is the claim
+                ok "N[$name]: patched engine — --skipped answers (exit 0, well-formed; the row itself is not judged)" ;;
+            chain_kt:*|chain_rb:*)
+                no "N[$name]: patched engine — --skipped did not answer ($rowed)" ;;
+            *:0) ok "N[$name]: patched engine — --skipped answers and does not disclose extract-partial (its facts are whole)" ;;
+            *:1) no "N[$name]: patched engine — still rowed extract-partial: kQueryEngineMaxStartDepth did not follow the field" ;;
+            *)   no "N[$name]: patched engine — --skipped did not answer ($rowed), so the missing row proves nothing" ;;
+        esac
+    else
+        [ "$rowed" = 1 ] && ok "N[$name]: unpatched engine — --skipped rows f.$ext why=extract-partial (cold; callers count=$count)" \
+                         || no "N[$name]: unpatched engine — no extract-partial row for f.$ext (cold; --skipped gave $rowed): the capture loss is silent"
+        "$BIN" "$deep" --cache="$TMP/deepq_$name.cache" >/dev/null 2>&1 || no "N[$name]: warm — the cache-writing first run exited rc=$?"
+        if ! ls "$TMP"/deepq_"$name".cache* >/dev/null 2>&1; then
+            no "N[$name]: warm presence — the first run wrote no cache (the warm row would have run cold)"
+        else
+            [ "$( skippedRow "$ext" "$BIN" "$deep" --skipped --cache="$TMP/deepq_$name.cache" )" = 1 ] \
+                && ok "N[$name]: unpatched engine — the cached re-run still rows f.$ext why=extract-partial (warm)" \
+                || no "N[$name]: unpatched engine — the cached re-run lost the extract-partial row (warm)"
+        fi
+    fi
+done
+ctl="$TMP/deepq/control_c"
+cout="$( "$BIN" "$ctl" --callers=foo --no-cache 2>/dev/null )"; crc=$?
+crow="$( skippedRow c "$BIN" "$ctl" --skipped --no-cache )"
+if [ "$crc" = 0 ] && [ "$( attrOf "$cout" callers count )" = 1 ] && [ "$crow" = 0 ]; then
+    ok "N[control_c]: the 60 000-term chain answers count=1 with no extract-partial disclosure"
+else
+    no "N[control_c]: the 60 000-term chain: rc=$crc count=$( attrOf "$cout" callers count ) --skipped=$crow (want 0: answered, not disclosed)"
+fi
+# FALLBACK (the path a re-vendor without 002 runs): nest(20) puts the call at visible depth 26.
+fb="$TMP/deepq/fallback_c"
+fbAt(){ RIPWIRE_TEST_QUERY_DEPTH_LIMIT="$1" "$BIN" "$fb" --skipped "${@:2}" 2>/dev/null; }
+[ "$( skippedRow c fbAt 25 --no-cache )" = 1 ] \
+    && ok "N[fallback]: limit 25 — a tree reaching depth 26 is rowed extract-partial (treeDeeperThan past a dead-end heavy sibling)" \
+    || no "N[fallback]: limit 25 — the depth-26 tree is not rowed: the disclosure path is broken"
+fbRow="$( skippedRow c fbAt 26 --no-cache )"
+[ "$fbRow" = 0 ] \
+    && ok "N[fallback]: limit 26 — --skipped answers and the same tree is not rowed (the bound is exact: depth > limit)" \
+    || no "N[fallback]: limit 26 — --skipped gave $fbRow (want 0; 1 = rowed at its own depth: treeDeeperThan is off by one)"
+fbAt 25 --cache="$TMP/deepq_fb.cache" >/dev/null || no "N[fallback]: the cache-writing run exited rc=$?"
+[ "$( skippedRow c fbAt 25 --cache="$TMP/deepq_fb.cache" )" = 1 ] && ls "$TMP"/deepq_fb.cache* >/dev/null 2>&1 \
+    && ok "N[fallback]: limit 25 — the cached re-run still rows it (never cached whole)" \
+    || no "N[fallback]: limit 25 — the cached re-run lost the row, or no cache was written"
+wideRow="$( skippedRow c env RIPWIRE_TEST_QUERY_DEPTH_LIMIT=8 "$BIN" "$TMP/deepq/wide_c" --skipped --no-cache )"
+[ "$wideRow" = 0 ] \
+    && ok "N[fallback]: limit 8 — --skipped answers and a wide file of 40 statements (depth 5) is not rowed (node count alone never discloses)" \
+    || no "N[fallback]: limit 8 — --skipped gave $wideRow (want 0; 1 = the wide shallow file was rowed: treeDeeperThan answered on node count)"
 
 # ── verdict ─────────────────────────────────────────────────────────────────────────────────────
 if [ "$fail" = 0 ]; then
