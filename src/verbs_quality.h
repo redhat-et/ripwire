@@ -1844,90 +1844,6 @@ inline constexpr const char* kQdRowLegend =
     "Every row the header's gating= counter counts also carries a gating attribute "
     "set to 1 — marked positively, never by the ABSENCE of sev or origin. ";
 
-// Emitted only when a defect-shape row is in the document: the facets defect= names, which one gates and
-// why, what a file-anchored row's sym= is, and what the kind does NOT check (so no row is not a verdict there).
-inline constexpr const char* kQdDefectShapeLegend =
-    "defect-shape rows name a known defect SHAPE this change added, in defect=: format-arity (a literal "
-    "std::format/print/format_to, fmt::, rw::emitTo/formatTo or Python \"literal\".format format whose "
-    "fields do not match its arguments), utf8-cut (C++ display text cut at a byte cap and given an ellipsis "
-    "with no UTF-8 boundary back-off in the function), dedup-first (C++ std::unique keeping the first of a "
-    "run over a type with a severity field that neither the predicate nor the sort before it reads) and "
-    "vacuous-assert (a Bash test script's assertion that PASSES on an empty text - an absence grep, [ -z ], a "
-    "cmp/diff/= of two texts - read off a run whose failure nothing checks: a capture, a pipe without pipefail, a "
-    "file it redirected into, a wrapper whose status is dropped; also a FAIL reporter called inside $( ), whose "
-    "flag dies with the subshell, an rc=$? no test reads, and a `| head || fallback` that reads head's status), "
-    "so a crash reads as PASS. A site is new only when its normalized text occurs more often than "
-    "at the baseline (repo-wide, per shape), so a moved or renamed one is not; was= and now= count the shape's sites "
-    "in the anchor, the innermost definition or, for top-level code, the file (then sym= is the path). "
-    "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt; npos-wrap and unsigned-wrap "
-    "gate in a changed function. utf8-cut, "
-    "dedup-first and vacuous-assert are always sev=\"minor\": report-only by facet, not by size. Python "
-    "percent-formatting and f-strings are not checked, nor the C printf family (printf, fprintf, snprintf), nor a format held in a named constant, a macro or a "
-    "runtime wrapper, a pack expansion, an argument that may be a macro (a name the file #defines, a function-like "
-    "macro the tree defines, or an ALL_CAPS name called; an object-like macro defined only in another file is not "
-    "seen), a call with a preprocessor directive inside it or under a literal #if 0 (#if false, #if (0), #if 0 && X "
-    "and the #else of #if 1 read as live), an escape that "
-    "spells a brace, an unqualified format() call, a named dedup predicate, a utf8 cut in a function that "
-    "backs off a continuation byte anywhere, or a vacuous-assert comparison of counts (a failed run counts 0 rows), "
-    "a text read off stderr, or a sentinel a helper prints on failure: no row there is no verdict. ";
-
-// Emitted only when a defect-shape unchecked-status row is in the document (beside kQdDefectShapeLegend): the shape, what
-// its p= and call= name, the fix, and the floors.
-inline constexpr const char* kQdUncheckedStatusLegend =
-    "unchecked-status: a call whose return is an I/O or child status, dropped, so a failure reads as success - C/C++ "
-    "pclose, rename, write, system or fflush, an fclose of a stream or a close of a descriptor the function wrote, or a waitpid "
-    "that drops the child's status too, made as a whole statement; Python subprocess.run with no check=, subprocess.call or "
-    "os.system as a whole statement or bound to a name no later line reads, or subprocess.run( ... ).stdout. p= is the first new "
-    "site's line and call= the call. Fix: check the status (check=True), or cast to (void) / bind to _ with a reason. Not "
-    "checked: a call inside a macro or helper argument, a stream written through another spelling, Go's _ = f() and Rust's "
-    "let _ = f(): no row there is no verdict. ";
-
-// Emitted only when a defect-shape unhandled-arm row is in the document (beside kQdDefectShapeLegend): the shape, what
-// its p= and why= name, the fix, and the floors.
-inline constexpr const char* kQdUnhandledArmLegend =
-    "unhandled-arm: a classifier over a closed set that gives a value it does not name no outcome - a C/C++ switch with no "
-    "default: over an in-tree enum that decides a value (an arm returns one, or every arm assigns one name) and leaves "
-    "an enumerator out (count sentinels and aliases are owed no arm); a shell case with no *) arm that ends its function with "
-    "every arm a return/echo/printf, or whose arms each set one name read after esac; a Python if/elif chain or match that "
-    "ends a value-returning function with no else, so an unmatched value returns None (an Enum this file defines is checked "
-    "for coverage). p= is the first new site's line and why= what is left without an outcome. Fix: add the arm, or a "
-    "default/else/*) that states the decision. Not checked: an enum defined outside the indexed tree or under #if, a switch "
-    "over an int, a comment in the switch that states the omission, a Python enum from another module, a chain of range "
-    "tests (score >= 90 ... elif score >= 80: only equality against a closed set is read), TypeScript (no never-check "
-    "reading) and Rust (the compiler checks match): no row there is no verdict. ";
-
-// Emitted only when a defect-shape zero-evidence row is in the document (beside kQdDefectShapeLegend): the shape, its
-// twin rule, and the floors.
-inline constexpr const char* kQdZeroEvidenceLegend =
-    "zero-evidence: a Bash test script's arm that PASSES when every run it reads exits 0 and prints nothing - an "
-    "absence grep, a cmp/diff/= of two answers (a determinism or warm==cold arm) - and that no TWIN can catch: no other "
-    "arm that reads the same run, the file its stdout or stderr went to, or a variable captured from them can go red "
-    "on that empty answer. A checked exit status does not help: exit 0 with an empty answer passes it. Not a row: an arm "
-    "whose claim IS emptiness ([ -z ], [ ! -s ] and no text compared), a statement a vacuous-assert shape already names. "
-    "Fix: add the positive twin - assert the answer holds the row or root the absence is judged in. Not checked: a twin "
-    "reached only through a helper's parameterized path ($TMP/$1.out), a verdict echoed by a helper (say $(hasnt ...)), and a "
-    "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. One line, "
-    "one row: when the arm also chains `&& ok ... || no ...`, this row stands for the line and no borrowed-verdict row is added. ";
-
-// Emitted only when a defect-shape status-unread row is in the document (beside kQdDefectShapeLegend): the shape, what it
-// shares with vacuous-assert, the fix, and the floors.
-inline constexpr const char* kQdStatusUnreadLegend =
-    "status-unread: a Bash test script that captures a command under test, x=$( cmd ), reads that command's exit status nowhere "
-    "(no rc=$? that is tested, no ||, no if around it, no set -e), and then judges $x with an arm that NEEDS text: a grep -q "
-    "without -v, a [ \"$x\" = LITERAL ], a case whose passing arm is a specific pattern. A run that prints the expected line and "
-    "then crashes passes that arm: the test reports a binary that died as one that worked. It is vacuous-assert's other half: "
-    "a crash that prints nothing passes an ABSENCE arm, a crash that prints the line passes a PRESENCE arm, and both come "
-    "from the same dropped status. The status verdict is the exit-status matcher's (the one gateexitcheck holds equal to "
-    "test/lib/exitstatus.py). Fix: read it, `x=$( cmd ) || exit 1` or `rc=$?` and a test of rc before the judgment. "
-    "Report-only: the row is a question, since a run meant to fail may be judged on its message alone. Not a row: a "
-    "capture whose status is read, a negative arm (grep -qv, [ -z ], a case whose only passing arm is *) or one for \"\"), a bare [ -n ] "
-    "or [ -s ] (the premise zero-evidence asks for), a command the exit-status matcher does not call under test (jq, a python3 "
-    "script, ls), an arm that also reads a run whose status IS read, an rc=$? taken and never compared (the unread-rc shape owns "
-    "that statement), a statement a vacuous-assert or zero-evidence row already names (one line, one row), a run read inline "
-    "(\"$( cmd )\" in the test), a pipe straight into the arm, and a [[ ]] test: no row there is no verdict. The run may instead "
-    "write a FILE the arm reads, `cmd >\"$out\"` then `grep -q X \"$out\"` or `cmp \"$out\" GOLDEN` (also through a function whose "
-    "writer takes the file as an argument): the same status rule, and a `>>` append is not read. ";
-
 // Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
 // the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
 inline constexpr const char* kQdSuperLinearLegend =
@@ -1943,96 +1859,11 @@ inline constexpr const char* kQdSuperLinearLegend =
     "loop in a caller, a callee's own cost, and a site whose every container is a parameter (its size is the caller's) "
     "are not rows. ";
 
-// Emitted only when a defect-shape silent-cap row is in the document (beside kQdDefectShapeLegend): the stop shapes, what
-// counts as a trace, and the floors. The measured precision is stated: 12 of 17 rows on this project's own tree are real
-// (docs/EVALS.md, SILENT-CAP-2), so the row is a question to answer, not a verdict.
-inline constexpr const char* kQdSilentCapLegend =
-    "silent-cap: a C++ loop or walk that STOPS at a constant limit and leaves no trace. The site: a counter the function "
-    "grows (++n, n + 1 passed on, C.size() of a list it appends to) against a constant or a fixed array's size, as a loop "
-    "condition beside another one (more && n < kMax), a bare stop (if n >= kMax: break / continue / return), a keep with no "
-    "else (if n < kMax: append), or X.substr( a, kMax ). Silent: the limit is named nowhere else in the function or in "
-    "another function of the tree outside such a stop, no static_assert names it, nothing counts or flags beside the stop, "
-    "the counter and the walked list's size are not read after it, and a returned value is one the function returns "
-    "elsewhere too. Also not a row: a loop that appends nothing and calls nothing, a list that grows again after the "
-    "loop, a keep whose caller counts beside the call, a name with total in it beside the list. why= names the limit. Fix: record the stop where a reader sees it (a capped / floor attribute, a "
-    "DISCLOSE), or say why it cannot change an answer and ack the row. About six rows in ten are real on the measured trees; "
-    "the others are work bounds that cut no answer and stops disclosed in a way this check does not read. Not checked: a "
-    "number as the limit (a runaway guard), a limit that is a parameter or a member (the caller's requested size), a "
-    "search that leaves on a find, a size filter on one input (if x.size() > kMax: skip), a std::min clamp, a fixed "
-    "format buffer, a flag the stop sets that no reader emits, C and the other languages: no row there is no verdict. ";
-
-// Emitted only when a defect-shape count-drift row is in the document (beside kQdDefectShapeLegend): the two checks and
-// the floors.
-inline constexpr const char* kQdCountDriftLegend =
-    "count-drift: a count word that introduces a list of names (\"the six facets: a, b, ...\", \"three verbs (a, b, c)\") in "
-    "Markdown or a C/C++ string literal, and the count is wrong: the list holds another number of names, or every name is "
-    "in one of the tree's string-literal name arrays (a kind table, a facet table) and that array holds another number - "
-    "why= says which, and names the members the list leaves out. Fix: correct the count or the list (a new member of the "
-    "array is usually what the text missed). Not checked: a count with no list after it, a list of prose or of glosses "
-    "that list (memguardcheck (B6b, B21)), a set held in an enum, a switch or a struct rather than a string array, a "
-    "Markdown file's own tables, and in an ingest_scope=\"changed-files\" answer an array in an unchanged file: no row "
-    "there is no verdict. ";
-
-// Emitted only when a defect-shape borrowed-verdict row is in the document (beside kQdDefectShapeLegend): the shape, where
-// its definition lives, and why the wrapped spelling is not one.
-inline constexpr const char* kQdBorrowedVerdictLegend =
-    "borrowed-verdict: a Bash test script that reports a verdict through `cmd && ok \"...\" || no \"...\"` on ONE physical "
-    "line. `||` binds to the whole `&&` chain, so the FAIL reporter fires when the PASS reporter ITSELF returns non-zero: a "
-    "failed write of the PASS line (a closed stdout, a full disk) runs the FAIL reporter for an arm that PASSED, in that "
-    "arm's own words. Fix: give the PASS reporter a contract it cannot break (`...; return 0`, so the `||` can only read "
-    "the condition), or split the two reports so that neither one's status reaches the other: an if/else, or a "
-    "`|| { no \"...\"; return 1; }` whose FAIL arm ends the arm before the `ok \"...\"` on the next statement (a bare "
-    "`|| no \"...\"` falls through and prints both). Report-only: whether a given chain misreports "
-    "depends on that reporter's return contract, which this check does not read. Not a row: the same chain spelled across "
-    "backslash-continued lines (the identical construct, left alone on purpose), the reverse polarity (`&& no ... || ok "
-    "...`, whose FAIL arm runs first), a chain inside a $( ) or a heredoc body, a PASS reporter the script never defines "
-    "and does not name like one, a script outside a test path, and a line a zero-evidence or vacuous-assert row already "
-    "names (one line, one row: that row is the deeper defect): no row there is no verdict. ";
-
 // Emitted only when a new-clone-of-reused-helper row is in the document: why no duplication row stands beside it.
 inline constexpr const char* kQdReusedCloneLegend =
     "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
     "row is printed beside it. sym= is the member list, helper= the reused helper, now= its fan-in (tokens= and at= read as on every "
     "clone row). ";
-
-// Emitted only when a defect-shape npos-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it gates,
-// what clears it, the fix, and the floors.
-inline constexpr const char* kQdNposWrapLegend =
-    "npos-wrap: C++ `x.find( c ) + K` (find, rfind or a find_*_of; K any addend but a literal 0) with no npos test of that value "
-    "earlier in the function. On a miss npos + K wraps to K - 1 (npos + 1 is 0, the start of the text): a Release build silently "
-    "reads it as a position, and -fsanitize=integer "
-    "traps it. GATES in a changed function (one the change added or edited); in a function it did not edit the row is "
-    "sev=\"minor\". p= is the first new site's line. Cleared by any earlier test the scan "
-    "can read: the same call, or a name bound to it, compared with npos (a ?: arm, an if, an early return, a loop condition); "
-    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' ); a find "
-    "that has a start position is cleared only by one with the same start, token for token, searching the same way: not by "
-    "one with no start, another start, or the other direction, rfind for find); or a "
-    "starts_with / ends_with / contains on it with such a literal. Fix: branch on npos (`p == npos ? whole : s.substr( p + 1 )`), "
-    "or ack the row naming the invariant that makes the byte present. Not checked: a guard after the site, a helper or "
-    "invariant that proves the byte, a value parenthesized before the +, `K + x.find( c )`: no row there is no verdict. ";
-
-// Emitted only when a defect-shape npos-stored row is in the document (beside kQdDefectShapeLegend): the shape and why it is
-// report-only.
-inline constexpr const char* kQdNposStoredLegend =
-    "npos-stored: C++ `p = x.find( c ); ... p + K` where nothing compares p (==, !=, <, >, a std::min / std::max clamp) "
-    "earlier in the function and no presence test clears the find. p= is the first new use's line. Report-only: whether a "
-    "test the scan sees dominates the use is not proven, so it is debt to read; npos-wrap is the gating inline form. ";
-
-// Emitted only when a defect-shape unsigned-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it
-// gates, the fix, and the floors.
-inline constexpr const char* kQdUnsignedWrapLegend =
-    "unsigned-wrap: a C++ counter n post-decremented inside its own test against zero (the `> 0` and `== 0` forms) where the "
-    "nearest declaration of n in scope earlier in the function (its parameters included) is unsigned (size_t, size_type, "
-    "unsigned, a uintN_t) and nothing rules a zero n out first: no left operand of && tests n nonzero, and no earlier "
-    "`if( n == 0 )` / `if( !n )` in the same or an enclosing block leaves on zero (return, continue, break, throw, co_return) "
-    "with n unwritten and unaliased (no &n or std::addressof, no reference or std::ref to it, no [&] lambda) and the "
-    "decrement running once past it (not in a loop, lambda or local class opened after it, no case label, #if arm or "
-    "structured binding of n between, no goto in the function). The final test still decrements, so a counter at 0 "
-    "wraps to its type's maximum: a Release build is silent, and -fsanitize=integer traps it. GATES in a changed function, like "
-    "npos-wrap. p= is the first new site's line. Fix: count a 1-based cursor down (test c > 0, then pre-decrement c; index "
-    "c - 1), or ack the row. Not checked: a member, global or auto counter, a post-decrement alone or tested with != 0, a "
-    "pre-decrement, `size() - 1`, n passed by reference to a call between the guard and the decrement (std::swap, >>), a "
-    "preprocessor directive that does not begin its line (`/* c */ #ifdef`): no row there is no verdict. ";
 
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
@@ -2384,26 +2215,26 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::perfshape_kind::kName; },  rw::quality::perfshape_kind::kLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return !r.blockAt.empty(); },                            kQdCloneBlockLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
-    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != "super-linear"; },  kQdUncheckedStatusLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::defectshape_kind::kName; },                      rw::quality::defectshape_kind::kLegend },
+    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != "super-linear"; },  rw::quality::defectshape_kind::kUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnhandledArm ); }, kQdUnhandledArmLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnhandledArm ); }, rw::quality::defectshape_kind::kUnhandledArmLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::ZeroEvidence ); }, kQdZeroEvidenceLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::ZeroEvidence ); }, rw::quality::defectshape_kind::kZeroEvidenceLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::CountDrift ); }, kQdCountDriftLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::CountDrift ); }, rw::quality::defectshape_kind::kCountDriftLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, kQdBorrowedVerdictLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, rw::quality::defectshape_kind::kBorrowedVerdictLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, kQdSilentCapLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, rw::quality::defectshape_kind::kSilentCapLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposWrap ); }, kQdNposWrapLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposWrap ); }, rw::quality::defectshape_kind::kNposWrapLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposStored ); }, kQdNposStoredLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposStored ); }, rw::quality::defectshape_kind::kNposStoredLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnsignedWrap ); }, kQdUnsignedWrapLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnsignedWrap ); }, rw::quality::defectshape_kind::kUnsignedWrapLegend },
     { []( const rw::quality::Regression& r )
-      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::StatusUnread ); }, kQdStatusUnreadLegend },
+      { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::StatusUnread ); }, rw::quality::defectshape_kind::kStatusUnreadLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
@@ -3751,7 +3582,7 @@ QdRowModel qdRowModel( const rw::quality::Regression& r, bool gatingAllowed, std
 // the row offers no body.
 std::string qdExpandNextAttr( const rw::quality::Regression& r, const QdRowModel& m )
 {
-    if( !m.gating || !rw::quality::rowShowsLocator( r ) || r.kind == "new-clone-of-reused-helper" || ( r.kind == "defect-shape" && r.sym == r.path ) )
+    if( !m.gating || !rw::quality::rowShowsLocator( r ) || r.kind == "new-clone-of-reused-helper" || ( r.kind == rw::quality::defectshape_kind::kName && r.sym == r.path ) )
     {
         return std::string();
     }

@@ -21,7 +21,7 @@
 #          MEASURED, one generated 4,000-site file: 560,140,100 -> 337,798 byte-or-probe reads and
 #          16,000,000 -> 7,999 span tests; 18.3% of the verb's instructions retired.
 #
-#   row 8  appendDefectShapeRows' defect-credit loop.  `find_if` over the GROWING `credited` vector per
+#   row 8  defectshape_kind::judge's defect-credit loop (qdkind_defectshape.h; appendDefectShapeRows then).  `find_if` over the GROWING `credited` vector per
 #          distinct new site: N^2/2. Now a HashMap side-table beside the vector, which stays the ordered
 #          truth because the row loop reads it in order and the probe mutates what it finds.
 #          MEASURED, 16,000 new sites: 127,992,000 -> 16,000 compares; 1.65% of the verb.
