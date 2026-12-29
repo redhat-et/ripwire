@@ -356,6 +356,11 @@ def write_swift_branches(fixture, flag, maybe):
     fixture("steerarmother", maybe + arm.format("let .some(seen)") + "        print(seen)\n    default:\n", "seen", close="    }\n")
     fixture("steerarmplain", maybe + arm.format(".some(true)"), "seen", close=rest)
     fixture("steerarmvalue", maybe + arm.format(".some(seen)"), "seen", close=rest)
+    # The value a clause binds is read before the clause's name hides the flag; the next clause already sees the new name.
+    fixture("steerinitguard", flag, "", test=leave.format("let seen = Optional(seen), seen"))
+    fixture("steerinitif", flag, "let seen = Optional(seen), seen")
+    fixture("steerinittuple", flag, "case let (seen, n) = (seen, 1), seen, n > 0")
+    fixture("steerinitnext", maybe, "let seen = maybe, let other = Optional(seen), other")
 
 
 def write_swift(d):

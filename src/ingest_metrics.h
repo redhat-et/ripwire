@@ -2032,18 +2032,29 @@ inline void steer_dartIfCondition( CcAccum& acc, TSNode branch, std::string_view
 }
 // Swift: each comma-separated clause of an if / while condition is its own `condition` child, and a switch holds its subject in `expr`.
 // The clauses are read in source order. A name an earlier clause binds (`if let seen = maybe, seen`, `if case let (seen, n) = p, seen`)
-// is that binding, not the outer local, and the binding's own patterns are no reads.
+// is that binding, not the outer local, and the binding's own patterns are no reads. The name hides the outer local from the comma that
+// ends its clause: in `if let seen = Optional(seen), seen` the value reads the outer one. That comma has no field; a tuple pattern's has.
 inline void steer_swiftCondition( CcAccum& acc, TSNode branch, std::string_view src )
 {
     std::vector<std::string_view> bound;   // allocates only when a clause binds a name
+    std::vector<std::string_view> fresh;   // the names of the clause being read, not hiding anything yet
     bool                          binds = false;   // a `let` / `var` came first: the patterns after it bind
     ChildCursor                   cursor( branch );
-    forEachNamedChild( branch, cursor.cur, [ & ]( TSNode c ) {
+    forEachChild( branch, cursor.cur, [ & ]( TSNode c ) {
         const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
         const char* ct    = ts_node_type( c );
+        if( !ts_node_is_named( c ) )
+        {
+            if( field == nullptr && kindIs( ct, "," ) )
+            {
+                bound.insert( bound.end(), fresh.begin(), fresh.end() );
+                fresh.clear();
+            }
+            return true;
+        }
         if( field != nullptr && kindIs( field, "bound_identifier" ) )
         {
-            bound.push_back( nodeTextOf( c, src ) );
+            fresh.push_back( nodeTextOf( c, src ) );
         }
         else if( field == nullptr || ( !kindIs( field, "condition" ) && !kindIs( field, "expr" ) ) )
         {
@@ -2055,7 +2066,7 @@ inline void steer_swiftCondition( CcAccum& acc, TSNode branch, std::string_view 
         }
         else if( kindIs( ct, "pattern" ) )
         {
-            steer_swiftPatternNames( c, binds, [ & ]( TSNode name ) { bound.push_back( nodeTextOf( name, src ) ); } );
+            steer_swiftPatternNames( c, binds, [ & ]( TSNode name ) { fresh.push_back( nodeTextOf( name, src ) ); } );
         }
         else
         {
