@@ -13,9 +13,10 @@ asks the same for the methods ActiveSupport gives every object and every zone (4
 gems' own trees keep their edges to the methods they define.
 
 The edge stands when the caller's file names the bound method's class. It also stands, with no mention, when the tree itself
-gives the method to the framework's objects: a reopened framework class (`class ActiveRecord::Relation`), a module handed to
-one (`ActiveRecord::Relation.prepend( M )`, `.send( :include, M )`, `prepend M` in an `ActiveSupport.on_load` block), or a
-reopened `Object`, `Kernel` or `BasicObject`. Otherwise the call is declined and counted (`declined_calls=` on the definition
+gives the method to the framework's objects: a reopened class of a framework it does not define (`class
+ActiveRecord::Relation`), a module handed to one (`ActiveRecord::Relation.prepend( M )`, `.send( :include, M )`, `prepend M`
+anywhere in an `ActiveSupport.on_load` block), a reopened `Object`, `Kernel` or `BasicObject`, or a module any of those
+includes. Otherwise the call is declined and counted (`declined_calls=` on the definition
 it could have meant), never retargeted. A split with one evidenced arm stays a split. `test/rubyframeworknamescheck.sh`.
 
 Measured with `--pin-census` on two Rails applications and the ActiveRecord 8.1.4.1 `lib/` tree, `main` (7483d2d26) vs this
@@ -39,6 +40,8 @@ prepends to ActiveRecord keep their edges.
 
 Known floors, each pinned in the gate or stated in `src/graph.h`: an object handed in with no mention of its class in the
 file loses the by-name edge to `declined_calls=` (the three true edges among the 80 sampled). The evidence is the tree's, not
-the file's. A module that its patching file first passes to some other call is not seen as handed to the framework. A split
+the file's. A module that its patching file first passes to some other call is not seen as handed to the framework. A bare `include M`
+written after an `on_load` block, in the same class or module body, reads as the block's: no block's end is recorded (18 such
+mixins, against 828 inside a block, in the gems of one machine's Ruby installs). A split
 with one evidenced arm is kept whole, false arms included. A member call whose only bound target was a def nested in a method
 is external even when the right definition is elsewhere in the tree (22 `name` sites in ActiveRecord's own tree).

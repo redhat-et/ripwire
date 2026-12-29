@@ -27,8 +27,8 @@ namespace rw
 //   * defines: the tree opens the row's home constant. The Rails gems' own trees open it (lib/active_record/relation/
 //     query_methods.rb opens ActiveRecord::QueryMethods), and their methods are in-tree definitions the gate has no reason
 //     to doubt, so those trees keep their maps.
-// Ruby-only: the evidence is Ruby's constant spelling and Ruby's constant index (resolve.h RubyBaseScope::opened, empty in a
-// tree with no Ruby superclass or mixin — the home test then finds nothing and only the uses test decides).
+// Ruby-only: the evidence is Ruby's constant spelling and Ruby's constant index (resolve.h RubyBaseScope::opened; a tree with
+// no Ruby superclass or mixin has no base scope, and rubyFrameworksInUse then builds the constants alone).
 struct RubyFrameworkRow
 {
     std::string_view        home;         // a constant whose open shows the tree defines the framework: the row stays off
@@ -59,29 +59,31 @@ struct RubyFrameworks
     std::vector<std::span<const std::string_view>> tables;   // each strictly sorted
     HashSet<NodeId>                                ownDefs;  // see rubyFrameworkOwnDefs
 
-    // Is `r` a Ruby call spelled like a method of a framework in use?
-    bool names( const Reference& r ) const
+    // Is `name`, a call or a def written in `lang`, a Ruby one spelled like a method of a framework in use?
+    bool names( Lang lang, std::string_view name ) const
     {
-        const auto holds = [ & ]( std::span<const std::string_view> table )
-        { return sortutil::binarySearch( table.begin(), table.end(), std::string_view( r.calleeName ), sortutil::svLess ); };
-        return r.lang == Lang::Ruby && std::ranges::any_of( tables, holds );
+        const auto holds = [ & ]( std::span<const std::string_view> table ) { return sortutil::binarySearch( table.begin(), table.end(), name, sortutil::svLess ); };
+        return lang == Lang::Ruby && std::ranges::any_of( tables, holds );
     }
 };
 
-// Does call `r` leave what follows it handed to a framework's class? `ActiveRecord::Relation.prepend( M )`, `ActiveRecord::Base
-// .send( :include, M )` and `ActiveSupport.on_load( … ) do`, whose block runs as the class's body, start it; a receiver-less
-// mixin (`prepend M`, a statement of that block) keeps what `before` says; any other call ends it.
-inline bool rubyPatchesFramework( const Reference& r, bool before )
+// Does call `r` patch a framework: a call on one of its constants that hands its arguments over (`ActiveRecord::Relation.prepend(
+// M )`, `ActiveRecord::Base.send( :include, M )`), or `ActiveSupport.on_load( … ) do`, whose block runs as the class's body?
+inline bool rubyPatchesFramework( const Reference& r )
 {
-    static constexpr std::string_view kVerbs[] = { "extend", "include", "prepend", "on_load", "public_send", "send" };
-    const auto        verb  = std::ranges::find( kVerbs, std::string_view( r.calleeName ) );
-    const bool        mixin = verb < std::begin( kVerbs ) + 3;
-    if( r.recv != RecvKind::NamedVar )
+    static constexpr std::string_view kVerbs[] = { "extend", "include", "on_load", "prepend", "public_send", "send" };
+    if( r.recv != RecvKind::NamedVar || std::ranges::find( kVerbs, std::string_view( r.calleeName ) ) == std::end( kVerbs ) )
     {
-        return before && mixin && r.recv == RecvKind::None;
+        return false;
     }
     const std::string_view path = r.fieldName();   // the receiver's constant as written; a one-segment constant is recvVar's
-    return verb != std::end( kVerbs ) && rubyConstantUnder( path.empty() ? std::string_view( r.recvVar ) : path, externalnames::kRailsNamespaces );
+    return rubyConstantUnder( path.empty() ? std::string_view( r.recvVar ) : path, externalnames::kRailsNamespaces );
+}
+
+// Is `r` a mixin with no receiver (`prepend M`): the class body's, or an on_load block's?
+inline bool rubyBareMixin( const Reference& r )
+{
+    return r.recv == RecvKind::None && ( r.calleeName == "extend" || r.calleeName == "include" || r.calleeName == "prepend" );
 }
 
 // The in-tree module a written constant names where `inc` writes it; empty for a class, which is never mixed in, and for a
@@ -115,7 +117,7 @@ inline std::vector<RubyPatchEvent> rubyPatchEvents( const IngestResult& ing, std
     const auto isCall = [ & ]( const Reference& r ) { return r.lang == Lang::Ruby && r.role == RefRole::Call && !r.isInherit && r.fileId < fileCount; };
     for( const Reference& r : ing.references )
     {
-        if( isCall( r ) && rubyPatchesFramework( r, false ) )
+        if( isCall( r ) && rubyPatchesFramework( r ) )
         {
             patching[ r.fileId ] = 1;
         }
@@ -140,20 +142,30 @@ inline std::vector<RubyPatchEvent> rubyPatchEvents( const IngestResult& ing, std
 }
 
 // The modules the tree hands to a framework's classes, by constant: one sweep over each patching file's calls and constants
-// in source order (rubyPatchesFramework). Floor: a file's constants are indexed at their first mention in a scope, so a module
-// passed to something else first is not seen here, and its methods ask for evidence like any other.
+// in source order. A patching call hands over the constants up to the next call; after an on_load, so does each bare mixin
+// written in the class or module body the on_load is written in, whatever the block calls in between. Two floors: a file's
+// constants are indexed at their first mention in a scope, so a module passed to something else first is not seen here, and
+// its methods ask for evidence like any other; and no block's end is recorded, so a bare mixin of that body written after
+// the block reads as the block's.
 inline HashSet<std::string> rubyFrameworkPatches( const IngestResult& ing, const RubyBaseScope& bases )
 {
     HashSet<std::string> out;
     std::uint32_t        fileId = kNoFile;
     bool                 handed = false;
+    bool                 loaded = false;     // an on_load is behind us in this file, written in body `body`
+    std::uint32_t        body   = kNoFile;
     for( const RubyPatchEvent& e : rubyPatchEvents( ing, bases.ix.opensByFile.size() ) )
     {
+        loaded = loaded && e.fileId == fileId;
         handed = handed && e.fileId == fileId;
         fileId = e.fileId;
         if( e.call != nullptr )
         {
-            handed = rubyPatchesFramework( *e.call, handed );
+            const std::uint32_t at     = rubyInnermostOpen( bases.ix.opensByFile[ fileId ], e.byte );
+            const bool          onLoad = e.call->calleeName == "on_load" && rubyPatchesFramework( *e.call );
+            handed = rubyBareMixin( *e.call ) ? loaded && at == body : !onLoad && rubyPatchesFramework( *e.call );
+            loaded = loaded || onLoad;
+            body   = onLoad ? at : body;
         }
         else if( std::string module = handed ? rubyModuleNamedBy( ing, bases, *e.constant ) : std::string {}; !module.empty() )
         {
@@ -163,35 +175,50 @@ inline HashSet<std::string> rubyFrameworkPatches( const IngestResult& ing, const
     return out;
 }
 
-// The in-tree defs, named in a table in use, that need no mention in the caller's file: Ruby runs them on the framework's own
-// objects. A def counts when the innermost class or module around it is one of `everyObject` (a reopened Object, Kernel,
-// BasicObject), a constant of a used framework's own namespace (`class ActiveRecord::Relation; def pluck` — reopened, not
-// defined, or the row were off), or a module the tree hands to one (rubyFrameworkPatches).
-inline HashSet<NodeId> rubyFrameworkOwnDefs( const IngestResult& ing, const RubyBaseScope& bases, std::span<const RubyFrameworkRow* const> used,
-                                             std::span<const std::string_view> everyObject )
+// Every module whose methods a framework's objects answer: the ones the tree hands them (rubyFrameworkPatches), the ones a
+// framework class it reopens (one under `own`) or a class every object descends from (`everyObject`) mixes in, and what all
+// of those include in turn. `constants` is graph.h RubyConstantAncestry.
+template<class Constants>
+inline HashSet<std::string> rubyHandedModules( const IngestResult& ing, const RubyBaseScope& bases, const Constants& constants,
+                                               std::span<const std::string_view> own, std::span<const std::string_view> everyObject )
 {
-    const HashSet<std::string> patches = rubyFrameworkPatches( ing, bases );
-    HashSet<NodeId>            out;
+    HashSet<std::string>     handed = rubyFrameworkPatches( ing, bases );
+    std::vector<std::string> open( everyObject.begin(), everyObject.end() );
+    for( const auto& [ constant, edges ] : constants.sides )
+    {
+        for( const auto& e : edges )
+        {
+            if( Constants::mixesIn( e ) && rubyConstantUnder( constant, own ) )
+            {
+                handed.insert( e.fqn );
+            }
+        }
+    }
+    open.insert( open.end(), handed.begin(), handed.end() );
+    constants.handOn( std::move( open ), handed, []( const std::string& ) {} );
+    return handed;
+}
+
+// The in-tree defs, named in one of `tables`, that need no mention in the caller's file: Ruby runs them on the framework's own
+// objects. A def counts when the innermost class or module around it is one of `everyObject` (a reopened Object, Kernel,
+// BasicObject), a constant under `own`, the namespaces of the frameworks the tree does not define (`class ActiveRecord::
+// Relation; def pluck` is a reopen there, and a definition in ActiveRecord's own tree), or a module one of those answers
+// (rubyHandedModules). Any table's name counts on any of them: `Relation#present?` is ActiveSupport's name on
+// ActiveRecord's class.
+inline HashSet<NodeId> rubyFrameworkOwnDefs( const IngestResult& ing, const RubyBaseScope& bases, const HashSet<std::string>& handed,
+                                             const RubyFrameworks& frameworks, std::span<const std::string_view> own, std::span<const std::string_view> everyObject )
+{
+    HashSet<NodeId> out;
     for( const Symbol& s : ing.symbols )
     {
-        if( s.lang != Lang::Ruby || ( s.kind != SymKind::Function && s.kind != SymKind::Method ) || s.fileId >= bases.ix.opensByFile.size() )
+        if( ( s.kind != SymKind::Function && s.kind != SymKind::Method ) || s.fileId >= bases.ix.opensByFile.size() || !frameworks.names( s.lang, s.name ) )
         {
             continue;
         }
         const std::vector<RubyOpenRec>& opens = bases.ix.opensByFile[ s.fileId ];
         const std::uint32_t             at    = rubyInnermostOpen( opens, s.sigStartByte );
-        if( at == kNoFile )
-        {
-            continue;
-        }
-        const std::string& owner = opens[ at ].fqn;
-        const bool         every = std::ranges::find( everyObject, owner ) != everyObject.end() || patches.find( owner ) != patches.end();
-        if( std::ranges::any_of( used, [ & ]( const RubyFrameworkRow* row )
-            {
-                const std::string_view own = row->home.substr( 0, row->home.find( "::" ) );
-                return ( every || rubyConstantUnder( owner, { &own, 1 } ) )
-                    && sortutil::binarySearch( row->names, row->names + row->namesCount, std::string_view( s.name ), sortutil::svLess );
-            } ) )
+        const std::string_view          owner = at != kNoFile ? std::string_view( opens[ at ].fqn ) : std::string_view {};
+        if( at != kNoFile && ( std::ranges::find( everyObject, owner ) != everyObject.end() || rubyConstantUnder( owner, own ) || handed.find( opens[ at ].fqn ) != handed.end() ) )
         {
             out.insert( s.id );
         }
@@ -199,24 +226,39 @@ inline HashSet<NodeId> rubyFrameworkOwnDefs( const IngestResult& ing, const Ruby
     return out;
 }
 
-// The rows whose framework the tree uses and does not define, in row order, and the defs they keep.
-inline RubyFrameworks rubyFrameworksInUse( const IngestResult& ing, const RubyBaseScope& bases, std::span<const std::string_view> everyObject )
+// The rows whose framework the tree uses and does not define, in row order, and the defs they keep. `bases` holds no constant
+// in a tree with no Ruby superclass or mixin: the constants are then indexed here, once a row is in use.
+template<class Constants>
+inline RubyFrameworks rubyFrameworksInUse( const IngestResult& ing, const RubyBaseScope& bases, const Constants& constants, std::span<const std::string_view> everyObject )
 {
-    RubyFrameworks                       out;
-    std::vector<const RubyFrameworkRow*> used;
+    const auto uses = [ & ]( const RubyFrameworkRow& row )
+    {
+        return std::ranges::any_of( ing.includes, [ & ]( const Include& inc ) { return inc.isSymbolic && rubyConstantUnder( inc.target, { row.uses, row.usesCount } ); } );
+    };
+    RubyFrameworks out;
+    if( std::ranges::none_of( kRubyFrameworkRows, uses ) )
+    {
+        return out;
+    }
+    const RubyBaseScope           alone = bases.ix.opensByFile.empty() ? rubyConstantScope( ing ) : RubyBaseScope {};
+    const RubyBaseScope&          scope = bases.ix.opensByFile.empty() ? alone : bases;
+    std::vector<std::string_view> own;   // the namespaces of the frameworks the tree does not define
     for( const RubyFrameworkRow& row : kRubyFrameworkRows )
     {
-        const std::span<const std::string_view> uses( row.uses, row.usesCount );
-        if( bases.opened.find( std::string( row.home ) ) == bases.opened.end()
-            && std::ranges::any_of( ing.includes, [ & ]( const Include& inc ) { return inc.isSymbolic && rubyConstantUnder( inc.target, uses ); } ) )
+        if( scope.opened.find( std::string( row.home ) ) != scope.opened.end() )
         {
-            used.push_back( &row );
+            continue;
+        }
+        own.push_back( row.home.substr( 0, row.home.find( "::" ) ) );
+        if( uses( row ) )
+        {
             out.tables.emplace_back( row.names, row.namesCount );
         }
     }
-    if( !used.empty() )
+    std::ranges::sort( own );
+    if( !out.tables.empty() )
     {
-        out.ownDefs = rubyFrameworkOwnDefs( ing, bases, used, everyObject );
+        out.ownDefs = rubyFrameworkOwnDefs( ing, scope, rubyHandedModules( ing, scope, constants, own, everyObject ), out, own, everyObject );
     }
     return out;
 }

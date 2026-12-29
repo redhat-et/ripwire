@@ -4986,7 +4986,7 @@ struct BuiltinMethodGate
         {
             return false;
         }
-        return builtinNamed( r ) || tbl.rubyFrameworks.names( r );
+        return builtinNamed( r ) || tbl.rubyFrameworks.names( r.lang, r.calleeName );
     }
 
     // Is the call's name in its language's OWN builtin table? A name only a framework row holds asks the same evidence but
@@ -7326,7 +7326,8 @@ inline RubyClassObjects::Tables buildRubyClassObjects( const IngestResult& ing, 
     return tables;   // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
-// The Ruby constant index as an example group's self reads it (ruby_groupself.h RubyGroupSelf::noteAncestors).
+// The Ruby constant index as an example group's self (ruby_groupself.h RubyGroupSelf::noteAncestors) and the framework rows
+// (ruby_frameworks.h rubyHandedModules) read it.
 struct RubyConstantAncestry
 {
     const RubyBaseScope&                                       bases;
@@ -7348,6 +7349,28 @@ struct RubyConstantAncestry
     // its includer's class object? What a module extends itself with stays its own, and only a
     // root has a superclass, itself a root (Class < Module < Object).
     static bool handsOn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass && e.how != RubyAncestry::Extend; }
+
+    // Every ancestor the constants in `open` hand on, theirs too, into `reached`; `visit` sees each new one once.
+    template<class Visit>
+    void handOn( std::vector<std::string> open, HashSet<std::string>& reached, const Visit& visit ) const
+    {
+        while( !open.empty() )
+        {
+            const std::string from = std::move( open.back() );
+            open.pop_back();
+            for( const RubyAncestorEdge& e : edgesOf( from ) )
+            {
+                if( handsOn( e ) && reached.insert( e.fqn ).second )
+                {
+                    visit( e.fqn );
+                    open.push_back( e.fqn );
+                }
+            }
+        }
+    }
+
+    // Every module `from`'s own objects or its class object answer: what it mixes in, on either side.
+    static bool mixesIn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass; }
 };
 
 // RubyTopSelf's example groups over one graph. RESOLVE-WORKERS: built once, on the caller's thread — reach.ancestorsOf is the
@@ -12334,7 +12357,6 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // cannot reach an unrelated in-tree `Base` — and by the implementor pass below. Empty on a Ruby-free corpus.
     const RubyBaseScope rubyBases = buildRubyBaseScope( ing );
     g.rubyBasesUnscoped = rubyBases.disclosure.unscoped;   // ruby_bases_unscoped= (absent at zero)
-    builtinGateTables.rubyFrameworks = rubyFrameworksInUse( ing, rubyBases, kRubyInstanceRoots );   // before any call is judged
     {
         PROFILE_SCOPE_DESCRIBE( "buildGraph/2h: CHA-lite inheritance name graph" );
         for( const Reference& ir : ing.references )
@@ -12385,6 +12407,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     const RubyTypedReceivers       rubyTypes{ .reach = rubyReach, .up = rubyUp, .narrower = narrower, .tbl = rubyTypesTables };
     RubyClassObjects::Tables       rubyClassTables = buildRubyClassObjects( ing, rubyTypes, rubyBases );   // a receiver that is a class
     const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
+    builtinGateTables.rubyFrameworks = rubyFrameworksInUse( ing, rubyBases, RubyConstantAncestry { .bases = rubyBases, .sides = rubyClassTables.fqnSides }, kRubyInstanceRoots );   // before any call is judged
     RubyTopSelf::Tables            rubyTopTables = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
     rubyTopTables.groups = buildRubyExampleGroups( ing, rubyReach, rubyBases, rubyClasses );
     const RubyTopSelf              rubyTop{ .ing = ing, .reach = rubyReach, .tbl = rubyTopTables };
