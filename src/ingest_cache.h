@@ -434,7 +434,10 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 464;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 466;          // bump on any grammar/.scm/extraction change
+                                                      // 466 = 2026-12-29, #873 Swift follow-up (PLACEHOLDER above main's 464 and its rich file tag 465; rich file tag 467;
+                                                      //   the landing renumbers): the Swift steering walk reads `guard` and `repeat`-`while` conditions, and a name a
+                                                      //   `switch` arm binds hides the outer local, so cached Swift steer and tangle scores move. kCacheVersion unchanged (66).
                                                       // 464 = 2026-12-28, lane ATOMIC-EDGE (#1117; PLACEHOLDER above main's 463 (train #1120), the landing renumbers;
                                                       //   rich file tag 465): a C++ member written as a std class template of externalnames.h
                                                       //   kCppStdReceiverTypes that is neither a smart pointer nor an element container

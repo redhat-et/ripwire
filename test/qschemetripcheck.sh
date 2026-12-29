@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-29, #873 Swift follow-up, on main 9732d8ddd: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 464 -> 466 (placeholder above main's 464 and its rich 465; rich 467; the landing renumbers): the Swift
+#   steering walk reads guard and repeat-while conditions, and switch-arm names hide the outer local. kCacheVersion 66 and
+#   kQSnapCacheScheme unchanged. Nothing else moved. Hash cd9bc47f14…71c2532ed0.
 # 2026-12-28, fix/cpp-std-receiver-edges (lane ATOMIC-EDGE, #1117), rebased on main f21ec11af: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 463 -> 464 (placeholder above main's 463, train #1120; rich 465; the landing renumbers): a C++ std-template member
 #   field records its std type (ingest_relations.h captureStdTemplateField). kCacheVersion 66 and kQSnapCacheScheme unchanged.
