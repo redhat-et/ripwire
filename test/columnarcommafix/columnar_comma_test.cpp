@@ -42,7 +42,7 @@ int main( int argc, char** argv )
     //     comma-bearing section name (a code reference whose enclosing symbol happens to be that section).
     std::vector<std::uint32_t> fileIds = { 1, 0 };
     std::vector<std::uint32_t> lines   = { 11, 4 };
-    std::vector<RefRole>       roles   = { RefRole::Call, RefRole::Read };
+    std::vector<const char*>   roles   = { refRoleTag( RefRole::Call ), refRoleTag( RefRole::Read ) };   // each row's role= spelling
     std::vector<std::string>   inNames = { "saveThing", "results, discussion" };
     std::fprintf( out, "USESROWS_BEGIN\n" );
     emitColumnarUseSites( out, ing, "sym=\"loadThing\" count=\"2\"", fileIds, lines, roles, inNames );
