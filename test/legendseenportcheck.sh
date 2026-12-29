@@ -164,7 +164,11 @@ import { pathToFileURL } from "node:url";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 const [ loader, repo, plain ] = process.argv.slice( 2 );
+// OC_FAKE_HOST stands in for the host binary the plugin asks `--version`, for the import only (CodeRabbit #1167)
+const realExec = process.execPath;
+if( process.env.OC_FAKE_HOST ) { process.execPath = process.env.OC_FAKE_HOST; }
 const def = ( await import( pathToFileURL( loader ).href ) ).default;
+process.execPath = realExec;
 const out = { kind: typeof def, v1: {}, v2: {} };
 const cmd = "ripwire . --callers=helper";
 const text = readFileSync( plain, "utf8" );
@@ -220,6 +224,17 @@ JS
     if [ "$( j .kind1 )" = function ] && [ "$( j .kind2 )" = object ]; then
         ok "(C) the loader's default is the 1.x factory on a host that is not opencode 2.x, and the 2.x { id, setup } object when 2.x is pinned"
     else no "(C) loader default kinds: unpinned=$( j .kind1 ) pinned-2=$( j .kind2 ) (want function, object)"; fi
+    # hostMajor()'s positive detection, unpinned: a host that answers "opencode v2.0.29" gets the object, "opencode v1.4.3"
+    # the factory, and RIPWIRE_OPENCODE_API=1 wins over a detected 2.x host. A probe that always answered 0 passes the arm
+    # above; it fails this one.
+    printf '#!/bin/sh\necho "opencode v2.0.29"\n' >"$TMP/host2"; printf '#!/bin/sh\necho "opencode v1.4.3"\n' >"$TMP/host1"
+    chmod +x "$TMP/host2" "$TMP/host1"
+    ock(){ ( cd "$REPO" && env "$@" HOME="$IH" PATH="$HPATH" node "$TMP/oc.mjs" "$IH/.config/opencode/plugin/ripwire-legend-seen.js" "$REPO" "$TMP/plain" 2>>"$TMP/oc.err" ) | jq -r .kind 2>/dev/null; }
+    kH2="$( ock -u RIPWIRE_OPENCODE_API OC_FAKE_HOST="$TMP/host2" )"; kH1="$( ock -u RIPWIRE_OPENCODE_API OC_FAKE_HOST="$TMP/host1" )"
+    kP1="$( ock RIPWIRE_OPENCODE_API=1 OC_FAKE_HOST="$TMP/host2" )"
+    if [ "$kH2" = object ] && [ "$kH1" = function ] && [ "$kP1" = function ]; then
+        ok "(C) unpinned, a host answering 'opencode v2.0.29' gets the { id, setup } object and 'v1.4.3' the factory; RIPWIRE_OPENCODE_API=1 overrides a 2.x host"
+    else no "(C) host detection: v2 host=$kH2 v1 host=$kH1 pinned-1 on v2 host=$kP1 (want object, function, function)"; fi
     for api in v1 v2; do
         if [ "$api" = v1 ]; then sid=ses_v1; sh=bash; label="opencode 1.x (default called as a factory)"; else sid=ses_v2; sh=shell; label="opencode 2.x (default id + setup)"; fi
         SEENO="$IH/.ripwire/legend-seen-opencode/$sid/main/seen"
