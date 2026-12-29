@@ -39,10 +39,26 @@ check(){ local y=$1 n=$2; shift 2; if "$@"; then ok "$y"; else no "$n"; fi; }
 has(){ grep -q -- "$1" "$2"; }
 lacks(){ [ -s "$2" ] && ! grep -q -- "$1" "$2"; }   # a negative verdict needs a document to read: an empty one proves nothing
 attr(){ sed -n "s/.*<$1 [^>]*$2=\"\([^\"]*\)\".*/\1/p" | head -1; }   # attr ROOTTAG NAME < doc
-# srow FILE LINE DOC: a role="string" use row at FILE:LINE (the file-grouped <f p=><u role= l=> form, l= may list several lines)
-srow(){ grep -Eq "<f p=\"$1\"><u role=\"string\" l=\"([0-9]+,)*$2(,[0-9]+)*\"" "$3"; }
-# nstring DOC: how many role="string" LINES the document lists (each l= value is a comma list)
-nstring(){ grep -oE '<u role="string" l="[0-9,]+"' "$1" | sed 's/.*l="//; s/"//' | tr ',' '\n' | grep -c . ; }
+# sites DOC: one "ROLE FILE:LINE" line per use site, from either row form (<u role= p=FILE:LINE> or <f p=FILE><u role= l=L1,L2>)
+sites(){ python3 -c '
+import re, sys
+doc = open(sys.argv[1]).read()
+doc = re.sub(r"<!--.*?-->", "", doc, flags=re.S)
+for m in re.finditer(r"<f p=\"([^\"]*)\">(.*?)</f>|<u ([^>]*)/>", doc, re.S):
+    if m.group(1) is not None:
+        for u in re.finditer(r"<u ([^>]*)/>", m.group(2)):
+            a = dict(re.findall(r"(\w+)=\"([^\"]*)\"", u.group(1)))
+            for l in a.get("l", "").split(","):
+                print(a.get("role"), m.group(1) + ":" + l)
+    else:
+        a = dict(re.findall(r"(\w+)=\"([^\"]*)\"", m.group(3)))
+        if "p" in a:
+            print(a.get("role"), a["p"])
+' "$1"; }
+# srow FILE LINE DOC: a role="string" use row at FILE:LINE
+srow(){ sites "$3" | grep -qx "string $1:$2"; }
+# nstring DOC: how many role="string" sites the document lists
+nstring(){ sites "$1" | grep -c '^string '; }
 mcp_text(){
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' "$1" \
         | "$BIN" --mcp 2>/dev/null | tail -1 | python3 -c '
@@ -146,11 +162,11 @@ for s in blurKernel addKernel; do
     rw --uses="$s" --legend=full >"$TMP/u"
     nb="$( attr uses name_bound <"$TMP/m" )"
     check "F: MCP uses $s name_bound=1" "F: MCP uses $s name_bound=${nb:-absent}" [ "$nb" = "1" ]
-    grep -oE '<f p="[^"]*"><u role="string" l="[0-9,]+"' "$TMP/m" | sort >"$TMP/ms"
-    grep -oE '<f p="[^"]*"><u role="string" l="[0-9,]+"' "$TMP/u" | sort >"$TMP/cs"
-    n="$( grep -c . "$TMP/cs" )"
-    check "F: MCP uses $s string rows == CLI's ($n)" "F: MCP uses $s string rows differ from the CLI's (or none)" \
-          eval '[ "$n" -ge 1 ] && cmp -s "$TMP/ms" "$TMP/cs"'
+    sites "$TMP/m" | grep '^string ' | sort >"$TMP/ms"
+    sites "$TMP/u" | grep '^string ' | sort >"$TMP/cs"
+    ncli="$( grep -c . "$TMP/cs" )"   # not `n`: check() binds its own local n
+    check "F: MCP uses $s string rows == CLI's ($ncli)" "F: MCP uses $s string rows differ from the CLI's (or none)" \
+          eval '[ "$ncli" -ge 1 ] && cmp -s "$TMP/ms" "$TMP/cs"'
     check "F: MCP uses $s legend defines name_bound=" "F: MCP uses $s legend lacks name_bound=" has "name_bound=1:" "$TMP/m"
 done
 
