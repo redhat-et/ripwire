@@ -434,7 +434,10 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 474;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 476;          // bump on any grammar/.scm/extraction change
+                                                      // 476 = #1125 (#1174, landed via train/community-1230 above main's 474; rich 477): queries/ruby/tags.scm
+                                                      //   reads superclass constants as @reference.base. The references are unchanged. Bump for the query change only.
+                                                      //   kCacheVersion stays 66.
                                                       // 474 = #1124 (rich 475): PHP bases come from @reference.base captures.
                                                       // 472 = 2026-12-27, audit F8, vendored tree_sitter/002 (PLACEHOLDER above main's 470 (#1164, the Swift
                                                       //   train); the landing renumbers; rich file tag 473): the query engine's

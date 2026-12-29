@@ -2,7 +2,7 @@
 # rubyinheritcheck.sh — gate for Ruby INHERITANCE edges: `class Child < Parent` is an IS-A edge, so it
 # reaches the lego (interface/implementor) view and the resolver's base walk.
 #
-# What was missing. ingest_relations.h::captureBases turns a class's base clause into inherit RawRefs
+# What was missing. The original captureBases walk turned a class's base clause into inherit RawRefs
 # (role Extends), which buildGraph reads into the CHA-lite name graph chaUp/chaDown — the table Rule 1's
 # `super`/implicit-self walk and Rules 2b/2c's methodOnTypeOrBases probe after a type's OWN method set
 # misses. Ruby reached none of it. The clause kind `superclass` was already in captureBases' table (Java
@@ -17,12 +17,12 @@
 #
 # The rule: a Ruby base is the (constant) or (scope_resolution) child of the class's `superclass` clause,
 # named by its FINAL segment (`Space::Base` → `Base`), which is how chaUp and byName key every other
-# language's bases. Everything else about captureBases is unchanged.
+# language's bases. Ruby now captures the constant in queries/ruby/tags.scm as @reference.base (#1125).
 #
 # Stated floors, pinned below so each stays a decision:
 #   (a) a COMPUTED superclass (`class Dynamic < Struct.new( :a )`) is a call, not a constant — no edge. Not
-#       even to the call's RECEIVER: captureBases descends one wrapper level for every language (TS's
-#       `extends_clause`, C#'s `base_list`), and in Ruby that descent landed on `Struct`, minting an edge that
+#       even to the call's RECEIVER. Descending one wrapper level, as captureBases does for C#'s
+#       `base_list`, used to land on `Struct` in Ruby, minting an edge that
 #       only read as absent because the fixture defines no Struct. `class Built < Factory.fabricate( :x )` against
 #       an in-tree `Factory` pins it.
 #   (b) a MIXIN (`include Helper` / `extend` / `prepend`) is an ANCESTOR for the call graph since parser version
