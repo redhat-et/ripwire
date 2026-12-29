@@ -134,10 +134,21 @@ is left untouched, with a one-line note, and is never counted as installed. A co
 your own copy under a different name. openclaw reads `~/.agents/skills` only while its state directory is
 the default `~/.openclaw`. Add `--contributor` to also activate the skill for building ripwire itself.
 
-On Windows (the release zip), run the installer in the unzipped folder from a Git Bash window, or from PowerShell by
-Git Bash's full path:
-`& "C:\Program Files\Git\bin\bash.exe" skills/install.sh`. A bare `bash` there is often WSL's
-(`C:\Windows\System32\bash.exe`), which installs into the WSL home, where Windows agents never look.
+On Windows, verify the zip as shown in the [Windows instructions](README.md#windows). Open PowerShell
+in the extracted folder and review `skills\install.ps1`. If your browser marked the script as downloaded,
+[unblock that file](https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/unblock-file)
+with `Unblock-File -LiteralPath .\skills\install.ps1`. Then run this in Windows PowerShell 5.1:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\skills\install.ps1
+```
+
+The policy applies to this process only. For PowerShell 7, use `pwsh` in place of `powershell.exe`.
+Append `-Codex` for `~\.agents\skills` instead of `~\.claude\skills`. The PowerShell installer skips
+the Claude locator subagent and the workflow hook.
+
+For Git Bash or a release without `install.ps1`, run `& "C:\Program Files\Git\bin\bash.exe" skills/install.sh`
+from PowerShell. The full path avoids a WSL `bash` that would install into the Linux home.
 
 ### Advisory hooks (optional)
 
