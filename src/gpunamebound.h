@@ -10,7 +10,7 @@
 // name_bound= uses), --callers, --uses and --safe-delete carry name_bound="1" and one legend clause, and --uses / --safe-delete
 // count each string literal whose WHOLE text is the name, in an indexed file, as a use (role="string" rows on --uses). A literal
 // that only contains the name (`"blurKernelV2"`, `"use blurKernel here"`), the name in a comment, a literal glued to another
-// (`"a" "blurKernel"`) and a file the index does not hold are not counted. No edge is added: --callers' count, --impact and
+// (`"a" "blurKernel"`), a literal inside the entry point's own body and a file the index does not hold are not counted. No edge is added: --callers' count, --impact and
 // --path stay what the call graph proves (the host-to-shader edge is work-list row 9).
 //
 // COST. Only an entry point pays the scan: the literal grep's own collection (search.h grepCollectEach — on a cached run it skips
@@ -48,17 +48,16 @@ inline bool anyGpuEntryPoint( const IngestResult& ing, std::span<const NodeId> d
     std::optional<std::string> text;
     for( const NodeId def : defs )
     {
-        if( def >= ing.symbols.size() || !gpuEntryCandidate( ing.symbols[ def ] ) )
+        if( !gpuEntryCandidate( ing, def ) )
         {
             continue;
         }
-        const Symbol& sym = ing.symbols[ def ];
-        if( sym.fileId != textFile )
+        if( ing.symbols[ def ].fileId != textFile )
         {
-            textFile = sym.fileId;
-            text     = docparse::detail::readWholeFile( diskPath( ing, sym.fileId ) );
+            textFile = ing.symbols[ def ].fileId;
+            text     = docparse::detail::readWholeFile( diskPath( ing, textFile ) );
         }
-        if( text && gpuEntryPoint( ing, sym, *text ) )
+        if( text && gpuEntryPoint( ing, def, *text ) )
         {
             return true;
         }
@@ -97,18 +96,13 @@ inline bool wholeLiteralAt( const SpanTierMap& spans, std::string_view text, std
     return std::ranges::all_of( prefix, []( char c ) { return c == '@' || namesplit::isIdentChar( c ); } );
 }
 
-// The string literals in indexed files whose whole text is `name`, in the use-site rows' tier-then-path, line order.
-inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std::string_view name, bool useMemo )
+// The indexed files that hold `"name"` or `'name'` anywhere: the literal grep's own collection (its trigram sieve on a cached
+// run), sorted unique.
+inline std::vector<std::uint32_t> quotedNameFiles( const IngestResult& ing, std::string_view name )
 {
-    std::vector<NameStringSite> out;
-    if( name.empty() )
-    {
-        return out;
-    }
-    const std::array<std::string, 2>  quoted { "\"" + std::string( name ) + "\"", "'" + std::string( name ) + "'" };
-    const std::vector<GrepCollection> found = grepCollectEach( ing, quoted, /*regex=*/false, /*noPrefilter=*/false );
-    std::vector<std::uint32_t>        files;
-    for( const GrepCollection& c : found )
+    const std::array<std::string, 2> quoted { "\"" + std::string( name ) + "\"", "'" + std::string( name ) + "'" };
+    std::vector<std::uint32_t>       files;
+    for( const GrepCollection& c : grepCollectEach( ing, quoted, /*regex=*/false, /*noPrefilter=*/false ) )
     {
         for( const GrepRawHit& r : c.raw )
         {
@@ -116,8 +110,35 @@ inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std
         }
     }
     rw::sortutil::sortUnique( files );
-    std::vector<std::string> paths;
-    paths.reserve( files.size() );
+    return files;
+}
+
+// One file's literals whose whole text is `name` (quoted the same on both sides, a literal of its own), appended in byte order
+// with their lines.
+inline void appendWholeNameLiterals( std::uint32_t fileId, std::string_view text, const SpanTierMap& spans, std::string_view name,
+                                     std::vector<GrepRawHit>& raw )
+{
+    std::uint32_t line = 1;
+    std::size_t   from = 0;
+    for( std::size_t pos = strkern::find( text, name ); pos != std::string_view::npos; pos = strkern::find( text, name, pos + 1 ) )
+    {
+        const std::size_t close = pos + name.size();
+        if( pos == 0 || close >= text.size() || ( text[ pos - 1 ] != '"' && text[ pos - 1 ] != '\'' ) || text[ close ] != text[ pos - 1 ]
+            || !wholeLiteralAt( spans, text, pos - 1, name.size() + 2 ) )
+        {
+            continue;
+        }
+        line += std::uint32_t( std::count( text.begin() + std::ptrdiff_t( from ), text.begin() + std::ptrdiff_t( pos ), '\n' ) );
+        from = pos;
+        raw.push_back( GrepRawHit{ fileId, line, std::uint32_t( pos - 1 ) } );
+    }
+}
+
+// The string literals in indexed files whose whole text is `name`, in the use-site rows' tier-then-path, line order.
+inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std::string_view name, bool useMemo )
+{
+    const std::vector<std::uint32_t> files = name.empty() ? std::vector<std::uint32_t>{} : quotedNameFiles( ing, name );
+    std::vector<std::string>         paths;
     for( const std::uint32_t f : files )
     {
         paths.push_back( diskPath( ing, f ) );
@@ -126,32 +147,13 @@ inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std
     std::vector<GrepRawHit> raw;
     for( std::size_t i = 0; i < files.size(); ++i )
     {
-        const std::optional<std::string> text = batch.perFile[ i ].isParsed ? docparse::detail::readWholeFile( paths[ i ] ) : std::nullopt;
-        if( !text )
+        // no grammar, unreadable or binary: the tier is unknown, so nothing is counted from that file
+        if( const std::optional<std::string> text = batch.perFile[ i ].isParsed ? docparse::detail::readWholeFile( paths[ i ] ) : std::nullopt )
         {
-            continue;   // no grammar, unreadable or binary: the tier is unknown, so nothing is counted from it
-        }
-        const std::size_t first = raw.size();
-        for( const std::string& q : quoted )
-        {
-            for( std::size_t pos = strkern::find( *text, q ); pos != std::string_view::npos; pos = strkern::find( *text, q, pos + 1 ) )
-            {
-                if( wholeLiteralAt( batch.perFile[ i ], *text, pos, q.size() ) )
-                {
-                    raw.push_back( GrepRawHit{ files[ i ], 0, std::uint32_t( pos ) } );
-                }
-            }
-        }
-        std::sort( raw.begin() + std::ptrdiff_t( first ), raw.end(), []( const GrepRawHit& a, const GrepRawHit& b ) { return a.byteOffset < b.byteOffset; } );
-        std::uint32_t line = 1;
-        std::size_t   from = 0;
-        for( std::size_t k = first; k < raw.size(); ++k )
-        {
-            line += std::uint32_t( std::count( text->begin() + std::ptrdiff_t( from ), text->begin() + std::ptrdiff_t( raw[ k ].byteOffset ), '\n' ) );
-            from         = raw[ k ].byteOffset;
-            raw[ k ].line = line;
+            appendWholeNameLiterals( files[ i ], *text, batch.perFile[ i ], name, raw );
         }
     }
+    std::vector<NameStringSite> out;
     for( const GrepHit& h : grepEnrich( ing, raw ) )
     {
         out.push_back( NameStringSite{ h.fileId, h.line, h.enclosingId } );
@@ -181,6 +183,9 @@ inline GpuNameBound gpuNameBound( const IngestResult& ing, std::span<const NodeI
     if( nb.entry && wantStrings )
     {
         nb.strings = nameStringSites( ing, name, useMemo );
+        // a literal inside one of the definitions' own bodies (`kda_unsupported_arch( "kda_chunk_fused" )` in kda_chunk_fused) is
+        // the function naming itself, never a host binding it
+        std::erase_if( nb.strings, [ & ]( const NameStringSite& s ) { return std::ranges::contains( defs, s.from ); } );
     }
     return nb;
 }

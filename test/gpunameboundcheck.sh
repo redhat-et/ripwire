@@ -16,7 +16,7 @@
 # name in a comment, and the non-entry helper's name as a string), App/ObjCRenderer.m (the ObjC host), cuda/kernels.cu (three
 # kernels: one loaded by the driver API only, one named nowhere indexed, one launched by <<<>>> AND named), host/driver.cpp
 # (cuModuleGetFunction), py/load.py (a single-quoted literal), tools/launch.hip (unindexed: .hip is unsupported-ext; it names
-# orphanKernel, which therefore stays none-found).
+# orphanKernel, which therefore stays none-found, as its own body's literal naming itself does not count).
 #
 # Exit 0 = ALL PASS, non-zero = SOME FAILED.
 
@@ -122,10 +122,13 @@ check "B: --uses=launchedKernel role=\"string\" at host/driver.cpp:8" "B: --uses
 check "B: --uses=launchedKernel keeps its call row" "B: --uses=launchedKernel lost its call row" has 'role="call"' "$TMP/lu"
 
 # ── C) an entry point nobody names in an indexed file: verdict unchanged, plus name_bound=1 ──────────────────────────────────
-# unusedKernel: named only inside a comment (App/Renderer.swift:17); orphanKernel: named only in tools/launch.hip (unindexed)
+# unusedKernel: named only inside a comment (App/Renderer.swift:17); orphanKernel: named only in tools/launch.hip (unindexed) and
+# inside its own body (a function naming itself binds nothing)
 check "C: premise — a comment holds \"unusedKernel\"" "C: premise — no comment names unusedKernel (fixture moved?)" \
       eval 'sed -n 17p "$FIX/App/Renderer.swift" | grep -q "// .*\"unusedKernel\""'
 check "C: premise — tools/launch.hip holds \"orphanKernel\"" "C: premise — launch.hip lost the literal" grep -q '"orphanKernel"' "$FIX/tools/launch.hip"
+check "C: premise — orphanKernel's own body names itself (cuda/kernels.cu:8)" "C: premise — the self-naming literal moved" \
+      eval 'sed -n 8p "$FIX/cuda/kernels.cu" | grep -q "report_arch(\"orphanKernel\")"'
 rw --skipped >"$TMP/sk"
 check "C: premise — tools/launch.hip is not indexed (unsupported-ext)" "C: premise — launch.hip is indexed now; arm C2 tests nothing" \
       grep -q 'p="tools/launch.hip" why="unsupported-ext"' "$TMP/sk"

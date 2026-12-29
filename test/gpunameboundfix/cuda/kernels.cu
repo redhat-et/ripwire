@@ -1,11 +1,11 @@
-__global__ void addKernel(float *out, const float *a, const float *b, int n)
+__global__ void addKernel(float *out, const float *a, const float *b)
 {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) { out[i] = a[i] + b[i]; }
+    out[threadIdx.x] = a[threadIdx.x] + b[threadIdx.x];
 }
 
 __global__ void orphanKernel(float *out)
 {
+    report_arch("orphanKernel");
     out[threadIdx.x] = 0.0f;
 }
 
