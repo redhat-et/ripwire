@@ -85,5 +85,10 @@ check s21e steerarmafter 1 "the outer flag is visible again after the switch"
 check s21f steerarmother 1 "the name is not in scope in another arm"
 check s21g steerarmplain 1 "an arm that binds nothing hides nothing"
 check s21h steerarmvalue 1 "a name without let is compared, not bound"
+# A clause's own value is read before its name binds: red before the fix on s22, s22b, s22c.
+check s22 steerinitguard 1 "guard let seen = Optional(seen) reads the outer flag"
+check s22b steerinitif 1 "if let seen = Optional(seen) reads the outer flag"
+check s22c steerinittuple 1 "if case let (seen, n) = (seen, 1) reads the outer flag"
+check s22d steerinitnext "" "a later clause's value reads the bound name"
 if [ "$fail" = 0 ]; then echo "steerswiftcheck: PASS"; else echo "steerswiftcheck: FAIL"; fi
 exit "$fail"
