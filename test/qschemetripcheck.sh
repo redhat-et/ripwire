@@ -34,12 +34,19 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-30, train/community-1230 (#1166 landed after #1174 on main 597bca6ca): RE-PINNED with UPDATE_GOLDEN=1. Watched text:
+#   kParserVer and kIngestParserVerMirror 476 -> 478 (rich 479), the landing number above #1174's 476; the PR's 466 placeholder
+#   (entry below) sat above 464. kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 68a99a8b60…cb85b03585.
 # 2026-12-30, train/community-1230 (#1174 landed on main 597bca6ca, which holds #1176): RE-PINNED with UPDATE_GOLDEN=1.
 #   Watched text: kParserVer and kIngestParserVerMirror 474 -> 476 (rich 477), the landing number above main's 474 (#1176);
 #   the PR's 476 placeholder sat above 472. kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. The regenerated
 #   hash equals the PR's own pin below. Hash 805b46a12f…f8cdde2c1b.
 # 2026-12-29, #1125: re-pinned with UPDATE_GOLDEN=1. kParserVer and kIngestParserVerMirror 472 -> 476
 #   (placeholder) for the Ruby superclass query. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 805b46a12f…f8cdde2c1b.
+# 2026-12-29, #873 Swift follow-up, on main 9732d8ddd: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 464 -> 466 (placeholder above main's 464 and its rich 465; rich 467; the landing renumbers): the Swift
+#   steering walk reads guard and repeat-while conditions, and switch-arm names hide the outer local. kCacheVersion 66 and
+#   kQSnapCacheScheme unchanged. Nothing else moved. Hash cd9bc47f14…71c2532ed0.
 # 2026-12-27, fix/query-depth-overflow (audit F8): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 470 -> 472 (placeholder above main's 470 (#1164, the Swift train); rich 473): vendored
 #   tree_sitter/002 captures calls past tree depth 65 535, so a 470 record of such a file is stale.

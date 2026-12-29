@@ -1239,6 +1239,19 @@ inline bool steer_swiftDeclaration( CcAccum& acc, TSNode n, const char* t, Lang 
         steer_declare( acc, fieldChild( n, NodeField::Name ), false, src, ts_node_is_null( callable ) ? UINT32_MAX : ts_node_end_byte( callable ) );
         return true;
     }
+    if( kindIs( t, "switch_entry" ) )   // `case let .some(seen):`, `case .some(let seen):`, `case let (seen, n):`: each name hides an outer local in its arm
+    {
+        const std::uint32_t end = ts_node_end_byte( n );
+        ChildCursor         cursor( n );
+        forEachNamedChild( n, cursor.cur, [ & ]( TSNode c ) {
+            if( kindIs( ts_node_type( c ), "switch_pattern" ) )
+            {
+                steer_swiftPatternNames( firstChildOfType( c, "pattern" ), false, [ & ]( TSNode name ) { steer_declare( acc, name, false, src, end ); } );
+            }
+            return true;
+        } );
+        return true;
+    }
     const bool loop = kindIs( t, "for_statement" );
     if( !loop && !kindIs( t, "property_declaration" ) )
     {
@@ -1891,6 +1904,24 @@ inline bool steer_isStepChild( const TangleLang& tl, TSNode n, TSNode p, const c
     }
     return steer_isStatementKind( t ) && !steer_isDeclarationsAssignment( n, t );
 }
+// The two Swift conditions cc_walk does not hand over. A `guard` is no nesting control (it adds no cognitive complexity), so its
+// condition is read where it stands. `repeat { … } while c` reads `c` after its body: `n` is then a child of the repeat other than
+// its statements, reached after the body's writes, as in Kotlin's do-while (#873).
+inline void steer_swiftUnnestedCondition( CcAccum& acc, TSNode n, TSNode p, const char* t, std::string_view src )
+{
+    if( acc.steerDecl != SteerDecl::Swift )
+    {
+        return;
+    }
+    if( kindIs( t, "guard_statement" ) )
+    {
+        steer_noteCondition( acc, n, src );
+    }
+    else if( acc.anyRewritten && !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "repeat_while_statement" ) && !kindIs( t, "statements" ) )
+    {
+        steer_readCondition( acc, n, src );
+    }
+}
 // Per named node, before the walk dispatches on it: the statement clock, then a declaration or a write (steering walks only).
 inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
 {
@@ -1922,6 +1953,7 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         steer_noteCondition( acc, n, src );   // Lua's elseif is a sibling arm, not a nested if, and carries its own condition (#873)
     }
+    steer_swiftUnnestedCondition( acc, n, p, t, src );
     // Kotlin's `do { … } while (c)` reads `c` after its body: the walk reaches the condition after the body's writes
     // (steer_kotlinCondition leaves the do-while out of the pre-body read)
     if( acc.anyRewritten && !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "do_while_statement" ) && !kindIs( t, "control_structure_body" ) )

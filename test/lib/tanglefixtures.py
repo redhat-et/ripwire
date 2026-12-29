@@ -333,6 +333,31 @@ def armnest():
     return "int armnest( int op, int x )\n{\n    int total = 0;\n" + arms + outside + tail + "    return total;\n}\n"
 
 
+def write_swift_branches(fixture, flag, maybe):
+    # Guard and repeat-while conditions are reads; a name a switch arm binds hides the flag in that arm.
+    leave = "    guard {} else {{ return total }}\n"
+    fixture("steerguardread", flag, "", test=leave.format("!seen"))
+    fixture("steerguardnear", flag, "", gap=0, test=leave.format("!seen"))
+    fixture("steerguardsecond", flag, "", test=leave.format("flag, !seen"))
+    fixture("steerguardfirst", maybe, "", test=leave.format("!seen, let seen = maybe, seen"))
+    fixture("steerguardbound", maybe, "", test=leave.format("let seen = maybe, seen"))
+    again = "    repeat {{\n        total += 1\n{}    }} while !seen\n"
+    fixture("steerrepeat", flag, "", test=again.format(""))
+    fixture("steerrepeatnear", flag, "", gap=0, test=again.format(""))
+    fixture("steerrepeatwrite", flag, "", test=again.format("        seen = total > 3\n"))
+    fixture("steerrepeatlocal", flag, "", test=again.format("        let seen = flag\n        print(seen)\n"))
+    arm = "    switch maybe {{\n    case {}:\n"
+    rest = "    default: break\n    }\n"
+    fixture("steerarm", maybe + arm.format("let .some(seen)"), "seen", close=rest)
+    fixture("steerarminner", maybe + arm.format(".some(let seen)"), "seen", close=rest)
+    fixture("steerarmoptional", maybe + arm.format("let seen?"), "seen", close=rest)
+    fixture("steerarmtuple", flag + "    switch (flag, 1) {\n    case let (seen, n):\n        print(n)\n", "seen", close="    }\n")
+    fixture("steerarmafter", maybe + arm.format("let .some(seen)") + "        print(seen)\n" + rest, "seen")
+    fixture("steerarmother", maybe + arm.format("let .some(seen)") + "        print(seen)\n    default:\n", "seen", close="    }\n")
+    fixture("steerarmplain", maybe + arm.format(".some(true)"), "seen", close=rest)
+    fixture("steerarmvalue", maybe + arm.format(".some(seen)"), "seen", close=rest)
+
+
 def write_swift(d):
     # Keep each function above the tangle length floor even when its flag is read immediately.
     def fixture(name, setup, condition, gap=12, close="", test=None):
@@ -398,6 +423,7 @@ def write_swift(d):
     fixture("steerwhileclause", flag, "", test="    while flag, seen {\n        total += 1\n        break\n    }\n")
     fixture("steerclausebound", maybe, "flag, let seen = maybe, seen")
     fixture("steerclausetuple", maybe + "    let pair = (flag, 1)\n", "case let (seen, n) = pair, seen, n > 0")
+    write_swift_branches(fixture, flag, maybe)
 
 
 def write_kotlin(d):
