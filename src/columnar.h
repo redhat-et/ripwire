@@ -483,7 +483,7 @@ inline void emitColumnarUseSites( std::FILE* out, const IngestResult& ing,
                                   const std::string& wrapperAttrs,
                                   const std::vector<std::uint32_t>& fileIds,
                                   const std::vector<std::uint32_t>& lines,
-                                  const std::vector<RefRole>&       roles,
+                                  const std::vector<const char*>&   roles,   // each row's role= spelling (refRoleTag, or "string")
                                   const std::vector<std::string>&   inNames,
                                   std::string_view rootPrefix = {}, const std::string& defRows = std::string() )
 {
@@ -525,7 +525,7 @@ inline void emitColumnarUseSites( std::FILE* out, const IngestResult& ing,
         {
             std::fputc( ',', out );
         }
-        std::fputs( refRoleTag( roles[i] ), out );
+        std::fputs( roles[i], out );
     }
     std::fputs( "</role>", out );
     std::fputs( "<in_id>", out );

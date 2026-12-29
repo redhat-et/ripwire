@@ -2615,6 +2615,22 @@ struct NameBoundSeeds
     void        disclose( DisclosureWhy ) noexcept { unread = true; }
 };
 
+// Can `sym` be a GPU entry point at all, before its head is read: a function or method of a language row that reads shader
+// entry words (C++: CUDA and Metal ride it, kLangTable) — a LangFacts column, no Lang:: test.
+inline bool gpuEntryCandidate( const Symbol& sym ) noexcept
+{
+    return !langFacts( sym.lang ).api.wordFiles.empty() && ( sym.kind == SymKind::Function || sym.kind == SymKind::Method );
+}
+
+// THE entry-point test (name_bound= on every answer that carries it): a candidate whose definition head, read from `text` (its
+// file's bytes), holds an entry word — `__global__`, or a Metal word bare in a `.metal` file or as `[[kernel]]`.
+inline bool gpuEntryPoint( const IngestResult& ing, const Symbol& sym, std::string_view text ) noexcept
+{
+    const ApiSurface& api       = langFacts( sym.lang ).api;
+    const bool        metalFile = std::ranges::any_of( api.wordFiles, [ & ]( std::string_view x ) { return ing.files[sym.fileId].ends_with( x ); } );
+    return gpuEntryCandidate( sym ) && gpuEntryHead( gpuDeclHead( sym, text ), metalFile );
+}
+
 inline NameBoundSeeds nameBoundEntrySeeds( const IngestResult& ing, const Graph& g, std::span<const NodeId> seeds )
 {
     NameBoundSeeds              out;
@@ -2625,10 +2641,9 @@ inline NameBoundSeeds nameBoundEntrySeeds( const IngestResult& ing, const Graph&
     for( const NodeId s : seeds )
     {
         const Symbol& sym = ing.symbols[s];
-        const ApiSurface& api = langFacts( sym.lang ).api;
-        if( api.wordFiles.empty() || ( sym.kind != SymKind::Function && sym.kind != SymKind::Method ) )
+        if( !gpuEntryCandidate( sym ) )
         {
-            continue;   // the language row that reads shader entry words (C++: CUDA and Metal ride it, kLangTable) — a LangFacts column, no Lang:: test; an entry point is a function
+            continue;
         }
         const bool called = s < g.inEdges.rows() && std::ranges::any_of( ci + ro[s], ci + ro[s + 1], [ & ]( auto from ) { return NodeId( from ) != s; } );
         if( called )
@@ -2645,8 +2660,7 @@ inline NameBoundSeeds nameBoundEntrySeeds( const IngestResult& ing, const Graph&
             DISCLOSE( out, NameBoundSeeds::DisclosureWhy::SeedFileUnread, "affected: a caller-less C++ seed's file could not be read back — name_bound= is a floor (name_bound_unread=1)" );
             continue;
         }
-        const bool metalFile = std::ranges::any_of( api.wordFiles, [ & ]( std::string_view x ) { return ing.files[sym.fileId].ends_with( x ); } );
-        out.count += gpuEntryHead( gpuDeclHead( sym, *text ), metalFile ) ? 1 : 0;
+        out.count += gpuEntryPoint( ing, sym, *text ) ? 1 : 0;
     }
     return out;
 }

@@ -59,6 +59,7 @@
 #include "usesgroup.h"     // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of the uses verb (CLI ≡ MCP)
 #include "fielduses.h"     // the member-variable round: the ONE --uses=Owner.field renderer (renderFieldUses — CLI ≡ MCP)
 #include "testmap.h"       // lane/t10-mcp-coverage: writeAffectedReport — the shared --affected / `affected` verb renderer
+#include "gpunamebound.h"  // METAL-NAMEBOUND: the uses verb's name_bound= and role="string" sites, the CLI --uses' own helper
 #include "fordispatchhop.h"   // mf1-nx wave 4: the dispatch element (the CLI twin's rows)
 #include "forselfhook.h"      // lane self-hook: the self-hook element (the CLI twin's rows)
 #include "subjectanchor.h"    // SUBJECT-ANCHOR: chooseSubjectRoute, the CLI twin's route
@@ -4019,7 +4020,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                                                                  nextFlag( "--uses=", symbol ) } );   // USES-GQ-NEXT: the CLI root's next=, as on the CLI
     }
 
-    struct UseSite { std::uint32_t fileId; std::uint32_t line; RefRole role; std::string in; NodeId from; };   // from: rankUseSites' weight
+    struct UseSite { std::uint32_t fileId; std::uint32_t line; RefRole role; std::string in; NodeId from; bool nameString = false; };   // from: rankUseSites' weight; nameString: role="string" (METAL-NAMEBOUND)
     std::vector<UseSite> sites;
     const std::vector<NodeId> literalDefs = resolveAllByName( ing, sym );
     std::size_t declinedLiteralCalls = 0;
@@ -4080,6 +4081,14 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
 }
         return a.in < b.in; } );
     rankUseSites( ing, ix.g, sites );   // cut-fix C: the CLI --uses order, shared — the cap drops the lightest sites
+    // METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's string literals, after every other row, as the CLI --uses appends them
+    const GpuNameBound usNameBound = gpuNameBound( ing, defs, sym, /*wantStrings=*/true, /*useMemo=*/true );
+    for( const NameStringSite& ns : usNameBound.strings )
+    {
+        std::string in = ns.from < ing.symbols.size() ? canonicalIdForEmit( ing, ing.symbols[ ns.from ], ing.realPaths.empty() ? std::string_view( root ) : std::string_view() )
+                                                      : std::string();
+        sites.push_back( { ns.fileId, ns.line, RefRole::Read, std::move( in ), ns.from, true } );
+    }
 
     const PageWindow  upw           = pageWindow( sites.size(), effectiveRowCap( page.limit, kUseSiteRowCap ), page.offset );
     const std::size_t upageRows     = upw.end - upw.begin;
@@ -4111,7 +4120,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         const std::string path = ex( up );
         const std::string in   = ex( u.in );   // §P8: MCP twin of the CLI --uses rename
         const std::string_view inAt = useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin );   // CALLER-RANGE: in_at= beside in_id=, as the CLI
-        grouper.add( UseRowFields{ refRoleTag( u.role ), path, u.line, in, inAt } );
+        grouper.add( UseRowFields{ u.nameString ? "string" : refRoleTag( u.role ), path, u.line, in, inAt } );
     }
     grouper.finish();
     rw::MemoryStream stream;
@@ -4134,6 +4143,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
+                    + gpuNameBoundLegend( usNameBound, GpuNameBoundVerb::Uses )   // METAL-NAMEBOUND: exactly when the root carries name_bound=, as the CLI
                     + usDefs.legend   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
                     + usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
                     + std::string( useEnclosingRangeLegend( usInAt ) )   // CALLER-RANGE: exactly when a row carries in_at=, as the CLI
@@ -4151,7 +4161,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const std::string  usRootAttr   = usSingleRoot ? ( " root=\"" + ex( root ) + "\"" ) : std::string();
     rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}>",
                   ex( symbol ).c_str(), defs.size(), external ? 1 : 0, sites.size(), unindexedRolesAttrXml( usUnindexed ),
-                  memberDeclScanAttrXml( usDeclCapped ), usRootAttr.c_str(), upage,
+                  memberDeclScanAttrXml( usDeclCapped ) + std::string( gpuNameBoundAttrXml( usNameBound.entry ) ), usRootAttr.c_str(), upage,   // METAL-NAMEBOUND: where the CLI root carries it
                   graphCountFloorAttrXml( ix.g ).c_str(),
                   ( valueRefsDepthAttrXml( ing, usDepthCut, VrRender{ usSingleRoot, usRootPrefix } )
                     + declinedLiteralCallsAttrXml( declinedLiteralCalls ) ).c_str(),   // of= echoes the selector as TYPED (an @-seed stays an @-seed)
