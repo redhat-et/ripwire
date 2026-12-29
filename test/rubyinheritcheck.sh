@@ -590,5 +590,32 @@ else
     no "slice 4a: the migration is undone — tags.scm @reference.mixin=$( grep -c '@reference.mixin' "$ROOT/queries/ruby/tags.scm" 2>/dev/null ), ingest_relations.h captureRubyMixinBases definition=$( grep -cE 'void captureRubyMixinBases *\(' "$ROOT/src/ingest_relations.h" 2>/dev/null )"
 fi
 
+# The two headers of Reop yield one --lego implementor but two --uses sites (#1125).
+# Neither Class.new( Parent ) below them adds a third. The mixins have their own capture.
+extendsSites(){
+    local rows sites
+    runq rows "$1" --no-cache --uses="$2" || return
+    if ! sites="$( awk -v RS='<' -F'"' '
+        /^uses / { root = 1 }
+        /^def / { def = 1 }
+        /^u role="extends" p="/ { printf "%s%s", sep, $4; sep = " " }
+        END { if (!root || !def) exit 1 }
+    ' <<<"$rows" )"
+    then
+        no "--uses=$2 did not return a uses root with a definition"
+    elif [ "$sites" = "$3" ]
+    then
+        ok "--uses=$2 extends sites [$sites]"
+    else
+        no "--uses=$2 extends sites [$sites], want [$3]"
+    fi
+}
+extendsSites "$FIX" Parent  'h.rb:15 reopen.rb:1 reopen.rb:7 scoped.rb:4' # Child, Reop twice, Abs < ::Parent
+extendsSites "$FIX" Base    'beta.rb:8 errs.rb:3 h.rb:36 h.rb:39 scoped.rb:1' # nested and qualified bases, including ActiveRecord::Base
+extendsSites "$FIX" Factory '' # Factory.fabricate does not make Factory a superclass
+extendsSites "$MIXQ" MixA   'q.rb:7 q.rb:17' # include and singleton include
+extendsSites "$MIXQ" MixB   'q.rb:7 q.rb:9'  # include and extend
+extendsSites "$MIXQ" Mod    'q.rb:8 q.rb:10' # qualified include and prepend
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "SOME CHECKS FAILED"; exit 1; }
