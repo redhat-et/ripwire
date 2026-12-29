@@ -189,11 +189,14 @@ rm -rf ~/.local/share/ripwire
 could not be (their `.ripwire-installed-copy` marker names the directory itself, the installer's own ownership rule),
 `ripwire-*` directories that hold no files at any depth (what a symlink that did not take leaves behind, which the
 installer also counts as its own), and its manifest. It never deletes another skill, or a `ripwire-*` directory that
-holds a file but not that marker, such as your own. A directory `find` cannot fully read is kept.
+holds a file but not that marker, such as your own. A directory `find` cannot fully read is kept, and so is any
+root given as a relative path, which the installer refuses.
 
 ```bash
 for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" "${AGENTS_HOME:-$HOME/.agents}/skills" \
-         "$HOME/.agents/skills" "${CODEX_HOME:-$HOME/.codex}/skills" "${HERMES_HOME:-$HOME/.hermes}/skills"; do
+         "$HOME/.agents/skills" "${CODEX_HOME:-$HOME/.codex}/skills" "${HERMES_HOME:-$HOME/.hermes}/skills" \
+         "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"; do
+  case "$d" in /*) ;; *) continue ;; esac   # a relative root: the installer refuses it, so nothing of its own is there
   [ -d "$d" ] || continue
   find "$d" -maxdepth 1 -name 'ripwire-*' -type l -delete
   find "$d" -mindepth 1 -maxdepth 1 -name 'ripwire-*' -type d -exec sh -c \
