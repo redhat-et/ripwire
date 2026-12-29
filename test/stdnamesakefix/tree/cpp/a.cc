@@ -23,7 +23,7 @@ struct Owner
     std::string             name_;
     Handle                  handle_;
     // (N1) a field written in std
-    int fieldSmart() { return *ptr_.get(); }   // STATED FLOOR: a smart pointer of a builtin records no field type (arm N3)
+    int fieldSmart() { return *ptr_.get(); }   // a smart pointer of a builtin: its std type recorded since lane ATOMIC-EDGE (#1117)
     int fieldSmartOfHandle() { return handlePtr_.get() != nullptr; }
     int fieldMap() { return (int)map_.count( 1 ); }
     int fieldString() { return (int)name_.count(); }

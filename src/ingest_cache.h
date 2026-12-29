@@ -434,7 +434,15 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 463;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 464;          // bump on any grammar/.scm/extraction change
+                                                      // 464 = 2026-12-28, lane ATOMIC-EDGE (#1117; PLACEHOLDER above main's 463 (train #1120), the landing renumbers;
+                                                      //   rich file tag 465): a C++ member written as a std class template of externalnames.h
+                                                      //   kCppStdReceiverTypes that is neither a smart pointer nor an element container
+                                                      //   (`std::atomic<uint64_t> calls;`, and a one-dimensional array of one) records a compose
+                                                      //   reference composeRel "stdfield" / "stdfield[]" (ingest_relations.h captureStdTemplateField),
+                                                      //   read by graph.h StdWrittenReceiverRule alone; an array member of a non-std type and every
+                                                      //   other member under `#if` record composeRel "rivalfield" (captureRivalField), which
+                                                      //   refuses that key's std proof. kCacheVersion unchanged (66): no layout change.
                                                       // 463 = 2026-12-28, community train 1227, the train's ONE landing number (main's 462 -> 463, rebased onto 7483d2d26; rich file tag 464),
                                                       //   members in landing order: #1111 / #551 (@thebrownhuman, PR placeholder 456): a Dart `import` / `export` URI is
                                                       //   an @import.path capture (queries/dart/tags.scm, DepDialect::Dart), so a Dart file's Include records move;

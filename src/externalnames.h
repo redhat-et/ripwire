@@ -445,9 +445,11 @@ inline constexpr std::string_view kRustPreludeTypes[] = { "Box", "Option", "Resu
 // the string and file streams, locks. NOT here, on purpose: every type TRANSFORMATION (`std::remove_reference_t<T>`,
 // `std::decay_t<T>`, `std::tuple_element_t<I, T>`, a nested `::value_type` / `::element_type`), which names a user type, and the
 // polymorphic bases a user class overrides (`std::exception` and its family: `e.what()` on a `const std::exception&` runs the
-// in-tree override; `std::streambuf`, `std::error_category`). `filesystem::path` is the one nested name. Sorted by byte.
+// in-tree override; `std::streambuf`, `std::error_category`). `filesystem::path` and the two directory iterators (#1117: an
+// `it.increment( ec )` bound an in-tree SortedDirWalk::increment) are the nested names. Sorted by byte.
 inline constexpr std::string_view kCppStdReceiverTypes[] = {
-    "any", "array", "atomic", "basic_string", "basic_string_view", "bitset", "condition_variable", "deque", "filesystem::path", "forward_list",
+    "any", "array", "atomic", "basic_string", "basic_string_view", "bitset", "condition_variable", "deque", "filesystem::directory_iterator",
+    "filesystem::path", "filesystem::recursive_directory_iterator", "forward_list",
     "fstream", "function", "ifstream", "istringstream", "list", "lock_guard", "map", "multimap", "multiset", "mutex", "ofstream", "optional",
     "ostringstream", "pair", "priority_queue", "queue", "reference_wrapper", "set", "shared_mutex", "shared_ptr", "span", "stack", "string",
     "string_view", "stringstream", "thread", "tuple", "unique_lock", "unique_ptr", "unordered_map", "unordered_multimap", "unordered_multiset",
