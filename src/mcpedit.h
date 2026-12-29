@@ -209,48 +209,29 @@ namespace mcpedit
     // nearestNameByEditDistance states for the single-candidate case, applied to the whole ordered list.
     inline std::vector<std::string> nearestNames( const IngestResult& ing, const std::string& name, std::size_t k )
     {
+        if( k == 0 ) { return {}; }
         constexpr int     kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
-        struct Cand { int dist; std::size_t prefixLen; std::string n; };
-        std::vector<Cand> cands;
+        const dym_detail::PreparedTarget target( name );
+        std::vector<dym_detail::Candidate> top;
+        top.reserve( std::min( k, ing.symbols.size() ) + 1 );
         for( const Symbol& s : ing.symbols )
         {
             if( s.name.empty() || s.kind == SymKind::Section )
             {
                 continue;   // X9(e): a markdown heading is never the answer to a code-symbol typo
             }
-            const int dist = boundedEditDistance( s.name, name, kMaxEditDistance );
-            if( dist > kMaxEditDistance )
-            {
-                continue;
-            }
-            std::size_t       pfx = 0;
-            const std::size_t lim = std::min( s.name.size(), name.size() );
-            while( pfx < lim && std::tolower( (unsigned char)s.name[pfx] ) == std::tolower( (unsigned char)name[pfx] ) )
-            {
-                ++pfx;
-            }
-            cands.push_back( { dist, pfx, s.name } );
+            const auto cand = target.rank( s.name, top.size() == k ? top.back().dist : kMaxEditDistance );
+            if( cand.name.empty() ) { continue; }
+
+            // Overloads have identical sort keys, so the insertion point also finds a duplicate.
+            const auto pos = sortutil::lowerBound( top, cand );
+            if( pos == top.end() ? top.size() == k : pos->name == cand.name ) { continue; }
+            top.insert( pos, cand );
+            if( top.size() > k ) { top.pop_back(); }
         }
-        std::sort( cands.begin(), cands.end(),
-                   []( const Cand& a, const Cand& b )
-                   {
-                       if( a.dist != b.dist ) { return a.dist < b.dist; }
-                       if( a.prefixLen != b.prefixLen ) { return a.prefixLen > b.prefixLen; }
-                       return a.n < b.n;
-                   } );
         std::vector<std::string> out;
-        for( const Cand& c : cands )
-        {
-            if( out.size() >= k )
-            {
-                break;
-            }
-            if( !out.empty() && out.back() == c.n )
-            {
-                continue; // dedup same name (overloads)
-            }
-            out.push_back( c.n );
-        }
+        out.reserve( top.size() );
+        for( const auto& cand : top ) { out.emplace_back( cand.name ); }
         return out;
     }
 

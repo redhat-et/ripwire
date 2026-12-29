@@ -1,0 +1,214 @@
+#include "didyoumean.h"
+#include "forgiven.h"
+#include "infra/emit.h"
+#include "infra/strkern.h"
+#include "mcpedit.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <random>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace
+{
+// Full OSA matrix, independent of the matcher's masks, band and rolling rows.
+bool matchesOracle( std::string_view a, std::string_view b )
+{
+    const auto lower = []( char c ) { return rw::strkern::asciiLower( c ); };
+    std::vector<int> matrix( ( a.size() + 1 ) * ( b.size() + 1 ) );
+    const auto dp = [ & ]( std::size_t i, std::size_t j ) -> int& { return matrix[i * ( b.size() + 1 ) + j]; };
+    for( std::size_t i = 0; i <= a.size(); ++i ) { dp( i, 0 ) = int( i ); }
+    for( std::size_t j = 0; j <= b.size(); ++j ) { dp( 0, j ) = int( j ); }
+    for( std::size_t i = 1; i <= a.size(); ++i )
+    {
+        const char ai = lower( a[i - 1] );
+        for( std::size_t j = 1; j <= b.size(); ++j )
+        {
+            const char bj = lower( b[j - 1] );
+            int& d = dp( i, j );
+            d = std::min( { dp( i - 1, j ) + 1, dp( i, j - 1 ) + 1, dp( i - 1, j - 1 ) + ( ai != bj ) } );
+            if( i > 1 && j > 1 && ai == lower( b[j - 2] ) && bj == lower( a[i - 2] ) ) { d = std::min( d, dp( i - 2, j - 2 ) + 1 ); }
+        }
+    }
+    const int truth = matrix.back();
+    for( int limit : { -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 63, 64, 100, std::numeric_limits<int>::max() } )
+    {
+        if( rw::boundedEditDistance( a, b, limit ) != ( truth <= limit ? truth : limit + 1 ) ) { return false; }
+    }
+    return true;
+}
+
+std::string mutate( std::minstd_rand& rng, std::string s, int edits )
+{
+    constexpr std::string_view chars = "aB_`{~\x01\x7f\xc3\xa9";
+    for( int e = 0; e < edits; ++e )
+    {
+        const auto op = rng() % 4;
+        if( op == 0 && !s.empty() ) { s.erase( rng() % s.size(), 1 ); }
+        else if( op == 1 )
+        {
+            const auto pos = rng() % ( s.size() + 1 );
+            s.insert( pos, 1, chars[rng() % chars.size()] );
+        }
+        else if( op == 2 && !s.empty() ) { s[rng() % s.size()] = chars[rng() % chars.size()]; }
+        else if( s.size() >= 2 )
+        {
+            const auto p = rng() % ( s.size() - 1 );
+            std::swap( s[p], s[p + 1] );
+        }
+    }
+    return s;
+}
+
+// minstd_rand uses the same Lehmer sequence. Both original seeds started at seed + 1.
+bool checkOracleSmallAlphabet()
+{
+    std::minstd_rand rng( 0x1108A11Eu + 1 );
+    const auto token = [ & ]
+    {
+        constexpr std::array pieces{ "a", "A", "b", "B", "z", "Z", "_", "`", "{", "~", "@", "[", "\x01", "\x7f", "\xc3\xa9", "\xc3\x89" };
+        std::string s;
+        for( auto n = rng() % 14; n > 0; --n ) { s += pieces[rng() % pieces.size()]; }
+        return s;
+    };
+    for( int t = 0; t < 240; ++t )
+    {
+        const auto a = token();
+        if( !matchesOracle( a, t % 2 == 0 ? mutate( rng, a, int( rng() % 5 ) ) : token() ) ) { return false; }
+    }
+    return true;
+}
+
+bool checkOracleTargetedBoundaries()
+{
+    constexpr std::pair<std::string_view, std::string_view> pairs[] = {
+        { "ab", "ba" }, { "abcd", "bacd" }, { "abcd", "abdc" }, { "abcdef", "bcdefg" }, { "123456", "abcdef" },
+        { "`{~\x01\x7f", "a`{~\x01\x7f" }, { "\xc3\xa9xyz", "\xc3\x89xzy" }, { "abcde", "abedc" },
+        { "0123456789abcdefghij", "0123456789abcdefghij" }, { "0123456789", "abcdefghij" }
+    };
+    return std::ranges::all_of( pairs, []( auto pair ) { return matchesOracle( pair.first, pair.second ); } );
+}
+
+bool checkOracleHeapFallback()
+{
+    std::minstd_rand rng( 0x1108BEEFu + 1 );
+    for( std::size_t t = 0; t <= 20; ++t )
+    {
+        std::string a( 250 + t, 'a' );
+        for( std::size_t i = 0; i < a.size(); ++i ) { a[i] = char( 'a' + ( i * 7 + t ) % 26 ); }
+        auto b = mutate( rng, a, int( t % 6 ) );
+        if( t % 3 == 0 && b.size() >= 256 ) { std::swap( b[254], b[255] ); }
+        if( t % 4 == 0 && !b.empty() ) { b[0] = rw::strkern::asciiUpper( b[0] ); }
+        if( !matchesOracle( a, b ) ) { return false; }
+    }
+    return true;
+}
+
+bool checkLateTies()
+{
+    // The first two are one edit away and match six raw bytes. Folding extends the second prefix to eight.
+    // The third matches all nine but costs two edits: an over-limit sentinel must not look like a tie.
+    constexpr std::array<std::string_view, 3> names = { "parseAagh", "parseArGs", "parseArghXY" };
+    const auto got = rw::nearestNameByEditDistance( names.begin(), names.end(), "parseARgh", 3, std::identity{} );
+    if( got != "parseArGs" ) { return false; }
+
+    // All three basenames are one edit away. The smallest full path comes second, not first or last.
+    rw::IngestResult ing;
+    ing.files = { "z/map.h", "a/mat.h", "m/man.h" };
+    return rw::nearestIndexedFile( ing, "z/max.h" ) == "a/mat.h";
+}
+
+bool checkNearestNamesDuplicates()
+{
+    using enum rw::SymKind;
+    rw::IngestResult ing;
+    ing.symbols = { { .kind = Function, .name = "parseArgs" }, { .kind = Method, .name = "parseArgs" }, { .kind = Section, .name = "parseArgg" },
+                    { .kind = Function, .name = "parseArg" }, { .kind = Function, .name = "parseArg" }, { .kind = Function, .name = "parseArgz" },
+                    { .kind = Function, .name = "parseArga" }, { .kind = Function, .name = "parsArgs" }, { .kind = Function, .name = "completelyDifferent" } };
+    const std::vector<std::string> want = { "parseArg", "parseArga", "parseArgs" };
+    return rw::mcpedit::nearestNames( ing, "parseArgh", 3 ) == want && rw::mcpedit::nearestNames( ing, "parseArgh", 0 ).empty();
+}
+
+bool checkPlainOrderSpecialFloats()
+{
+    using F = std::numeric_limits<float>;
+    constexpr float nan = F::quiet_NaN(), inf = F::infinity(), tiny = F::denorm_min();
+    const std::vector<float> rank = { 0.0f, -0.0f, nan, 1.5f, inf, -2.0f, -inf, tiny, -tiny, 1.5f, nan, inf, -inf };
+    const auto po = rw::given_detail::plainOrder( rank );
+    const std::vector<rw::NodeId> want = { 4, 11, 3, 9, 7, 0, 1, 2, 10, 8, 5, 6, 12 };
+    if( po.order != want || po.pos.size() != rank.size() ) { return false; }
+    for( std::size_t j = 0; j < want.size(); ++j )
+    {
+        if( po.pos[want[j]] != j ) { return false; }
+    }
+    return true;
+}
+
+bool checkSiteBodyScores()
+{
+    using namespace rw::given_detail;
+    rw::IngestResult ing;
+    ing.symbols.resize( 6 );
+    for( rw::NodeId i = 0; i < ing.symbols.size(); ++i ) { ing.symbols[i].fileId = i; }
+    ing.hasLexStats        = true;
+    ing.lexTokenDict       = { rw::lexSubtokenHash( "alpha", 5 ), rw::lexSubtokenHash( "beta", 4 ) };
+    std::ranges::sort( ing.lexTokenDict );
+    ing.lexTokenRowOffsets = { 0, 1, 2, 4, 5, 6, 6 };
+    ing.lexTokenIds        = { 0, 1, 0, 1, 0, 1 };
+    ing.symbols[2].name    = "alpha_alpha_beta";   // Name hits must not count twice.
+
+    const rw::Graph g;
+    const std::vector<rw::NodeId> pool = { 0, 1, 2 };
+    const auto pw = poolWords( ing, pool, { 3, 4, 5 } );
+    SiteScan scan{ ing, g, pool, pw, std::vector<std::uint32_t>( 6 ), std::vector<rw::NodeId>( 3, SiteScan::kUnread ) };
+    std::vector<float> rel( 3 );
+    const auto scores = [ & ]( float second ) { return rel[0] == 1.0f && rel[1] == second && std::abs( rel[2] - 0.70710678f ) <= 1e-6f; };
+    scan.scoreSite( 0, 3, rel );
+    if( !scores( 0.0f ) ) { return false; }
+    scan.scoreSite( 1, 4, rel );
+    if( scan.why != std::vector<std::uint8_t>{ 0, rw::kLikelyText, rw::kLikelyText } ) { return false; }
+    scan.scoreSite( 2, 5, rel );
+    if( !scores( 1.0f ) || scan.why != std::vector<std::uint8_t>( 3, 0 ) ) { return false; }
+
+    // Switch row 1 to token 0 so the six rows give document frequencies 4 and 2. Check the raw cosine before the site maximum cancels a common factor.
+    ing.lexTokenIds[1] = 0;
+    const auto weighted = poolWords( ing, pool, { 3, 4, 5 } );
+    std::vector<float> body, siteWeight;
+    weighted.scoreBodies( pool.size(), pool.size(), body, siteWeight );
+    // Site 3 has only token 0. Row 2 has both: cos = a / hypot(a, b) for a = ln(7/4.5), b = ln(7/2.5).
+    return std::abs( body[2] - 0.39434701f ) <= 1e-6f;
+}
+
+int gCases    = 0;
+int gFailures = 0;
+
+void recordCase( const char* label, bool ok )
+{
+    ++gCases;
+    if( !ok ) { ++gFailures; }
+    rw::emitTo( stdout, "  {}  {}\n", ok ? "PASS" : "FAIL", label );
+}
+
+}   // namespace
+
+int main()
+{
+    recordCase( "(U) boundedEditDistance matches unbanded OSA oracle on mixed-case/edge-ASCII/UTF-8 fuzz", checkOracleSmallAlphabet() );
+    recordCase( "(U) boundedEditDistance matches oracle on band/transposition/mask/early-exit boundaries", checkOracleTargetedBoundaries() );
+    recordCase( "(U) boundedEditDistance matches oracle across 250-270 byte heap fallback", checkOracleHeapFallback() );
+    recordCase( "(U) edit-distance ties favor a longer folded name prefix or the smallest indexed path", checkLateTies() );
+    recordCase( "(U) nearestNames excludes headings, deduplicates and replaces a full-list tie", checkNearestNamesDuplicates() );
+    recordCase( "(U) plainOrder ranks infinities and subnormals and keeps NaNs with signed zeros", checkPlainOrderSpecialFloats() );
+    recordCase( "(U) site scans isolate word weights and retain the best relation", checkSiteBodyScores() );
+    rw::emitTo( stdout, "didyoumean_unit: {} case(s), {} failed\n", gCases, gFailures );
+    return gFailures == 0 && gCases > 0 ? 0 : 1;
+}

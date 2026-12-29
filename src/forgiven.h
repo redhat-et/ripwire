@@ -37,18 +37,19 @@
 #include "answergrade.h"         // answergrade::detail::enclosingClass — the innermost class whose span holds a definition
 #include "graph.h"               // Graph, resolveAllByNameQualified
 #include "infra/shellword.h"     // trimView — a selector's blanks
-#include "infra/sortutil.h"      // lowerBound / upperBound — the house ordered search (searchcallcheck)
 #include "lexindex.h"            // forEachLexSubtokenHashed, lexTokenIdOf
 #include "likely.h"              // LIKELY TO CHANGE TOO: the row/info types and the why= bits likelyPartners below fills
 #include "model.h"
 #include "serialize.h"           // xmlCommentText — a selector is the caller's text, and the note rides an XML comment
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
+#include <numeric>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -189,16 +190,35 @@ struct PlainOrder
     std::vector<NodeId>        order;
     std::vector<std::uint32_t> pos;
 };
+// IEEE magnitude increases with absolute value. Keep subnormals ordered even under fast-math,
+// and put NaNs with both signed zeros so unordered comparisons never reach the sort.
+inline std::int32_t plainRankKey( float score ) noexcept
+{
+    const auto bits = std::bit_cast<std::uint32_t>( score );
+    const auto mag  = std::int32_t( bits & 0x7fffffffu );
+    if( mag > 0x7f800000 ) { return 0; }
+    return ( bits >> 31 ) ? -mag : mag;
+}
 inline PlainOrder plainOrder( const std::vector<float>& rank )
 {
     PlainOrder po;
     po.order.resize( rank.size() );
     po.pos.resize( rank.size() );
-    for( NodeId i = 0; i < rank.size(); ++i )
+    std::size_t posEnd = 0, negBegin = rank.size();
+    for( std::size_t i = 0; i < rank.size(); ++i )
     {
-        po.order[i] = i;
+        const auto key = plainRankKey( rank[i] );
+        if( key > 0 ) { po.order[posEnd++] = NodeId( i ); }
+        else if( key < 0 ) { po.order[--negBegin] = NodeId( i ); }
     }
-    std::ranges::sort( po.order, [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; } );
+    const auto keyOf = [ &rank ]( NodeId id ) { return std::pair{ -plainRankKey( rank[id] ), id }; };
+    std::ranges::sort( std::span( po.order ).first( posEnd ), {}, keyOf );
+    std::ranges::sort( std::span( po.order ).subspan( negBegin ), {}, keyOf );
+    // The large zero bucket is already in id order when read from rank.
+    for( std::size_t i = 0; i < rank.size(); ++i )
+    {
+        if( plainRankKey( rank[i] ) == 0 ) { po.order[posEnd++] = NodeId( i ); }
+    }
     for( std::uint32_t j = 0; j < po.order.size(); ++j )
     {
         po.pos[ po.order[j] ] = j;
@@ -250,83 +270,103 @@ inline std::vector<NodeId> functionPool( const IngestResult& ing, const std::vec
 }
 
 // A definition's subtoken ids: its persisted doc+body row plus its own name's subtokens, ascending and unique. Empty without lex stats.
-inline std::vector<std::uint32_t> wordsOf( const IngestResult& ing, NodeId i )
+inline void appendWordsOf( const IngestResult& ing, NodeId i, std::vector<std::uint32_t>& out )
 {
-    std::vector<std::uint32_t> w;
-    if( !ing.hasLexStats || std::size_t( i ) + 1 >= ing.lexTokenRowOffsets.size() )
-    {
-        return w;
-    }
-    w.assign( ing.lexTokenIds.begin() + std::ptrdiff_t( ing.lexTokenRowOffsets[i] ), ing.lexTokenIds.begin() + std::ptrdiff_t( ing.lexTokenRowOffsets[i + 1] ) );
-    forEachLexSubtokenHashed( ing.symbols[i].name, [ & ]( std::size_t b, std::size_t e, std::uint64_t h )
+    const std::size_t idx = i;
+    if( !ing.hasLexStats || idx >= ing.symbols.size() || idx + 1 >= ing.lexTokenRowOffsets.size() ) { return; }
+    const std::size_t lo = ing.lexTokenRowOffsets[idx], hi = ing.lexTokenRowOffsets[idx + 1];
+    if( lo > hi || hi > ing.lexTokenIds.size() ) { return; }
+    const std::size_t base = out.size();
+    const auto stored = std::span( ing.lexTokenIds ).subspan( lo, hi - lo );
+    out.insert( out.end(), stored.begin(), stored.end() );
+    forEachLexSubtokenHashed( ing.symbols[idx].name, [ & ]( std::size_t b, std::size_t e, std::uint64_t h )
     {
         const std::int64_t id = e - b >= 2 ? lexTokenIdOf( ing.lexTokenDict, h ) : -1;
-        if( id >= 0 )
-        {
-            w.push_back( std::uint32_t( id ) );
-        }
+        if( id >= 0 ) { out.push_back( std::uint32_t( id ) ); }
     } );
-    std::ranges::sort( w );
-    w.erase( std::unique( w.begin(), w.end() ), w.end() );
-    return w;
+    // Ingest and snapshot rows are already sorted and unique. Only name hits can add duplicates.
+    if( out.size() == base + stored.size() ) { return; }
+    auto tail = std::span( out ).subspan( base );
+    std::ranges::sort( tail );
+    out.resize( out.size() - std::ranges::unique( tail ).size() );
 }
 
-// The pool's word sets and their idf (n = pool + sites: the study's universe held the site too), each set's norm precomputed.
+// Pool rows, then site rows. Dense IDs index the weights but retain each row's original summation order.
 struct PoolWords
 {
-    std::vector<std::uint32_t>              vocab;   // distinct subtoken ids, ascending
-    std::vector<float>                      idf2;    // parallel: idf squared
-    std::vector<std::vector<std::uint32_t>> words;   // pool rows first, then the sites
-    std::vector<double>                     norm;    // parallel to words
+    std::vector<std::uint32_t> wordIds;
+    std::vector<std::size_t>   wordOff = { 0 };
+    std::vector<float>         idf2;
+    std::vector<double>        norm;
 
-    float weight( std::uint32_t w ) const
+    std::span<const std::uint32_t> row( std::size_t r ) const noexcept
     {
-        return idf2[ std::size_t( rw::sortutil::lowerBound( vocab, w ) - vocab.begin() ) ];
+        return std::span( wordIds ).subspan( wordOff[r], wordOff[r + 1] - wordOff[r] );
     }
-    // the idf-weighted cosine numerator of two ascending id sets
-    double shared( const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b ) const
+
+    double sum( std::size_t r, const std::vector<float>& weights ) const
     {
-        std::vector<std::uint32_t> common;
-        common.reserve( std::min( a.size(), b.size() ) );
-        std::ranges::set_intersection( a, b, std::back_inserter( common ) );
-        double s = 0.0;
-        for( const std::uint32_t w : common )
+        const auto words = row( r );
+        return std::accumulate( words.begin(), words.end(), 0.0, [ & ]( double s, std::uint32_t w ) { return s + weights[w]; } );
+    }
+
+    float scoreBodies( std::size_t siteRow, std::size_t poolSize, std::vector<float>& body, std::vector<float>& siteWeight ) const
+    {
+        body.assign( poolSize, 0.0f );
+        const auto words = row( siteRow );
+        if( words.empty() ) { return 0.0f; }
+        siteWeight.resize( idf2.size() );
+        for( const std::uint32_t w : words ) { siteWeight[w] = idf2[w]; }
+        float best = 0.0f;
+        for( std::size_t k = 0; k < poolSize; ++k )
         {
-            s += weight( w );
+            body[k] = float( sum( k, siteWeight ) / ( norm[siteRow] * norm[k] ) );
+            best    = std::max( best, body[k] );
         }
-        return s;
+        for( const std::uint32_t w : words ) { siteWeight[w] = 0.0f; }
+        return best;
     }
 };
+
+inline void indexPoolWords( PoolWords& pw )
+{
+    HashMap<std::uint32_t, std::uint32_t> dense;
+    std::vector<std::size_t>              freq;
+    for( std::uint32_t& word : pw.wordIds )
+    {
+        const auto [ it, fresh ] = dense.try_emplace( word, std::uint32_t( freq.size() ) );
+        if( fresh ) { freq.push_back( 0 ); }
+        word = it->second;
+        ++freq[word];
+    }
+    const double n = double( pw.wordOff.size() - 1 );
+    pw.idf2.reserve( freq.size() );
+    for( const std::size_t count : freq )
+    {
+        const double df  = double( count );
+        const double idf = std::log( 1.0 + ( n - df + 0.5 ) / ( df + 0.5 ) );
+        pw.idf2.push_back( float( idf * idf ) );
+    }
+}
+
 inline PoolWords poolWords( const IngestResult& ing, const std::vector<NodeId>& pool, const std::vector<NodeId>& given )
 {
-    PoolWords                  pw;
-    std::vector<std::uint32_t> all;
+    PoolWords         pw;
+    const std::size_t rows = pool.size() + given.size();
+    pw.wordOff.reserve( rows + 1 );
     for( const std::vector<NodeId>* part : { &pool, &given } )
     {
         for( const NodeId i : *part )
         {
-            pw.words.push_back( wordsOf( ing, i ) );
-            all.insert( all.end(), pw.words.back().begin(), pw.words.back().end() );
+            appendWordsOf( ing, i, pw.wordIds );
+            pw.wordOff.push_back( pw.wordIds.size() );
         }
     }
-    std::ranges::sort( all );
-    const double n = double( pw.words.size() );
-    for( std::size_t a = 0; a < all.size(); )
+    indexPoolWords( pw );
+    pw.norm.reserve( rows );
+    for( std::size_t r = 0; r < rows; ++r )
     {
-        const std::size_t b   = std::size_t( rw::sortutil::upperBound( all.begin() + std::ptrdiff_t( a ), all.end(), all[a] ) - all.begin() );
-        const double      df  = double( b - a );
-        const double      idf = std::log( 1.0 + ( n - df + 0.5 ) / ( df + 0.5 ) );
-        pw.vocab.push_back( all[a] );
-        pw.idf2.push_back( float( idf * idf ) );
-        a = b;
-    }
-    for( const std::vector<std::uint32_t>& ws : pw.words )
-    {
-        double s = 0.0;
-        for( const std::uint32_t w : ws )
-        {
-            s += pw.weight( w );
-        }
+        const double s = pw.sum( r, pw.idf2 );
         pw.norm.push_back( s > 0.0 ? std::sqrt( s ) : 1.0 );
     }
     return pw;
@@ -373,6 +413,8 @@ struct SiteScan
     std::vector<std::uint8_t>  why = {};   // per pool row: the kLikely* facts between the LAST scored site and the row (likelyPartners)
     static constexpr NodeId    kUnread = kNoNode - 1;
 
+    std::vector<float> body = {}, siteWeight = {};
+
     NodeId classOf( std::size_t k )
     {
         if( poolClass[k] == kUnread )
@@ -392,14 +434,7 @@ struct SiteScan
         why.assign( pool.size(), 0 );
         const std::uint32_t mark = std::uint32_t( s + 1 );
         forEachNeighbour( g, site, [ & ]( NodeId x ) { if( x < stamp.size() && x != site ) { stamp[x] = mark; } } );
-        const std::vector<std::uint32_t>& sw = pw.words[ pool.size() + s ];
-        std::vector<float> body( pool.size(), 0.0f );
-        float              bmax = 0.0f;
-        for( std::size_t k = 0; k < pool.size(); ++k )
-        {
-            body[k] = float( pw.shared( sw, pw.words[k] ) / ( pw.norm[ pool.size() + s ] * pw.norm[k] ) );
-            bmax    = std::max( bmax, body[k] );
-        }
+        const float   bmax   = pw.scoreBodies( pool.size() + s, pool.size(), body, siteWeight );
         const Symbol& sd     = ing.symbols[site];
         const NodeId  sClass = answergrade::detail::enclosingClass( ing, sd );
         for( std::size_t k = 0; k < pool.size(); ++k )
