@@ -150,6 +150,15 @@ for v in uses safe-delete callers; do
     check "D: --$v=helperTone lists no role=\"string\" row" "D: --$v=helperTone counted a non-entry string" lacks 'role="string"' "$TMP/d"
 done
 
+# the counts too: helperTone's one use is Compute.metal's call (its declaration and definition are defs=2); a string named it
+rw --safe-delete=helperTone >"$TMP/d"
+u="$( attr safe-delete uses <"$TMP/d" )"; risk="$( attr safe-delete risk <"$TMP/d" )"
+check "D: --safe-delete=helperTone uses=$u risk=$risk (the string is not counted)" "D: --safe-delete=helperTone uses=${u:-?} risk=${risk:-?}, want 1 untested-radius" \
+      eval '[ "$u" = "1" ] && [ "$risk" = "untested-radius" ]'
+rw --uses=helperTone >"$TMP/d"
+c="$( attr uses count <"$TMP/d" )"
+check "D: --uses=helperTone count=$c" "D: --uses=helperTone count=${c:-?}, want 1" [ "$c" = "1" ]
+
 # ── E) a literal that only CONTAINS the name is not counted ───────────────────────────────────────────────────────────────
 check "E: premise — Renderer.swift:15 holds \"blurKernelV2\", :16 a sentence naming blurKernel" "E: premise lost" \
       eval 'sed -n 15p "$FIX/App/Renderer.swift" | grep -q "\"blurKernelV2\"" && sed -n 16p "$FIX/App/Renderer.swift" | grep -q "\"use blurKernel here\""'
