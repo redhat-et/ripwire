@@ -1333,6 +1333,7 @@ for _g in \
     svhostilecheck \
     swiftcheck \
     swiftmemberscheck \
+    swiftparamscheck \
     swiftshapecheck \
     swifttestpathcheck \
     tagspredicatecheck \

@@ -736,6 +736,14 @@ struct LangFacts
     /// (editcheckarity.h editCheckArityFromSignature); every other language keeps ingest's arityExact answer.
     ArityReader arityReader = ArityReader::None;
 
+    /// Swift: the grammar has NO parameter-list node. A def's formal parameters are its own direct children of this kind (Swift's
+    /// function_declaration, protocol_function_declaration, init_declaration and subscript_declaration splice the list's `(`,
+    /// `parameter`s, `,` and `)` into the def), so the params= count reads them there (ingest_metrics.h countDefChildParams)
+    /// instead of searching for a list. Each `parameter` is one, whatever its labels, `inout`, `...` or `= default` (the
+    /// default is a sibling, not a `parameter`); a closure's own `lambda_parameter`s sit inside its literal, never directly
+    /// under the def. Empty = the language counts its parameter-list node (countParams).
+    std::string_view defChildParams = {};
+
     /// C, C++ (local-variable-indexing plan Phase 1 MVP scope, docs/LOCALS_INDEXING.md): a function's `locals` count is measured and
     /// reported. C/C++ only: it has the highest locals/function ratio in the survey (5-15/fn vs 3:1 Python, 0.2-0.8 Go/Rust), and
     /// `locals` is threaded through ingest.cpp's ALREADY C-family-only large-function/deep-nesting complexity walk, so this extends
@@ -990,7 +998,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
       .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords, .packageWords = kApiRustPackage, .packageDirs = kApiRustBinDirs, .programFiles = kApiRustProgramFiles, .libraryTarget = true }, .decoratorForm = DecoratorForm::HashBracket, .attributesAboveDef = true },
     { .lang = Lang::Swift, .defScopeWalker = DefScopeWalker::SwiftTypes, .implementorTieNeedsSameFile = true, .implementorWrittenPath = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .defChildParams = "parameter", .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C,
       .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kObjCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },

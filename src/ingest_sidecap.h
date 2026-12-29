@@ -3108,12 +3108,17 @@ inline void fillDefinitionComplexity( RawDef& d, const TagsFile& file, const Def
     d.evWhy        = c.evWhy;
 }
 
-// A callable's parameter count: Elixir's and Clojure's heads have their own readers; every other language counts the list.
+// A callable's parameter count: Elixir's and Clojure's heads have their own readers; a grammar with no list node (Swift,
+// LangFacts::defChildParams) counts the def's own parameter children; every other language counts the list.
 inline std::uint16_t definitionParamCount( Lang lang, TSNode defNode, TSNode metricNode, bool literalBound, std::string_view src )
 {
     if( lang == Lang::Elixir )
     {
         return elixirParams( defNode, src );
+    }
+    if( const std::string_view defChildParams = langFacts( lang ).defChildParams; !defChildParams.empty() )
+    {
+        return countDefChildParams( metricNode, defChildParams );
     }
     return lang == Lang::Clojure ? clojureParams( defNode, src ) : paramCountOf( metricNode, literalBound );
 }
