@@ -23,19 +23,25 @@ namespace rw
 
 // Does `p` contain `seg` (which must end in '/') as a whole leading directory component? Factored out of
 // isTestPath so pathTierOf below can ask the same question about bench/fixture dirs without a second copy
-// of the scan — the copy is what would drift.
-inline bool hasDirSegment( std::string_view p, std::string_view seg ) noexcept
+// of the scan — the copy is what would drift. dirSegmentAt answers WHERE the first such component starts (npos when
+// none), for the Apple rule below that asks which of two components comes first.
+inline std::size_t dirSegmentAt( std::string_view p, std::string_view seg ) noexcept
 {
     std::size_t pos = 0;
     while( ( pos = p.find( seg, pos ) ) != std::string_view::npos )
     {
         if( pos == 0 || p[pos - 1] == '/' )
         {
-            return true;
+            return pos;
         }
         ++pos;
     }
-    return false;
+    return std::string_view::npos;
+}
+
+inline bool hasDirSegment( std::string_view p, std::string_view seg ) noexcept
+{
+    return dirSegmentAt( p, seg ) != std::string_view::npos;
 }
 
 // True when s ends with the lowercase suffix e, ignoring ASCII case in s. The crawl lowercases an extension before it
@@ -103,28 +109,20 @@ inline bool hasTestDirSegment( std::string_view p ) noexcept
 
 // ── S3 (audit lang-apple): the Apple test-target conventions, for Swift and Objective-C sources only ─────────────
 // XCTest finds tests by class, so the project layout is the only path evidence: SwiftPM puts a target's tests in
-// Tests/<Target>Tests/, Xcode in <App>Tests/ and <App>UITests/, and the files are named <Subject>Tests.swift (some
-// <Subject>Test.swift; ObjC <Subject>Tests.m / .mm). Scoped to .swift/.m/.mm because a `FooTests/` folder or a
-// `FooTests.java` / `FooTest.cs` name is another toolchain's question (Java's isTestTreeHelperPath row reads *Test names
-// only inside a test tree). True when:
+// Tests/<Target>Tests/, Xcode in <App>Tests/ and <App>UITests/, and the files are named <Subject>Tests.swift (ObjC
+// <Subject>Tests.m / .mm). Scoped to .swift/.m/.mm because a `FooTests/` folder or a `FooTests.java` / `FooTest.cs` name
+// is another toolchain's question (Java's isTestTreeHelperPath row reads *Test names only inside a test tree). True when:
 //   - a directory component ends in `Tests` (CoreTests/, ShopUITests/, JSONTests/; not Contests/, TestsSupportKit/), or
-//   - the file stem ends in `Tests` after at least one character (CartTests.swift), or in `Test` after a lowercase
-//     letter or digit (CartTest.swift; XCTest.swift and ABTest.swift stay source, Latest.swift has no capital T).
+//   - the file stem ends in `Tests` after at least one character (CartTests.swift),
+// and, in both cases, no `Sources/` or `Source/` component comes first. Those are SwiftPM's production roots
+// (`swift package init` writes Sources/ and Tests/), so `Sources/ABTests/Experiment.swift` or `Sources/App/ABTests.swift`
+// is a shipped module, while `AppTests/Sources/Login.swift` (a test target with its own Sources/ folder) still reads as test.
+// PRECISION FIRST, as for L8 (ingest_names.h): a production file read as a test vanishes from --ignore-tests and drops out
+// of the --affected walk, which is worse than a missed test. So the singular `*Test` stem is NOT a rule: health, speed-test
+// and diagnostics apps name model types BloodTest / SpeedTest / NetworkTest, and MATLAB functions share the .m extension
+// (grubbsTest.m). What is left for MATLAB: a `*Tests.m` file or a `*Tests/` folder reads as test, which MATLAB's own
+// runtests naming also uses for tests; the path alone cannot tell the two languages apart.
 // Gate: test/swifttestpathcheck.sh.
-inline bool isAppleTestStem( std::string_view stem ) noexcept
-{
-    if( stem.size() > 5 && stem.ends_with( "Tests" ) )
-    {
-        return true;
-    }
-    if( stem.size() <= 4 || !stem.ends_with( "Test" ) )
-    {
-        return false;
-    }
-    const char before = stem[ stem.size() - 5 ];
-    return ( before >= 'a' && before <= 'z' ) || ( before >= '0' && before <= '9' );
-}
-
 inline bool isAppleTestTargetPath( std::string_view p ) noexcept
 {
     const std::size_t      sl = p.rfind( '/' );
@@ -134,8 +132,16 @@ inline bool isAppleTestTargetPath( std::string_view p ) noexcept
     {
         return false;
     }
-    // every "Tests/" inside the directory part ends a component, so one find answers "some directory ends in Tests"
-    return isAppleTestStem( fn.substr( 0, dot ) ) || ( sl != std::string_view::npos && p.substr( 0, sl + 1 ).find( "Tests/" ) != std::string_view::npos );
+    const std::string_view dir = ( sl == std::string_view::npos ) ? std::string_view{} : p.substr( 0, sl + 1 );
+    const std::size_t      productionRoot = std::min( dirSegmentAt( dir, "Sources/" ), dirSegmentAt( dir, "Source/" ) );
+    // every "Tests/" inside the directory part ends a component, so the first find is the first component ending in Tests
+    const std::size_t testsFolder = dir.find( "Tests/" );
+    if( testsFolder != std::string_view::npos && testsFolder < productionRoot )
+    {
+        return true;
+    }
+    const std::string_view stem = fn.substr( 0, dot );
+    return productionRoot == std::string_view::npos && stem.size() > 5 && stem.ends_with( "Tests" );
 }
 
 inline bool isTestPath( std::string_view p ) noexcept

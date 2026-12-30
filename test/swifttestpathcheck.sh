@@ -6,20 +6,30 @@
 # `_test.`/`.test.`/`_spec.` names read as tests, so `--test-gate` listed XCTest methods as untested SOURCE and exited 4, and
 # `--affected` answered tests="0". The rule as implemented:
 #   - a directory component named exactly `Tests` is a test directory in every language (the same defect as `tests/`, capitalised);
-#   - for .swift / .m / .mm only: a directory component ending in `Tests` (`CoreTests/`, `ShopUITests/`, `JSONTests/`), a file stem
-#     ending in `Tests` after at least one character, or ending in `Test` after a lowercase letter or digit (`CartTest.swift`, not
-#     `XCTest.swift` / `ABTest.swift`).
+#   - for .swift / .m / .mm only: a directory component ending in `Tests` (`CoreTests/`, `ShopUITests/`, `JSONTests/`) or a file stem
+#     ending in `Tests` after at least one character, when no `Sources/` or `Source/` component (SwiftPM's production roots) comes
+#     first; `AppTests/Sources/LoginFlow.swift` is still a test.
 #   Near misses stay source: `LatestStories/`, `Contests/`, `TestsSupportKit/`, `Latest.swift`, `ABTest.swift`; a Java file under a
 #   `ShopTests/` folder stays source (the target-folder rule is Swift/ObjC only).
+#   PRECISION FIRST (review REV-3FIX defect 1.1): the singular `*Test` stem is NOT a test name. Production types are called BloodTest,
+#   SpeedTest, NetworkTest, and MATLAB functions share .m (grubbsTest.m); a `*Tests/` folder or `*Tests` file under Sources/ is a
+#   shipped module (an A/B-test enum, a HealthKit probe).
 #
 #   A0 [G] presence: without --ignore-tests every probe file answers; with it the answer still carries rows
 #   A1 [P] RED on the pre-change binary: the Swift/ObjC test files and the Python file under `Tests/` are hidden under --ignore-tests
 #   A2 [G] the near-miss names stay visible under --ignore-tests (each counted; zero seen fails)
+#   A3 [P] RED on the first cut of this rule (1b185cedc): one arm per production file the review found hidden; each must answer
+#          in the bare map without --ignore-tests (seen, else the arm FAILS as inert) and still answer with it: Sources/Lab/BloodTest.swift,
+#          Sources/App/SpeedTest.swift, ObjC/Feature/NetworkTest.m, stats/grubbsTest.m (MATLAB), Shop/Model/BasketTest.swift,
+#          Sources/HealthKitTests/Probe.swift, Sources/ABTests/Experiment.swift, Sources/App/ABTests.swift
 #   B1 [P] SwiftPM --test-gate=Sources/Core/Cart.swift names Tests/CoreTests/CartTests.swift as a test to run, untested="0", and
 #          exits 4 for the test to run (before: the two XCTest methods were the untested blast radius, untested="2", tests="0")
 #   B2 [P] SwiftPM --affected=Sources/Core/Cart.swift counts the test (tests >= 1, the test path listed)
 #   B3 [P] Xcode layout --test-gate=Shop/Model/Basket.swift names ShopTests/BasketTests.swift, untested="0", exit 4
 #   B4 [P] --seams on the SwiftPM root seeds its reach from the test file (test_files >= 1) and offers no seam out of Tests/
+#   B5 [P] RED on 1b185cedc: --test-gate=Sources/Lab/BloodTest.swift on a SwiftPM app does not name the production file as a test
+#          to run (no <t> row for it), and its caller in Sources/App/Main.swift is counted (impacted >= 1)
+#   B6 [P] RED on 1b185cedc: --affected=Sources/ABTests/Experiment.swift seeds the caller walk from it (seed_test_files=0, reached >= 1)
 #
 # Usage:  bash test/swifttestpathcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/swifttestpathcheck.sh
 # BIN is $1, else RIPWIRE_BIN, else build/ripwire; the first output line names the binary used. Exits non-zero on any failure.
@@ -49,11 +59,11 @@ swiftProbe Tests/CoreTests/Fixtures.swift       B
 swiftProbe ShopTests/ShopTests.swift            C
 swiftProbe ShopUITests/LaunchFlow.swift         D
 swiftProbe JSONTests/Decode.swift               E
-swiftProbe Shop/Model/BasketTest.swift          F
+swiftProbe AppTests/Sources/LoginFlow.swift     F
 objcProbe  LegacyTests/LegacyBasketTests.m      G
 objcProbe  Shop/Legacy/BridgeTests.mm           H
 mkdir -p "$P/pkg/Tests"; printf 'def widget_probe_i():\n    return 1\n' > "$P/pkg/Tests/TreeChecks.py"
-HIDDEN="Tests/CoreTests/CartTests.swift Tests/CoreTests/Fixtures.swift ShopTests/ShopTests.swift ShopUITests/LaunchFlow.swift JSONTests/Decode.swift Shop/Model/BasketTest.swift LegacyTests/LegacyBasketTests.m Shop/Legacy/BridgeTests.mm pkg/Tests/TreeChecks.py"
+HIDDEN="Tests/CoreTests/CartTests.swift Tests/CoreTests/Fixtures.swift ShopTests/ShopTests.swift ShopUITests/LaunchFlow.swift JSONTests/Decode.swift AppTests/Sources/LoginFlow.swift LegacyTests/LegacyBasketTests.m Shop/Legacy/BridgeTests.mm pkg/Tests/TreeChecks.py"
 swiftProbe Shop/LatestStories/Feed.swift        J
 swiftProbe Shop/Contests/Contest.swift          K
 swiftProbe TestsSupportKit/Helper.swift         L
@@ -62,6 +72,16 @@ swiftProbe Shop/Model/ABTest.swift              N
 swiftProbe Shop/Model/XCTest.swift              O
 mkdir -p "$P/jv/ShopTests"; printf 'class Widget { int widgetProbeP() { return 1; } }\n' > "$P/jv/ShopTests/Widget.java"
 SHOWN="Shop/LatestStories/Feed.swift Shop/Contests/Contest.swift TestsSupportKit/Helper.swift Shop/Model/Latest.swift Shop/Model/ABTest.swift Shop/Model/XCTest.swift jv/ShopTests/Widget.java"
+# the review's production files (REV-3FIX fx1): singular *Test stems, a MATLAB function, *Tests folders / files under Sources/
+swiftProbe Sources/Lab/BloodTest.swift          Q
+swiftProbe Sources/App/SpeedTest.swift          R
+objcProbe  ObjC/Feature/NetworkTest.m           S
+mkdir -p "$P/stats"; printf 'function h = widgetProbeT(x)\n  h = max(abs(x - mean(x))) > 3;\nend\n' > "$P/stats/grubbsTest.m"
+swiftProbe Shop/Model/BasketTest.swift          U
+swiftProbe Sources/HealthKitTests/Probe.swift   V
+swiftProbe Sources/ABTests/Experiment.swift     W
+swiftProbe Sources/App/ABTests.swift            X
+PROD="Sources/Lab/BloodTest.swift Sources/App/SpeedTest.swift ObjC/Feature/NetworkTest.m stats/grubbsTest.m Shop/Model/BasketTest.swift Sources/HealthKitTests/Probe.swift Sources/ABTests/Experiment.swift Sources/App/ABTests.swift"
 
 # ── fixture 2: a SwiftPM package ─────────────
 S="$T/spm"; mkdir -p "$S/Sources/Core" "$S/Tests/CoreTests"
@@ -119,6 +139,26 @@ final class BasketTests: XCTestCase {
 }
 EOF
 
+# ── fixture 4: a SwiftPM app whose production types carry test-ish names (REV-3FIX fx1, Swift part) ─────────────
+L="$T/lab"; mkdir -p "$L/Sources/App" "$L/Sources/Lab" "$L/Sources/ABTests" "$L/Tests/AppTests"
+cat > "$L/Sources/App/Main.swift" <<'EOF'
+func appMain() { let b = BloodTest(glucose: 5); _ = b.isHigh(); _ = Experiment.assign(user: 3) }
+EOF
+cat > "$L/Sources/Lab/BloodTest.swift" <<'EOF'
+public struct BloodTest { public let glucose: Double
+  public func isHigh() -> Bool { return glucose > threshold() }
+  func threshold() -> Double { return 7.0 } }
+EOF
+cat > "$L/Sources/ABTests/Experiment.swift" <<'EOF'
+public enum Experiment { case control, variant
+  public static func assign(user: Int) -> Experiment { return bucket(user) == 0 ? .control : .variant }
+  static func bucket(_ u: Int) -> Int { return u % 2 } }
+EOF
+cat > "$L/Tests/AppTests/MainTests.swift" <<'EOF'
+import XCTest
+final class MainTests: XCTestCase { func testMain() { appMain() } }
+EOF
+
 # run FAILS the gate when the binary crashes (rc >= 128); --test-gate exits 4 while a test to run exists, so rc is recorded
 RC=0
 run(){ local r="$1"; shift; ( cd "$r" || exit 1; HOME="$H" TMPDIR="$T/" "$BIN" "$r" --no-cache "$@" < /dev/null 2>/dev/null ); RC=$?; [ "$RC" -lt 128 ] || no "ripwire crashed (rc=$RC): $*"; }
@@ -143,6 +183,15 @@ gone=""; s=0
 for f in $SHOWN; do if has "$T/ign.xml" "$f"; then s=$((s+1)); else gone="$gone $f"; fi; done
 if [ -z "$gone" ] && [ "$s" -gt 0 ]; then ok "A2 $s near-miss source files stay visible under --ignore-tests"
 else no "A2 hidden under --ignore-tests (false test match on shipped source):$gone (seen $s)"; fi
+
+# A3 reads the bare map (every indexed file with a symbol, the MATLAB file's only one is its <file-scope>), not --for
+run "$P" > "$T/allmap.xml"
+run "$P" --ignore-tests > "$T/ignmap.xml"
+for f in $PROD; do
+    if ! has "$T/allmap.xml" "$f"; then no "A3 $f: no row without --ignore-tests (seen 0; the arm would be inert)"
+    elif has "$T/ignmap.xml" "$f"; then ok "A3 $f: production file still answers under --ignore-tests (seen 1)"
+    else no "A3 $f: hidden under --ignore-tests (production file read as a test)"; fi
+done
 
 # ── B: the file-keyed verbs on a SwiftPM package and an Xcode layout ─────────────
 run "$S" --test-gate=Sources/Core/Cart.swift > "$T/tg.xml"; tgrc=$RC
@@ -172,6 +221,18 @@ tf=$( grep -oE 'test_files="[0-9]+"' "$T/seams.xml" | head -1 | grep -oE '[0-9]+
 sf=$( grep -c 'from="Tests/' "$T/seams.xml" )
 if [ "${tf:-0}" -ge 1 ] && [ "$sf" -eq 0 ]; then ok "B4 SwiftPM --seams: test_files=$tf seed the reach, no seam starts in Tests/"
 else no "B4 SwiftPM --seams: test_files=${tf:-none}, seams from Tests/=$sf (want >=1, 0)"; fi
+
+run "$L" --test-gate=Sources/Lab/BloodTest.swift > "$T/lg.xml"
+lt=$( grep -oE '<t [^>]*p="Sources/Lab/BloodTest.swift"' "$T/lg.xml" | wc -l | tr -d ' ' )
+lsn=$( grep -c '<test-gate ' "$T/lg.xml" ); lim=$( grep -oE '<test-gate [^>]*' "$T/lg.xml" | grep -oE ' impacted="[0-9]+"' | grep -oE '[0-9]+' )
+if [ "$lsn" -gt 0 ] && [ "$lt" -eq 0 ] && [ "${lim:-0}" -ge 1 ]; then ok "B5 --test-gate=Sources/Lab/BloodTest.swift: no t row names it, impacted=$lim"
+else no "B5 --test-gate=Sources/Lab/BloodTest.swift: t rows naming the production file=$lt, impacted=${lim:-none} (want 0, >=1; test-gate elements=$lsn)"; fi
+
+run "$L" --affected=Sources/ABTests/Experiment.swift > "$T/la.xml"
+lst=$( grep -oE 'seed_test_files="[0-9]+"' "$T/la.xml" | head -1 | grep -oE '[0-9]+' )
+lre=$( grep -oE ' reached="[0-9]+"' "$T/la.xml" | head -1 | grep -oE '[0-9]+' )
+if [ "${lst:-x}" = 0 ] && [ "${lre:-0}" -ge 1 ]; then ok "B6 --affected=Sources/ABTests/Experiment.swift: seed_test_files=0, reached=$lre"
+else no "B6 --affected=Sources/ABTests/Experiment.swift: seed_test_files=${lst:-none}, reached=${lre:-none} (want 0, >=1)"; fi
 
 [ "$fail" -eq 0 ] && echo "swifttestpathcheck: PASS" || echo "swifttestpathcheck: FAIL"
 exit "$fail"
