@@ -46,8 +46,12 @@ for tool in xmllint iconv python3; do
 done
 echo "svhostilecheck: BIN=$BIN"
 
+# run OUT ARGS… — stdout to OUT, at most 120 s; the exit status is ripwire's own (142 = the time ran out).
+run() { local out="$1"; shift; python3 -c 'import os,signal,sys; signal.alarm( 120 ); os.execv( sys.argv[1], sys.argv[1:] )' "$BIN" "$@" >"$out" 2>"$TMP/err"; }
+
 # Only a binary that answers --version as ripwire may take the SKIP below: a broken one must fail.
-VERSION="$( "$BIN" --version 2>&1 )" || { no "premise: --version failed: $VERSION"; exit 1; }
+run "$TMP/version" --version || { no "premise: --version failed: exit $?: $( head -c 300 "$TMP/err" )"; exit 1; }
+VERSION="$( cat "$TMP/version" )"
 case "$VERSION" in "ripwire "*) ;; *) no "premise: --version does not name ripwire: $VERSION"; exit 1 ;; esac
 case "$VERSION" in
     *"grammars+=systemverilog"*) ok "premise: --version names grammars+=systemverilog" ;;
@@ -91,9 +95,6 @@ w( 'include.sv', b'`include "no_such_file.svh"\n`include "include.sv"\nmodule in
 PY
 
 utf8_ok() { iconv -f UTF-8 -t UTF-8 <"$1" >/dev/null 2>&1; }
-
-# run OUT ARGS… — stdout to OUT, at most 120 s; the exit status is ripwire's own (142 = the time ran out).
-run() { local out="$1"; shift; python3 -c 'import os,signal,sys; signal.alarm( 120 ); os.execv( sys.argv[1], sys.argv[1:] )' "$BIN" "$@" >"$out" 2>"$TMP/err"; }
 
 # xml LABEL NEEDLE ARGS… — one XML verb: status, well-formedness, encoding, and text the answer must hold.
 # The answer stays in $TMP/out.
