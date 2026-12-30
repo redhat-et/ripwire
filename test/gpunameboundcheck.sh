@@ -168,6 +168,52 @@ for l in 15 16; do
           eval '[ -s "$TMP/u" ] && ! srow App/Renderer.swift '"$l"' "$TMP/u"'
 done
 
+# ── G) a whole-name literal that is NOT a by-name load changes nothing (review rev-3fix defect 3.1) ────────────────────────
+# Measured on 9732d8ddd..bac66cdaa: ANY whole-name literal counted, so a never-launched kernel read uses-exist through a Python
+# dict key, a default argument, a comparison, a test assert, a dispatch-macro label (vLLM's 8 of 14 string rows). Each kernel
+# below is named ONLY by the one literal of its spec (cuda/unused.cu, Shaders/Extra.metal): its verdict must stay none-found
+# uses=0, with name_bound=1 still on, and --uses must list no role="string" row.
+# spec: SYMBOL|FILE:LINE|SHAPE
+gseen=0
+for spec in "reluKernel|py/config.py:1|dict key" "geluKernel|py/config.py:4|default argument" "cmpKernel|py/config.py:9|== comparison" \
+            "matchKernel|py/config.py:13|in membership" "anyKernel|py/config.py:17|membership inside a call's generator" \
+            "deadKernel|tests/test_names.py:2|test assert" "testLoadKernel|tests/test_names.py:6|loader call in a test file" \
+            "labelKernel|host/dispatch.cpp:5|ALL-CAPS dispatch-macro label" "swiftDictKernel|App/Settings.swift:1|Swift dictionary key" \
+            "swiftDefaultKernel|App/Settings.swift:3|Swift default parameter"; do
+    s="${spec%%|*}"; rest="${spec#*|}"; site="${rest%%|*}"; shape="${rest#*|}"; f="${site%%:*}"; l="${site##*:}"
+    seen="$( sed -n "${l}p" "$FIX/$f" | grep -cE "[\"']$s[\"']" )"   # premise: the arm reads a literal that is really there
+    if [ "${seen:-0}" -ge 1 ]; then ok "G: premise $f:$l holds the literal \"$s\" ($shape)"; gseen=$(( gseen + 1 ))
+    else no "G: premise $f:$l does not hold \"$s\" (fixture moved?) — the arm saw nothing"; fi
+    rw --safe-delete="$s" >"$TMP/sd"
+    risk="$( attr safe-delete risk <"$TMP/sd" )"; nb="$( attr safe-delete name_bound <"$TMP/sd" )"; u="$( attr safe-delete uses <"$TMP/sd" )"
+    check "G: --safe-delete=$s risk=$risk uses=$u name_bound=$nb ($shape is no load)" \
+          "G: --safe-delete=$s risk=${risk:-?} uses=${u:-?} name_bound=${nb:-absent}, want none-found 0 1 ($shape counted)" \
+          eval '[ "$risk" = "none-found" ] && [ "$u" = "0" ] && [ "$nb" = "1" ]'
+    rw --uses="$s" >"$TMP/u"
+    ns="$( nstring "$TMP/u" )"; nbu="$( attr uses name_bound <"$TMP/u" )"
+    check "G: --uses=$s string rows=$ns name_bound=$nbu" "G: --uses=$s string rows=${ns:-?} name_bound=${nbu:-absent}, want 0 and 1 ($shape listed)" \
+          eval '[ "$ns" = "0" ] && [ "$nbu" = "1" ]'
+done
+check "G: read $gseen non-load literals" "G: read no non-load literal at all — the arm proves nothing" [ "$gseen" -ge 1 ]
+
+# ── H) more real loader shapes still count: a second labelled argument (Swift), a multi-keyword message (ObjC), a keyword
+#       argument (CuPy), a call through the project's own wrapper (C++) ─────────────────────────────────────────────────────
+hseen=0
+for spec in "tintKernel|App/Pipelines.swift:4" "shadeKernel|App/ObjCShade.m:9" "pyKwKernel|py/load.py:9" "wrapKernel|host/wrap.cpp:12"; do
+    s="${spec%%|*}"; site="${spec#*|}"; f="${site%%:*}"; l="${site##*:}"
+    if sed -n "${l}p" "$FIX/$f" | grep -qE "[\"']$s[\"']"; then ok "H: premise $f:$l holds the literal \"$s\""
+    else no "H: premise $f:$l does not hold \"$s\" (fixture moved?)"; fi
+    rw --uses="$s" >"$TMP/u"
+    ns="$( nstring "$TMP/u" )"; hseen=$(( hseen + ${ns:-0} ))
+    check "H: --uses=$s role=\"string\" at $f:$l, the only string row" "H: --uses=$s string rows=${ns:-?}, want exactly the $f:$l load" \
+          eval '[ "$ns" = "1" ] && srow "$f" "$l" "$TMP/u"'
+    rw --safe-delete="$s" >"$TMP/sd"
+    risk="$( attr safe-delete risk <"$TMP/sd" )"; u="$( attr safe-delete uses <"$TMP/sd" )"
+    check "H: --safe-delete=$s risk=$risk uses=$u" "H: --safe-delete=$s risk=${risk:-?} uses=${u:-?}, want uses-exist 1" \
+          eval '[ "$risk" = "uses-exist" ] && [ "$u" = "1" ]'
+done
+check "H: counted $hseen loader literals" "H: counted no loader literal — the arm proves nothing" [ "$hseen" -ge 1 ]
+
 # ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
 for s in blurKernel addKernel; do
     mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$FIX"'","symbol":"'"$s"'","legend":"full"}}}' >"$TMP/m"
