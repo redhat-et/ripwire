@@ -13,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -118,13 +119,82 @@ bool checkLateTies()
     // The first two are one edit away and match six raw bytes. Folding extends the second prefix to eight.
     // The third matches all nine but costs two edits: an over-limit sentinel must not look like a tie.
     constexpr std::array<std::string_view, 3> names = { "parseAagh", "parseArGs", "parseArghXY" };
-    const auto got = rw::nearestNameByEditDistance( names.begin(), names.end(), "parseARgh", 3, std::identity{} );
+    const auto got = rw::nearestNameByEditDistance( names, "parseARgh", 3, std::identity{} );
     if( got != "parseArGs" ) { return false; }
 
     // All three basenames are one edit away. The smallest full path comes second, not first or last.
     rw::IngestResult ing;
     ing.files = { "z/map.h", "a/mat.h", "m/man.h" };
     return rw::nearestIndexedFile( ing, "z/max.h" ) == "a/mat.h";
+}
+
+bool suggests( std::string_view typed, std::string_view name, int limit )
+{
+    return !rw::nearestNameByEditDistance( std::array{ name }, typed, limit, std::identity{} ).empty();
+}
+
+bool checkNameLimits()
+{
+    // At zero the miss sentinel is 1, not a one-edit match. Zero-cost convention changes still qualify.
+    return !suggests( "parse", "parse", -1 ) && !suggests( "parse", "parses", 0 ) && !suggests( "parse", "_parses", 0 )
+        && suggests( "parse", "parses", 1 ) && suggests( "parse", "_Parse", 0 ) && !suggests( "abc", "___abd", 3 )
+        && suggests( "abcd", "___abce", 3 ) && !suggests( "cache_evict", "evictCachx", 3 )
+        && !suggests( "alpha_beta_cat", "beta_alpha_cot", 3 ) && !suggests( "alpha_beta_cats", "beta_alpha_cat", 3 )
+        && suggests( "alpha_beta_cats", "beta_alpha_cots", 3 ) && !suggests( "alpha_beta_cats", "beta_alpha_cots", 0 )
+        && !suggests( "ab_xyz", "xyz_ab", 3 ) && suggests( "abc_xyz", "xyz_abc", 3 )
+        && !suggests( "wxyy_ab_c", "ab_c_wxyz", 3 ) && suggests( "wxyy_ab_cd", "ab_cd_wxyz", 3 )
+        && suggests( "zeta_zeta_omega", "omega_beta_zeta", 3 ) && !suggests( "zeta_zeta_omega", "omega_beta_beta", 3 );
+}
+
+bool checkConnectors()
+{
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 10> inverses = { {
+        { "str2int", "int2str" }, { "str2int", "int_2_str" }, { "bytesPerSecond", "second_per_bytes" }, { "leftVsRight", "right_vs_left" },
+        { "alpha_to_beta", "betaToAlpha" }, { "alpha_from_beta", "betaFromAlpha" }, { "alpha_into_beta", "betaIntoAlpha" },
+        { "alpha_of_beta", "betaOfAlpha" }, { "alpha_per_beta", "beta_per_alphx" }, { "alpha_vs_beta", "beta_vs_alphx" }
+    } };
+    for( const auto& [ a, b ] : inverses )
+    {
+        if( suggests( b, a, 3 ) || suggests( a, b, 3 ) ) { return false; }
+    }
+    constexpr std::array<std::string_view, 3> names = { "vec2_normalize", "atan2_fast", "str_2_int" };
+    return rw::nearestNameByEditDistance( names, "normalize_vec2", 3, std::identity{} ) == "vec2_normalize"
+        && rw::nearestNameByEditDistance( names, "fast_atan2", 3, std::identity{} ) == "atan2_fast"
+        && rw::nearestNameByEditDistance( names, "int_2_str", 3, std::identity{} ) == "str_2_int";
+}
+
+bool checkTierOrder()
+{
+    constexpr std::string_view typed = "alpha_beta_cache";
+    constexpr std::array<std::string_view, 6> want = { typed, "alphaBetaCache", "alpha_beta_caches", "beta_alpha_cache", "alpha_beta_cachxx", "beta_alpha_cachx" };
+    auto names = want;
+    for( int pass = 0; pass < 2; ++pass )
+    {
+        for( std::size_t k = 1; k <= want.size(); ++k )
+        {
+            const auto top = rw::topNameRanks( names, typed, 3, k, std::identity{} );
+            if( !std::ranges::equal( top, std::span( want ).first( k ), {}, &rw::NameRank::name ) ) { return false; }
+        }
+        std::ranges::reverse( names );
+    }
+    return true;
+}
+
+bool checkLongFoldedTie()
+{
+    // Equal lengths and a long differing span: the length bound and prefix alone cannot break this tie.
+    const std::string body( 16384, 'a' );
+    const std::string typed = "_____" + body + "_____", closer = "---__" + body + "__---", farther = "_----" + body + "----_";
+    std::array<std::string_view, 2> names = { farther, closer };
+    const auto project = []( std::string_view name ) { return std::string( name ); };
+    for( int pass = 0; pass < 2; ++pass )
+    {
+        const auto ranks = rw::topNameRanks( names, std::string( typed ), 3, 2, project );
+        if( ranks.size() != 2 || ranks[0].name != closer || ranks[0].score.rawDist != 6 || ranks[1].score.rawDist != 8 ) { return false; }
+        if( rw::nearestNameByEditDistance( names, typed, 3, project ) != closer ) { return false; }
+        std::ranges::reverse( names );
+    }
+    return true;
 }
 
 bool checkNearestNamesDuplicates()
@@ -206,6 +276,10 @@ int main()
     recordCase( "(U) boundedEditDistance matches oracle on band/transposition/mask/early-exit boundaries", checkOracleTargetedBoundaries() );
     recordCase( "(U) boundedEditDistance matches oracle across 250-270 byte heap fallback", checkOracleHeapFallback() );
     recordCase( "(U) edit-distance ties favor a longer folded name prefix or the smallest indexed path", checkLateTies() );
+    recordCase( "(U) zero edit budget rejects sentinels and short words cannot carry swap typos", checkNameLimits() );
+    recordCase( "(U) directional words and infix 2 block reorders but numeric suffixes do not", checkConnectors() );
+    recordCase( "(U) all six tiers retain their order for every k in either scan direction", checkTierOrder() );
+    recordCase( "(U) long folded ties compare true raw distances before prefixes in either order", checkLongFoldedTie() );
     recordCase( "(U) nearestNames excludes headings, deduplicates and replaces a full-list tie", checkNearestNamesDuplicates() );
     recordCase( "(U) plainOrder ranks infinities and subnormals and keeps NaNs with signed zeros", checkPlainOrderSpecialFloats() );
     recordCase( "(U) site scans isolate word weights and retain the best relation", checkSiteBodyScores() );

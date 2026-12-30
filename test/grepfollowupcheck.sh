@@ -89,6 +89,16 @@ grep -q "<suggest next=\"--for='total area computation'\"/>" "$TMP/phrase.xml" \
     && ok "(2) [red] word-like phrase: next= --for fallback offered, no forced near=" \
     || no "(2) [red] phrase suggestion missing/wrong: $( grep -o '<suggest[^>]*>' "$TMP/phrase.xml" | head -1 )"
 
+mkdir -p "$TMP/conv" && printf 'function loadRemoteUserProfileCache(a) { return a; }\n' >"$TMP/conv/a.js"
+# A pure case change can produce a respelled hit. The missing 'i' keeps this on the zero-hit path.
+if "$BIN" "$TMP/conv" --no-cache --grep=load_remote_user_profle_cache >"$TMP/conv.xml" 2>/dev/null &&
+    grep -q '<grep [^>]* hits="0" shown="0"' "$TMP/conv.xml" &&
+    grep -q '<suggest near="loadRemoteUserProfileCache" next="--for=load_remote_user_profle_cache"/>' "$TMP/conv.xml"; then
+    ok "(2b) near= suggests the camelCase symbol for a snake_case typo"
+else
+    no "(2b) missing or incorrect cross-convention typo hint"
+fi
+
 # (3) a non-word-like pattern gets NO suggestion block — byte-parity with the pre-change zero-hit answer
 "$BIN" "$FIX" --no-cache --grep='((' >"$TMP/special.xml" 2>/dev/null
 if grep -q '<suggest ' "$TMP/special.xml"; then

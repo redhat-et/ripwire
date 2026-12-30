@@ -239,13 +239,73 @@ else
         "$TMP/didyoumean_unit" >"$TMP/u_run.log" 2>&1
         urc=$?
         n="$( grep -c '^  PASS  ' "$TMP/u_run.log" )"
-        { [ "$urc" = 0 ] && [ "$n" -ge 7 ]; } \
+        { [ "$urc" = 0 ] && [ "$n" -ge 11 ]; } \
             && ok "(U) didyoumean_unit: $n case(s) hold" \
             || no "(U) didyoumean_unit rc=$urc, $n case(s) passed: $(grep -m6 -E 'FAIL|assert|Assertion|out of bounds' "$TMP/u_run.log")"
     else
         no "(U) didyoumean_unit does not compile: $(grep -m6 'error' "$TMP/u_build.log")"
     fi
 fi
+
+echo; echo "=== casing conventions (#1099) ==="
+CONV="$TMP/convfix"
+DUP="$TMP/dup"
+mkdir -p "$CONV" "$DUP" "$TMP/tord1" "$TMP/tord2" || exit 2
+check_callers_miss(){
+    local dir="$1" typed="$2" expect="$3" out rc got
+    out="$( "$BIN" "$dir" --callers="$typed" --no-cache 2>&1 >/dev/null )"
+    rc=$?
+    got="$( printf '%s' "$out" | sed -n "s/.*did you mean '\([^']*\)'.*/\1/p" )"
+    [[ "$rc" = 1 && "$got" = "$expect" && "$out" == *"--callers symbol not found:"* ]] \
+        && ok "${dir##*/} $typed -> '${got:-<none>}'" \
+        || no "${dir##*/} $typed: expected '${expect:-<none>}' (rc=$rc): $out"
+}
+printf 'function %s(a) { return a; }\n' loadRemoteUserProfileCache flush_pending_write_ahead_log mergeGate merge_gates _ __init__ _init __add__ _add _____save ____save __run run__ perimeter \
+    celsius_to_fahrenheit intToString str2int vec2_normalize atan2_fast bytes_per_second home_vs_away evictCache braceStart a_b_c_d_e_f alpha_beta_go >"$CONV/a.js"
+for pair in "load_remote_user_profile_cache:loadRemoteUserProfileCache" "load-remote-user-profile-cache:loadRemoteUserProfileCache" "flushPendingWriteAheadLog:flush_pending_write_ahead_log" \
+    "merge_gate:mergeGate" "load_remote_user_session_store:" "________:" "__:_" "perimeXYZ:perimeter" "perimWXYZ:" "init:_init" "_add__:__add__" "save:____save" "save_:____save" "run:run__" "saveFile:" \
+    "load_remote_user_profle_cache:loadRemoteUserProfileCache" "load_remote_user_profile_cach:loadRemoteUserProfileCache" "flushPendngWriteAheadLg:flush_pending_write_ahead_log" \
+    "remote_load_user_profile_cache:loadRemoteUserProfileCache" "pendingFlushWriteAheadLog:flush_pending_write_ahead_log" "remxte_load_user_profile_cache:loadRemoteUserProfileCache" \
+    "fahrenheit_to_celsius:" "string_to_int:" "int2str:" "second_per_bytes:" "away_vs_home:" "normalize_vec2:vec2_normalize" "fast_atan2:atan2_fast" \
+    "cache_evict:evictCache" "_start_trace:" "axcdxf:" "beta_alpha_no:"; do
+    check_callers_miss "$CONV" "${pair%%:*}" "${pair#*:}"
+done
+# One edit beats a word swap in both definition orders.
+printf 'function %s(a) { return a; }\n' cache_evicts evictCache >"$TMP/tord1/a.js"
+printf 'function %s(a) { return a; }\n' evictCache cache_evicts >"$TMP/tord2/a.js"
+check_callers_miss "$TMP/tord1" cache_evict cache_evicts
+check_callers_miss "$TMP/tord2" cache_evict cache_evicts
+"$BIN" "$CONV" --defs=load_remote_user_profile_cache --no-cache >"$TMP/defs.xml" 2>/dev/null
+rc=$?
+[ "$rc" = 1 ] && grep -q '<defs [^>]*found="0"[^>]* near="loadRemoteUserProfileCache"' "$TMP/defs.xml" \
+    && ok "--defs suggests folded name without resolving" \
+    || no "--defs miss/near failed (rc=$rc)"
+
+printf 'function %s() {}\n' foo_bar foo__bar foo___bar foo____bar foo_____bar foo______bar >"$DUP/a.js"
+printf 'function foo_bar() {}\n' >"$DUP/b.js"
+cp -R "$CONV" "$CONV.before" && cp -R "$DUP" "$DUP.before" || exit 2
+check_edit_miss(){
+    local dir="$1" typed="$2" want="${3-}" out rc
+    out="$( "$BIN" "$dir" --replace-symbol-body="$typed" --edit-payload="$TMP/payload.txt" --no-cache 2>&1 >/dev/null )"
+    rc=$?
+    local miss="symbol '$typed' not found"
+    if [[ "$rc" = 1 && "$out" == *"$miss"* ]] && diff -r "$dir.before" "$dir" &&
+        case "$dir:$want" in
+            "$DUP":*) [[ "$out" == *"$miss; nearest: $want" ]] ;;
+            *:) [[ "$out" != *"nearest:"* ]] ;;
+            *) [[ "$out," == *"$miss; nearest: $want,"* ]] ;;
+        esac
+    then ok "edit refusal $typed -> ${want:-<none>}"
+    else no "edit refusal $typed failed (rc=$rc): $out"
+    fi
+}
+check_edit_miss "$CONV" load_remote_user_profile_cache loadRemoteUserProfileCache
+check_edit_miss "$CONV" init '_init, __init__'
+check_edit_miss "$CONV" _add__ '__add__, _add'
+for inv in fahrenheit_to_celsius string_to_int int2str second_per_bytes away_vs_home; do
+    check_edit_miss "$CONV" "$inv"
+done
+check_edit_miss "$DUP" foobar 'foo_bar, foo__bar, foo___bar, foo____bar, foo_____bar'
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

@@ -31,13 +31,14 @@
 // indexed language produces, and nothing in naminglens.h gates it to a language subset.
 
 #include "clones.h"       // rw::langBit — the ONE Lang→bitmask primitive, reused here instead of a second copy
-#include "didyoumean.h"   // boundedEditDistance — the ONE near-miss primitive; reused here for rule names
+#include "didyoumean.h"   // nearestNameByEditDistance — the ONE near-miss primitive; reused here for rule names
 #include "lintrules.h"    // langOfPath — the house file-language predicate --lint-rules already uses
 #include "model.h"        // Lang, IngestResult
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
 #include <string>
 #include <string_view>
@@ -362,10 +363,22 @@ inline bool splitLintPrefixList( std::string_view raw, std::vector<std::string>&
 // a truncated-prefix typo ("cach-") lands on the family it meant instead of an arbitrarily-chosen member.
 inline std::string lintNameNearMiss( const std::vector<std::string_view>& pool, std::string_view typed )
 {
-    constexpr int           kMaxEditDistance = 3;
-    const std::string_view  best = nearestNameByEditDistance( pool.begin(), pool.end(), typed, kMaxEditDistance,
-                                                               []( std::string_view n ) { return n; } );
-    return std::string( best );
+    constexpr int kMaxEditDistance = 3;   // same bandwidth cutoff as didYouMean()
+    auto best = nearestNameByEditDistance( pool, typed, kMaxEditDistance, std::identity{} );
+    if( !best.empty() ) { return best; }
+
+    // Try multi-segment prefixes (cache_vector -> cache-vector) only if no rule or family qualifies.
+    std::vector<std::string_view> prefixes;
+    for( std::string_view name : pool )
+    {
+        const auto first = name.find( '-' );
+        if( first == std::string_view::npos ) { continue; }
+        for( auto dash = name.find( '-', first + 1 ); dash != std::string_view::npos; dash = name.find( '-', dash + 1 ) )
+        {
+            prefixes.push_back( name.substr( 0, dash ) );
+        }
+    }
+    return nearestNameByEditDistance( prefixes, typed, kMaxEditDistance, std::identity{} );
 }
 
 // The three repeated hyphenated family stems in kLintCatalog — read off the registry itself (every name

@@ -15,7 +15,7 @@
 #include "declwrap.h"         // declStartByte — the edit span starts where the served body does (wrapper prefix included)
 #include "editcheck.h"        // P9: the SAME four computations --edit-check renders as XML — folded into the receipt as JSON
 #include "testmap.h"          // P9: affectedAnswerForFile + testRowEvidence + runFieldJsonDisclosed — the SAME rows --affected=FILE emits
-#include "didyoumean.h"       // M9: boundedEditDistance / nearestIndexedFileClause — ONE near-miss policy for read and edit
+#include "didyoumean.h"       // M9: topNameRanks / nearestIndexedFileClause — ONE near-miss policy for read and edit
 #include "selectorrefuse.h"   // atSeedFaultClause + indexHasFileMatching — the @FILE:LINE at-diagnosis, ONE set of fault sentences on every surface
 #include "infra/hashutil.h"   // sanitizer-clean modulo-2^64 FNV multiplication
 #include "infra/gitblob.h"    // E2: the receipt's blob_sha — the git id of the bytes it wrote
@@ -190,9 +190,7 @@ namespace mcpedit
         std::string next;         // on success — the receipt's ONE follow-up, for the stderr line to repeat verbatim (E2)
     };
 
-    // The K symbol names closest to `name`, for the "0 matches" hint — by the SAME bounded edit distance
-    // every read verb's did-you-mean uses (didyoumean.h::boundedEditDistance), and cut off at the same
-    // bandwidth.
+    // The K closest symbol names for a "0 matches" hint, ranked exactly as on the read side.
     //
     // M9 / lens 6 F8 (capture-audit 2026-09-04). This used to be its own ranker: case-folded shared-prefix
     // length × 4 minus the length delta, over the WHOLE symbol table, with no cutoff — the exact score
@@ -203,35 +201,17 @@ namespace mcpedit
     // no near-miss is noise dressed as help; the read verbs have long since decided that no plausible
     // candidate is an honest answer, and this is the surface where acting on a bad guess WRITES.
     //
-    // The cutoff is what makes the list empty when nothing is close, so the caller drops the "nearest:"
-    // clause entirely rather than printing a header over five wrong names. Deterministic: distance first,
-    // then longer case-insensitive shared prefix, then lexicographic — the tie-break contract
-    // nearestNameByEditDistance states for the single-candidate case, applied to the whole ordered list.
+    // No plausible match means no "nearest:" clause. X9(e): a markdown heading is never the answer to a code-symbol typo.
     inline std::vector<std::string> nearestNames( const IngestResult& ing, const std::string& name, std::size_t k )
     {
-        if( k == 0 ) { return {}; }
-        constexpr int     kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
-        const dym_detail::PreparedTarget target( name );
-        std::vector<dym_detail::Candidate> top;
-        top.reserve( std::min( k, ing.symbols.size() ) + 1 );
-        for( const Symbol& s : ing.symbols )
+        constexpr int kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
+        auto top = topNameRanks( ing.symbols, name, kMaxEditDistance, k, []( const Symbol& s ) -> std::string_view
         {
-            if( s.name.empty() || s.kind == SymKind::Section )
-            {
-                continue;   // X9(e): a markdown heading is never the answer to a code-symbol typo
-            }
-            const auto cand = target.rank( s.name, top.size() == k ? top.back().dist : kMaxEditDistance );
-            if( cand.name.empty() ) { continue; }
-
-            // Overloads have identical sort keys, so the insertion point also finds a duplicate.
-            const auto pos = sortutil::lowerBound( top, cand );
-            if( pos == top.end() ? top.size() == k : pos->name == cand.name ) { continue; }
-            top.insert( pos, cand );
-            if( top.size() > k ) { top.pop_back(); }
-        }
+            return s.kind == SymKind::Section ? std::string_view() : std::string_view( s.name );
+        } );
         std::vector<std::string> out;
         out.reserve( top.size() );
-        for( const auto& cand : top ) { out.emplace_back( cand.name ); }
+        for( auto& cand : top ) { out.push_back( std::move( cand.name ) ); }
         return out;
     }
 
