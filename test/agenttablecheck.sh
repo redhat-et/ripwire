@@ -140,6 +140,12 @@ while IFS= read -r row; do
             f = f c }
         gsub( /^[[:space:]]+|[[:space:]]+$/, "", f ); if( n == want ) print f }' )"
     case "$caveat" in \"*\") caveat="${caveat#\"}"; caveat="${caveat%\"}" ;; *) fail "(I) '$name' column $CAVCOL (caveat) is not a string literal: [$caveat]"; continue ;; esac
+    # The binary prints the literal's VALUE: decode its escapes (\" \\ \n \t ...) before searching the recipe for it.
+    caveat="$( printf '%s' "$caveat" | awk '{ o = ""
+        for( i = 1; i <= length( $0 ); i++ ) { c = substr( $0, i, 1 )
+            if( c == "\\" ) { i++; c = substr( $0, i, 1 ); if( c == "n" ) c = "\n"; else if( c == "t" ) c = "\t" }
+            o = o c }
+        printf "%s", o }' )"
     [ -n "$caveat" ] || continue
     CAVEATS=$(( CAVEATS + 1 ))
     "$BIN" wrap "$name" --force 2>/dev/null >"$TMP/out"
