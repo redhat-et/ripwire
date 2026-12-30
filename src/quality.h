@@ -1614,7 +1614,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
 // and signature). Name-based, like every call edge here, and conservative in both directions it can be: a name with one
 // marked and one unmarked definition is skipped (the call cannot be bound to either), and a caller that is itself
 // marked is skipped (a deprecated function keeping its deprecated helpers is not a new cost). A count that rose inside
-// a symbol the change rewrote is the row (appendPerfShapeRows); `deprecatedCallees` names what the caller calls NOW.
+// a symbol the change rewrote is the row (perfshape_kind::judge, qdkind_perfshape.h); `deprecatedCallees` names what the caller calls NOW.
 // Reads every file that holds a function or method once; an unreadable file's definitions count as unmarked, so
 // their names are skipped — the result is a floor, never a total.
 struct PerfShapeCounts
@@ -9599,6 +9599,11 @@ inline Facts& factsOf( Facts* shared, Facts& own, const IngestResult& ing, const
     return facts;
 }
 
+namespace perfshape_kind
+{
+inline void record( const IngestResult& ing, std::string_view root, Facts& facts, Snapshot& part );   // defined in qdkind_perfshape.h (a section below Origin)
+}
+
 // The snapshot's whole-file passes, each only for the kinds it feeds (see computeSnapshot): clone groups, construct
 // counts, defect sites, body hashes. `facts`: the caller's, shared when the delta side reads the same ingest.
 inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, const KindScope& scope,
@@ -9625,7 +9630,7 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     }
     if( kindSelected( scope.kinds, "perf-shape" ) )
     {
-        snap.perfShapeBySym = facts.perfShape( ing, root ).packed;   // a copy: a shared value is read again by the delta
+        perfshape_kind::record( ing, root, facts, snap );   // qdkind_perfshape.h
     }
     // the defect-shape baseline: every offending site (a sorted multiset of anchor + site identity) and each
     // scanned file's presence record. Filtered to the baseline files inside defectSitesOf (IDENTITY BASIS).
@@ -9648,7 +9653,7 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
     // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy), both clone kinds read
     // each overload's own body (v47 bodySetBySym: a new overload beside an existing name is new code), and so does perf-shape
-    // (appendPerfShapeRows: a count that rose around an untouched body makes no row), and defect-shape (appendDefectShapeRows:
+    // (perfshape_kind::judge: a count that rose around an untouched body makes no row), and defect-shape (appendDefectShapeRows:
     // npos-wrap / unsigned-wrap gate in a function whose body changed; without the hashes an edited function read as untouched).
     if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" )
         || kindSelected( scope.kinds, "perf-shape" ) || kindSelected( scope.kinds, "defect-shape" ) )
@@ -14886,17 +14891,9 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const Graph& g
     }
 }
 
-// ── perf-shape (the sixteenth kind) ──────────────────────────────────────────────────────────────────────────
-// A HINT, never a gate and never a verdict: one row per (symbol, rule) whose packed count ROSE against the baseline
-// inside a symbol this change wrote — a new symbol, or one whose body hash moved. The body test is what keeps a
-// marker added to the CALLEE from flagging every untouched caller: their counts rise too, and none of them changed.
-// A baseline with no body hashes cannot answer "touched", so an existing symbol then makes no row (a floor).
-// A row in a symbol that existed is sev="minor" (so it does not gate); in a new one it is origin="new-symbol".
-// why= lists the deprecated names the symbol calls now (the baseline keeps counts, not names, so the list is the
-// current set, of which now-was are new).
-// `facts`: the tree's facts; the body hashes are read (and gathered, once per ingest: QD-KINDS H7) only for a candidate row.
 // Did the definition under `key` (a qualityKey) change its raw body since the baseline? False when either side holds no body hash
-// for it (a key the baseline did not hold: ask Origin::existed about that one).
+// for it (a key the baseline did not hold: ask Origin::existed about that one). Read by perf-shape and defect-shape: a row only in a
+// symbol the change wrote.
 inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts& facts, std::uint64_t key )
 {
     const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBodyHash = facts.bodyHash( ing );
@@ -14905,56 +14902,16 @@ inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts&
     return nb != nowBodyHash.end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
 }
 
-inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, const PerfShapeCounts& now,
-                                 Facts& facts )
+}   // namespace quality
+}   // namespace rw - closed so the kind sections below Origin reopen it at global scope, as qdkind_coupling.h does above (these
+    // judge through Origin, declared above)
+
+#include "qdkind_perfshape.h"   // the perf-shape kind: record, judge, its legend
+
+namespace rw
 {
-    if( now.packed.empty() )
-    {
-        return;
-    }
-    const Snapshot&                   base      = origin.base();
-    const std::vector<std::uint64_t>& keyByNode = origin.keys();
-    const auto rewrote = [ & ]( std::uint64_t key ) { return bodyRewritten( ing, base, facts, key ); };
-    ScratchMap<std::uint8_t> seen( ing.symbols.size() );
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i >= g.canonId.size() || g.canonId[i].empty() || i >= keyByNode.size() )
-        {
-            continue;
-        }
-        const std::uint64_t key   = keyByNode[i];
-        const auto          nowIt = now.packed.find( key );
-        if( nowIt == now.packed.end() || !insertScratchSeen( seen, key ) )
-        {
-            continue;
-        }
-        const auto          wasIt     = base.perfShapeBySym.find( key );
-        const std::uint32_t wasPacked = wasIt == base.perfShapeBySym.end() ? 0u : wasIt->second;
-        for( std::size_t ruleIndex = 0; ruleIndex < perfshape::kPerfRuleNames.size(); ++ruleIndex )
-        {
-            const std::uint32_t wasCount = perfshape::perfRuleCount( wasPacked, ruleIndex );
-            const std::uint32_t nowCount = perfshape::perfRuleCount( nowIt->second, ruleIndex );
-            if( nowCount <= wasCount )
-            {
-                continue;
-            }
-            const bool existed = origin.existed( key );
-            if( existed && !rewrote( key ) )
-            {
-                continue;   // the count rose around an untouched body: the callee was marked, this symbol did not change
-            }
-            Regression row{ "perf-shape", g.canonId[i], wasCount, nowCount, key, existed, std::string( perfshape::kPerfRuleNames[ruleIndex] ), !existed };
-            const auto lo = rw::sortutil::lowerBound( now.deprecatedCallees.begin(), now.deprecatedCallees.end(), key, std::less<>(),
-                                                      []( const std::pair<std::uint64_t, std::string>& e ) { return e.first; } );
-            for( auto it = lo; it != now.deprecatedCallees.end() && it->first == key; ++it )
-            {
-                row.why += ( row.why.empty() ? "" : " " ) + it->second;
-            }
-            regs.push_back( std::move( row ) );
-            origin.stamp( regs, i );
-        }
-    }
-}
+namespace quality
+{
 
 // ── defect-shape (the twelfth kind) ───────────────────────────────────────────────────────────────────
 // A site is NEW when its identity (facet + normalized text) occurs more often in the current tree than in
@@ -16844,9 +16801,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     {
         appendSuperLinearRows( regs, ing, g, origin, root );   // the fifteenth kind (see its doc)
     }
-    if( kindSelected( scope.kinds, "perf-shape" ) )
+    if( kindSelected( scope.kinds, perfshape_kind::kName ) )
     {
-        appendPerfShapeRows( regs, ing, g, origin, facts.perfShape( ing, root ), facts );   // the sixteenth kind (see its doc)
+        perfshape_kind::judge( ing, g, origin, root, facts, regs );   // the sixteenth kind (qdkind_perfshape.h)
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {
