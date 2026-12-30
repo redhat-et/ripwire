@@ -488,5 +488,28 @@ done
 wantImpl PT3 "Inner@Iface.swift:2 " "extension Outer.Inner lists the unindented Inner the parse kept in Outer, despite Outer's bodyless member"
 wantImpl PT3b "Inner@Top.swift:1 " "a bare extension Inner lists the top-level Inner, not Outer's unindented Inner of the clause's own file"
 
+# ── 13) #1124: PHP bases. Pin the old walk, including the omissions, before moving to @reference.base.
+phpBases(){
+    local name=$1 want=$2 out="$TMP/php_$1" got
+    "$BIN" "$ROOT/test/chafix446/php" --no-cache --lego="$name" >"$out" 2>/dev/null || no "PHP: --lego=$name failed"
+    grep -q "<iface n=\"$name\" " "$out" || no "PHP: missing definition for $name"
+    got=$( directOf "$out" )
+    [ "$got" = "$want" ] && ok "PHP: direct implementors of $name [$got]" || no "PHP: $name got [$got], want [$want]"
+}
+# Neither namespace\Base nor the anonymous class contributes a direct implementor. Leaf is indirect.
+phpBases Base "A B Middle "
+if grep -q '<impl n="C" ' "$TMP/php_Base"; then
+    no 'PHP: C extends \Demo\Base now resolves (known gap moved: flip this arm)'
+fi
+# Pair has a comment between the two interfaces, Both extends them and Choice is an enum.
+phpBases Bar "B Both Choice Pair "
+phpBases Baz "Both Pair "
+phpBases Middle "Leaf "
+phpBases Shared ""  # use Shared inside User is a trait use.
+phpBases ParentType "ChildType "  # braced namespace
+"$BIN" "$ROOT/test/chafix446/php" --no-cache --uses=Base >"$TMP/php_uses" 2>/dev/null || no "PHP: --uses=Base failed"
+D=$( extendsAt "$TMP/php_uses" shapes.php )
+[ "$D" = "7 8 12 " ] && ok "PHP: one Base site per named direct subclass" || no "PHP: Base sites [$D], want [7 8 12 ]"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
