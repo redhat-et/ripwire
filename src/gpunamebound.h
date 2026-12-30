@@ -35,6 +35,7 @@
 #include "infra/sortutil.h"   // sortutil::upperBound / sortUnique
 #include "infra/strkern.h"    // strkern::find / isAsciiSpace / isAsciiUpper / isAsciiLower
 #include "lintrules.h"        // langOfPath — a file's language by extension (the checked mirror of the crawl's table)
+#include "crossref.h"         // crossref::isAllCapsMacro — the ALL-CAPS spelling of a C preprocessor macro
 #include "model.h"
 #include "search.h"           // grepCollectEach / grepEnrich — the literal scan and its enclosing-symbol read
 #include "testmap.h"          // gpuEntryCandidate / gpuEntryPoint — the name_bound= entry-point test
@@ -42,6 +43,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -125,60 +127,27 @@ inline constexpr NameLoadCallShape kNameLoadCallShapes[] = {
     { Lang::Rust, 0, false, false },        // cudarc module.load_function( "k" ), metal-rs library.get_function( "k", None )
 };
 
-inline const NameLoadCallShape* nameLoadCallShape( Lang lang ) noexcept
-{
-    const auto it = std::ranges::find( kNameLoadCallShapes, lang, &NameLoadCallShape::lang );
-    return it == std::ranges::end( kNameLoadCallShapes ) ? nullptr : &*it;
-}
-
 namespace detail
 {
-// The comment or string span holding byte `pos`, or npos.
-inline std::size_t spanHolding( const SpanTierMap& spans, std::size_t pos ) noexcept
+// The nearest byte that is neither whitespace nor inside a comment: before `pos` (`before`), else at or after it; npos when none.
+// A string's quote is such a byte, so a caller sees where a neighbouring literal ends or starts.
+inline std::size_t codeByteNear( std::string_view text, const SpanTierMap& spans, std::size_t pos, bool before ) noexcept
 {
-    const auto it = rw::sortutil::upperBound( spans.startByte.begin(), spans.startByte.end(), std::uint32_t( pos ) );
-    if( it == spans.startByte.begin() )
+    for( std::size_t p = pos; before ? p > 0 : p < text.size(); )
     {
-        return std::string_view::npos;
-    }
-    const std::size_t at = std::size_t( it - spans.startByte.begin() ) - 1;
-    return pos < spans.endByte[ at ] ? at : std::string_view::npos;
-}
-
-// The last byte before `pos` that is neither whitespace nor inside a comment (a string's closing quote is such a byte), or npos.
-inline std::size_t codeByteBefore( std::string_view text, const SpanTierMap& spans, std::size_t pos ) noexcept
-{
-    while( pos > 0 )
-    {
-        --pos;
-        if( const std::size_t at = spanHolding( spans, pos ); at != std::string_view::npos && SpanTier( spans.tier[ at ] ) == SpanTier::Comment )
+        const std::size_t looked = before ? p - 1 : p;
+        const std::size_t at     = spanIndexAt( spans, std::uint32_t( looked ) );
+        if( at != std::string_view::npos && SpanTier( spans.tier[ at ] ) == SpanTier::Comment )
         {
-            pos = spans.startByte[ at ];
+            p = before ? spans.startByte[ at ] : spans.endByte[ at ];
         }
-        else if( !strkern::isAsciiSpace( text[ pos ] ) )
+        else if( strkern::isAsciiSpace( text[ looked ] ) )
         {
-            return pos;
-        }
-    }
-    return std::string_view::npos;
-}
-
-// The first byte at or after `pos` that is neither whitespace nor inside a comment, or npos.
-inline std::size_t codeByteFrom( std::string_view text, const SpanTierMap& spans, std::size_t pos ) noexcept
-{
-    while( pos < text.size() )
-    {
-        if( const std::size_t at = spanHolding( spans, pos ); at != std::string_view::npos && SpanTier( spans.tier[ at ] ) == SpanTier::Comment )
-        {
-            pos = spans.endByte[ at ];
-        }
-        else if( strkern::isAsciiSpace( text[ pos ] ) )
-        {
-            ++pos;
+            p = before ? looked : looked + 1;
         }
         else
         {
-            return pos;
+            return looked;
         }
     }
     return std::string_view::npos;
@@ -191,7 +160,7 @@ inline std::size_t openBracketBefore( std::string_view text, const SpanTierMap& 
     while( pos > 0 )
     {
         --pos;
-        if( const std::size_t at = spanHolding( spans, pos ); at != std::string_view::npos )
+        if( const std::size_t at = spanIndexAt( spans, std::uint32_t( pos ) ); at != std::string_view::npos )
         {
             pos = spans.startByte[ at ];
             continue;
@@ -236,29 +205,53 @@ inline constexpr std::string_view kNotCallees[] = { "alignas", "alignof", "and",
                                                     "with", "yield" };
 inline constexpr std::string_view kDeclarationWords[] = { "class", "def", "enum", "fn", "func", "lambda", "protocol", "struct" };
 
-// A C preprocessor macro's spelling: upper-case letters, digits and `_` only, at least one letter (AT_DISPATCH_FLOATING_TYPES).
-inline bool macroSpelling( std::string_view id ) noexcept
-{
-    return std::ranges::any_of( id, []( char c ) { return strkern::isAsciiUpper( c ); } )
-        && std::ranges::none_of( id, []( char c ) { return strkern::isAsciiLower( c ); } );
-}
-
 // Does the `(` at `open` follow a callee: an expression's end (`f(x)("k")`, `table[i]("k")`) or an identifier that is no keyword,
 // no declaration's own name and (C preprocessor languages) no macro?
 inline bool callParenAt( const NameLoadCallShape& shape, std::string_view text, const SpanTierMap& spans, std::size_t open ) noexcept
 {
-    const std::size_t last = codeByteBefore( text, spans, open );
+    const std::size_t last = codeByteNear( text, spans, open, true );
     if( last != std::string_view::npos && ( text[ last ] == ')' || text[ last ] == ']' ) )
     {
         return true;
     }
     const std::string_view callee = identifierEndingAt( text, last );
-    if( callee.empty() || std::ranges::contains( kNotCallees, callee ) || ( shape.macroCallees && macroSpelling( callee ) ) )
+    if( callee.empty() || std::ranges::contains( kNotCallees, callee ) || ( shape.macroCallees && crossref::isAllCapsMacro( callee ) ) )
     {
         return false;
     }
-    const std::string_view word = identifierEndingAt( text, codeByteBefore( text, spans, last + 1 - callee.size() ) );
+    const std::string_view word = identifierEndingAt( text, codeByteNear( text, spans, last + 1 - callee.size(), true ) );
     return !std::ranges::contains( kDeclarationWords, word );
+}
+
+// Where the argument holding the literal that starts at `start` opens: the code byte before its value, past its label when the
+// language writes one (`name: "k"`, `name="k"`, `sel:@"k"`; one label byte, not an operator's `==`, `::`, `:=`, `<=`), and
+// whether that label is an ObjC selector keyword of a message (`[receiver sel:@"k"]`, `[receiver a:x sel:@"k"]`). prev is npos
+// when nothing precedes it or a label byte follows no identifier (a dict entry `"key": "k"`, a ternary's `? "a" : "k"`).
+struct ArgumentOpen
+{
+    std::size_t prev    = std::string_view::npos;
+    bool        message = false;
+};
+inline ArgumentOpen argumentOpen( const NameLoadCallShape& shape, std::string_view text, const SpanTierMap& spans, std::size_t start ) noexcept
+{
+    std::size_t prev = codeByteNear( text, spans, start, true );
+    if( prev != std::string_view::npos && prev + 1 == start && text[ prev ] == '@' )
+    {
+        prev = codeByteNear( text, spans, prev, true );   // ObjC `@"k"` when the grammar's string span leaves the `@` out
+    }
+    if( prev == std::string_view::npos || shape.label == 0 || text[ prev ] != shape.label || prev == 0
+        || std::string_view( "=!<>+-*/%&|^:" ).find( text[ prev - 1 ] ) != std::string_view::npos )
+    {
+        return { prev, false };
+    }
+    const std::size_t      labelEnd = codeByteNear( text, spans, prev, true );
+    const std::string_view label    = identifierEndingAt( text, labelEnd );
+    if( label.empty() )
+    {
+        return {};
+    }
+    prev = codeByteNear( text, spans, labelEnd + 1 - label.size(), true );
+    return { prev, prev != std::string_view::npos && shape.messageSend && text[ prev ] != '(' && text[ prev ] != ',' };
 }
 }   // namespace detail
 
@@ -268,35 +261,14 @@ inline bool callParenAt( const NameLoadCallShape& shape, std::string_view text, 
 inline bool nameLoadArgumentAt( const NameLoadCallShape& shape, std::string_view text, const SpanTierMap& spans, std::size_t at ) noexcept
 {
     using namespace detail;
-    const std::size_t start = spans.startByte[ at ];
-    const std::size_t next  = codeByteFrom( text, spans, spans.endByte[ at ] );
-    std::size_t       prev  = codeByteBefore( text, spans, start );
-    if( prev != std::string_view::npos && prev + 1 == start && text[ prev ] == '@' )
-    {
-        prev = codeByteBefore( text, spans, prev );   // ObjC `@"k"` when the grammar's string span leaves the `@` out
-    }
+    const std::size_t start           = spans.startByte[ at ];
+    const std::size_t next            = codeByteNear( text, spans, spans.endByte[ at ], false );
+    const auto [ prev, message ]      = argumentOpen( shape, text, spans, start );
     if( next == std::string_view::npos || prev == std::string_view::npos )
     {
         return false;
     }
-    bool message = false;
-    // a labelled argument: `name: "k"` / `name="k"` / `sel:@"k"` — one label byte, not an operator's (`==`, `::`, `:=`, `<=`)
-    if( shape.label != 0 && text[ prev ] == shape.label && prev > 0 && std::string_view( "=!<>+-*/%&|^:" ).find( text[ prev - 1 ] ) == std::string_view::npos )
-    {
-        const std::size_t      labelEnd = codeByteBefore( text, spans, prev );
-        const std::string_view label    = identifierEndingAt( text, labelEnd );
-        if( label.empty() )
-        {
-            return false;   // a dict entry `"key": "k"` / `@{@"key": @"k"}`, a ternary's `? "a" : "k"`
-        }
-        prev = codeByteBefore( text, spans, labelEnd + 1 - label.size() );
-        if( prev == std::string_view::npos )
-        {
-            return false;
-        }
-        message = shape.messageSend && text[ prev ] != '(' && text[ prev ] != ',';   // [receiver sel:@"k"], [receiver a:x sel:@"k"]
-    }
-    if( message )
+    if( message )   // the message's own bracket encloses it; the argument ends at `]` or at the next selector keyword
     {
         const std::size_t open = openBracketBefore( text, spans, start );
         return open != std::string_view::npos && text[ open ] == '[' && ( text[ next ] == ']' || namesplit::isIdentChar( text[ next ] ) );
@@ -327,10 +299,11 @@ inline std::vector<std::uint32_t> quotedNameFiles( const IngestResult& ing, std:
 }
 
 // One file's literals whose whole text is `name` (quoted the same on both sides, a literal of its own) and that are one whole
-// argument of a call (nameLoadArgumentAt), appended in byte order with their lines.
-inline void appendNameLoadLiterals( std::uint32_t fileId, std::string_view text, const SpanTierMap& spans, std::string_view name,
-                                    const NameLoadCallShape& shape, std::vector<GrepRawHit>& raw )
+// argument of a call (nameLoadArgumentAt), in byte order with their lines.
+inline std::vector<GrepRawHit> nameLoadLiterals( std::uint32_t fileId, std::string_view text, const SpanTierMap& spans, std::string_view name,
+                                                 const NameLoadCallShape& shape )
 {
+    std::vector<GrepRawHit> raw;
     std::uint32_t line = 1;
     std::size_t   from = 0;
     for( std::size_t pos = strkern::find( text, name ); pos != std::string_view::npos; pos = strkern::find( text, name, pos + 1 ) )
@@ -349,6 +322,7 @@ inline void appendNameLoadLiterals( std::uint32_t fileId, std::string_view text,
         from = pos;
         raw.push_back( GrepRawHit{ fileId, line, std::uint32_t( pos - 1 ) } );
     }
+    return raw;
 }
 
 // The by-name loads of `name` in indexed files (WHAT rules 1-3), in the use-site rows' tier-then-path, line order. A test file or a
@@ -360,11 +334,11 @@ inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std
     std::vector<std::string>              paths;
     for( const std::uint32_t f : name.empty() ? std::vector<std::uint32_t>{} : quotedNameFiles( ing, name ) )
     {
-        const NameLoadCallShape* shape = nameLoadCallShape( langOfPath( ing.files[ f ] ) );
-        if( shape != nullptr && !isTestPath( rootRelPath( ing, f ) ) )
+        const auto shape = std::ranges::find( kNameLoadCallShapes, langOfPath( ing.files[ f ] ), &NameLoadCallShape::lang );
+        if( shape != std::ranges::end( kNameLoadCallShapes ) && !isTestPath( rootRelPath( ing, f ) ) )
         {
             files.push_back( f );
-            shapes.push_back( shape );
+            shapes.push_back( &*shape );
             paths.push_back( diskPath( ing, f ) );
         }
     }
@@ -375,7 +349,7 @@ inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std
         // unreadable, binary or a failed parse: the tier is unknown, so nothing is counted from that file
         if( const std::optional<std::string> text = batch.perFile[ i ].isParsed ? docparse::detail::readWholeFile( paths[ i ] ) : std::nullopt )
         {
-            appendNameLoadLiterals( files[ i ], *text, batch.perFile[ i ], name, *shapes[ i ], raw );
+            std::ranges::copy( nameLoadLiterals( files[ i ], *text, batch.perFile[ i ], name, *shapes[ i ] ), std::back_inserter( raw ) );
         }
     }
     std::vector<NameStringSite> out;
