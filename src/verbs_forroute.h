@@ -6,6 +6,7 @@
 #include "forroute.h"      // rule E + rule R (lane P1, transcribed)
 #include "forkeybody.h"    // KB1: the routed symbol's definition body rides the routed answer
 #include "partialwarn.h"   // F1, the partial-answer evidence (lane W1, frozen)
+#include "contractseed.h"  // widenContractSeeds: rule M asks whether the member is a contract with implementors
 #include "questionsubject.h"   // QSUBJECT (card S1): the report-only subject= on <route/>
 #include "lookupstop.h"        // S4 STOP-PAGE: a routed exact where-defined / find-literal answer is a stop page
 
@@ -391,6 +392,21 @@ inline bool subjectReachedThroughSelf( const MainDispatch& d, std::string_view s
     return !defs.empty() && !rw::renderForSelfHooks( rw::SelfHookInputs{ d.ing, d.g, {}, d.cfg.forTask }, defs, /*held=*/true ).empty();
 }
 
+// Rule M's verb (forroute.h's header): does the direct-radius question on `selector` need --impact? Yes for an interface or abstract
+// method with implementors, and where --uses counts no use. The --uses render is read, never printed: it counts no redaction.
+inline bool memberNeedsImpact( const MainDispatch& d, const std::string& selector )
+{
+    if( rw::widenContractSeeds( d.ing, d.g, resolveAllByNameQualified( d.ing, selector ) ).impls > 0 )
+    {
+        return true;
+    }
+    const rw::RedactCounts before = d.redactCounts;
+    const RouteRender      uses   = renderRoutedVerb( d, rw::forroute::RouteKind::DirectRadius, selector, 0, false );
+    d.redactCounts = before;
+    const rw::CompactRootInfo root = rw::findCompactRoot( uses.out );
+    return !root.tag.empty() && rw::spanHasAttr( std::string_view( uses.out ).substr( root.openBegin, root.openEnd - root.openBegin ), "count", "\"0\"" );
+}
+
 // THE ROUTE'S DECISION for this run's question: card S2 (--qsubject=on, the default) reads QSUBJECT's subject (questionsubject.h
 // routeSubjectOf, forroute.h decideWithSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
 // the decision routed on the subject (the routed answer's subject clause says the route read it).
@@ -405,6 +421,10 @@ inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool
     if( rw::forroute::isCallGraphKind( rd.kind ) && subjectReachedThroughSelf( d, rd.sym ) )
     {
         return rw::forroute::decide( d.cfg.forTask );   // rule E, as before S2: unrouted (the --for page and its <selfhooks>) unless the question backticked it
+    }
+    if( rd.kind == rw::forroute::RouteKind::DirectRadius && !s.member.name.empty() && rd.sym == s.member.selector() && memberNeedsImpact( d, rd.sym ) )
+    {
+        rd.kind = rw::forroute::RouteKind::Transitive;
     }
     if( subjectRead != nullptr )
     {

@@ -30,6 +30,19 @@
 // R1 (lane R1, 2026-11-23) — an apply/invoke word ("apply", "invoke" and their forms) is a where-used cue unless "how do|does|did"
 // leads it in its sentence: "how does rake invoke the task … `multitask` …" asks how the actor works, and the backticked symbol is
 // not what is invoked. "where is `X` invoked", "what invokes `X`", a passive "how is `X` applied" still route (howDoBefore).
+//
+// RULE M (#933) — a TYPE and its MEMBER in two backtick spans name one symbol. Rule E keeps one span, so "What breaks if I change
+// the signature of the `Router` interface's `match` method?" was answered for every `match` of the tree. Read from the words between
+// two neighbouring spans (questionsubject.h memberPairs), then asked of the index (boundMember):
+//   type first    "`T`'s `m`", "the `T` interface's `m` method", "the `T` class's method `m`"
+//   member first  "`m` of `T`", "the `m` method of `T`", "the `m` method of the `T` class"
+//   the pair counts when T is a type definition of the index and the resolver binds `T.m`; two different pairs name no one member.
+// When rule E's span is one of the two names, the symbol is `T.m` and the kind picks the verb as before, but for two kinds:
+//   direct-radius → --uses=T.m, and --impact=T.m (transitive) where --uses cannot answer: `T.m` is an interface or abstract method
+//                 with implementors, whose bodies only --impact seeds from (contractseed.h), or --uses=T.m counts no use at all.
+//                 That half needs the graph: verbs_forroute.h memberNeedsImpact.
+//   where-used    keeps rule E's span: "where is it used" has no --impact form to fall back to.
+// A question with one span, a pair in any other words ("copy `a` into `b`") or an unindexed first name routes as before the rule.
 #pragma once
 
 #include <algorithm>
@@ -637,6 +650,15 @@ struct RouteDecision
     return d;
 }
 
+// A type and its member, as rule M's two spans name them; both "" when the question names no such pair.
+struct TypeMember
+{
+    std::string type;
+    std::string name;
+    [[nodiscard]] std::string selector() const { return type + "." + name; }
+    bool operator==( const TypeMember& ) const = default;
+};
+
 // ── S2 SUBJECT-ROUTE (card S2, TERMINAL-P1 stage 0 §1.6): the route reads the question's SUBJECT (questionsubject.h), not rule E ──
 // WHY. On 105 lookup questions (stage 0 §1.1, MEASURED on main 2fd57ecfb) rule E bound 36; 32 named a symbol E did not take (a keyword
 // or a kind word beside the name, an import statement, several-definitions wording, a name with no code shape, an extra clause), 8
@@ -677,6 +699,7 @@ struct QuestionSubject
     bool             qualified = false; // the subject is spelled with a qualifier (`Owner.name`, `mod::name`, `pkg.name`)
     bool             graphForm = false; // a #635 graph form reads the question (its block answers it on the --for page)
     std::vector<std::string> negatives; // the names the question excludes ("as opposed to the `X` method")
+    TypeMember       member;            // rule M: the one type and member the question names together, both bound in the index
 };
 
 namespace detail
@@ -966,9 +989,19 @@ namespace detail
     }
     return s.graphForm || !spelledInBackticks( q, s.symbol ) ? std::string() : s.symbol;
 }
+
+// Rule M (this file's header): the decision on one name of the question's type-member pair, moved to the member itself.
+[[nodiscard]] inline RouteDecision memberRule( RouteDecision d, const TypeMember& m )
+{
+    if( isCallGraphKind( d.kind ) && d.kind != RouteKind::WhereUsed && !m.name.empty() && ( d.sym == m.type || d.sym == m.name ) )
+    {
+        d.sym = m.selector();
+    }
+    return d;
+}
 } // namespace detail
 
-// Rules 1-4 above. `s` is what QSUBJECT read and bound for `q`.
+// Rules 1-4 above, then rule M. `s` is what QSUBJECT read and bound for `q`.
 [[nodiscard]] inline RouteDecision decideWithSubject( std::string_view q, const QuestionSubject& s )
 {
     const std::string lq = rw::routeLower( q );
@@ -990,7 +1023,7 @@ namespace detail
         return {};
     }
     RouteDecision d{ kind, detail::ruleFourSymbol( q, s ) };
-    return d.sym.empty() ? RouteDecision{} : d;
+    return d.sym.empty() ? RouteDecision{} : detail::memberRule( std::move( d ), s.member );
 }
 
 } // namespace rw::forroute
