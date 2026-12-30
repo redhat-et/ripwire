@@ -148,7 +148,7 @@ for tree in plain git; do
     done
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
         '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_symbol","arguments":{"path":"'"$D"'","symbol":"helper_c"}}}' \
-        | "$BIN" --mcp >"$TMP/mcp" 2>/dev/null
+        | "$BIN" --mcp >"$TMP/mcp" 2>"$TMP/err" || no "MCP: ripwire failed: $( head -c 200 "$TMP/err" )"
     tail -1 "$TMP/mcp" >"$TMP/mcp1"
     json "MCP find_symbol, the envelope" "$TMP/mcp1" 'helper_c'
     python3 -c 'import json,sys; sys.stdout.buffer.write( json.load( open( sys.argv[1], encoding="utf-8" ) )["result"]["content"][0]["text"].encode() )' \
