@@ -10,7 +10,7 @@
 #        hold Other.match (b.ts:3); its premise is that --uses=match does list b.ts:3 and that --uses=Router.match counts 0 (else the
 #        arm proves nothing)
 #   (C)  CONTROL: one span, two spans in any other words, a first name that is no indexed type, a member the type does not have, two
-#        different pairs, an excluded type and a where-used question route on the one span they routed on before the rule
+#        different pairs, an excluded type or member and a where-used question route on the one span they routed on before the rule
 #   (K)  KILL SWITCH: --qsubject=report routes every pair question on rule E's span
 #   (V)  OPT-OUT: --no-verb-route prints no <route> and is the --page-bytes=12000 page (a spelled page never routes) byte for byte
 #   (T)  CONTINUATION: --offset=1 on a pair question reads the next rows of the same verb
@@ -49,6 +49,8 @@ C	What breaks if I change `use`'s `match`?	direct-radius	--uses=match	-
 C	What breaks if I change `Ghost`'s `match`?	direct-radius	--uses=match	-
 C	What breaks if I change `Router`'s `size`?	direct-radius	--uses=size	-
 C	What breaks if `Router`'s `match` returns what `Store`'s `size` returns?	direct-radius	--uses=size	-
+C	What breaks if I change `fill`, not `Store`'s `size`?	direct-radius	--uses=size	-
+C	What breaks if I change `Router` rather than the `match` method of `Router`?	direct-radius	--uses=Router	-
 C	Where is the `match` method of `Router` used?	where-used	--uses=Router	-
 EOF
 rw(){ ( cd "$FX" && "$BIN" "$FX" --no-cache "$@" 2>/dev/null ); }

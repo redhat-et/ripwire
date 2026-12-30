@@ -1407,15 +1407,16 @@ enum class PairOrder : std::uint8_t
 }
 } // namespace detail
 
-// The one pair whose first name is a type definition of the index and whose `T.m` the resolver binds. A type the question excludes
-// ("not `Other`'s `match`") names no subject; two different pairs ("does `A`'s `m` call `B`'s `n`") name no ONE member: none.
+// The one pair whose first name is a type definition of the index and whose `T.m` the resolver binds. A pair with a name the question
+// excludes ("not `Other`'s `match`", "`Router` rather than the `match` method of `Router`") is no subject; two different pairs ("does
+// `A`'s `m` call `B`'s `n`") name no ONE member: none.
 [[nodiscard]] inline rw::forroute::TypeMember boundMember( const IngestResult& ing, std::string_view q, const std::vector<std::string>& negatives )
 {
     rw::forroute::TypeMember bound;
     const auto isType = [ & ]( NodeId id ) { return namespaceCompatible( RefRole::Type, ing.symbols[ id ].kind ); };
     for( const rw::forroute::TypeMember& p : detail::memberPairs( q ) )
     {
-        const bool binds = p != bound && !rw::isOneOf( p.type, negatives ) && detail::isSeg( p.name )
+        const bool binds = p != bound && !rw::isOneOf( p.type, negatives ) && !rw::isOneOf( p.name, negatives ) && detail::isSeg( p.name )
                         && std::ranges::any_of( resolveAllByNameQualified( ing, p.type ), isType ) && !resolveAllByNameQualified( ing, p.selector() ).empty();
         if( binds && !bound.name.empty() )
         {
