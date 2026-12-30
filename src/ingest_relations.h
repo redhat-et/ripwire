@@ -1092,7 +1092,7 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 // Capture base classes for the inheritance/Lego view: walk a class node's base clause and emit an
 // inherit RawRef per base (derived → base). startByte sits inside the class header, so the enclosing
 // attribution assigns fromSymbol = the derived class. Languages with basesAsCaptures set (C++, Python, TypeScript,
-// JavaScript, Java, Ruby, PHP; langfacts.h) read their clauses in tags.scm instead, so this walk serves Swift, C# and Kotlin.
+// JavaScript, Java, Ruby, PHP, Kotlin; langfacts.h) read their clauses in tags.scm instead, so this walk serves Swift and C#.
 // C++ still uses it for template specializations (captureSpecializationHeader, ingest_names.h).
 // Lua is deliberately absent. Its inheritance idiom is
 // `setmetatable( Derived, { __index = Base } )`, an ordinary runtime call over an ordinary table, so there
@@ -1107,9 +1107,6 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 //               Java super_interfaces → type_list → type_identifier
 //               C# base_list → primary_constructor_base_type → (its `type` field child) — a record's
 //               base with constructor args (`record Foo(int X) : Base(X)`)
-//               Kotlin delegation_specifier → constructor_invocation → user_type (`class Foo : Bar(args)`);
-//               a bare interface (`class Foo : Baz`, no call) hits DIRECT instead — user_type sits right
-//               under delegation_specifier with no constructor_invocation wrapper.
 // So after matching a clause we scan its children for type nodes AND recurse one level into any wrapper
 // child, collecting type nodes at both depths. Rust's `impl Trait for T` is a SIBLING of T, not a clause of it, so it
 // does not come through here: queries/rust/tags.scm captures it as @reference.base with @implementor (slice 4d, #489; Swift's
@@ -1131,8 +1128,7 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
                                 || kindIs( ct, "superclass" )            // Java   extends Base
                                 || kindIs( ct, "super_interfaces" )      // Java   implements I, J   (wraps type_list)
                                 || kindIs( ct, "inheritance_specifier" ) // Swift  : Protocol
-                                || kindIs( ct, "base_list" )             // C#     : Base, IBar
-                                || kindIs( ct, "delegation_specifier" ); // Kotlin : Base(), Interface (one per base)
+                                || kindIs( ct, "base_list" );            // C#     : Base, IBar
         if( !isClause )
         {
             return true;
@@ -1147,7 +1143,7 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
                 emitBaseRef( bn, fileId, lang, src, refs, classNode );
                 return true;
             }
-            // WRAPPED: descend ONE level into a wrapper (primary_constructor_base_type / constructor_invocation)
+            // WRAPPED: descend ONE level into a wrapper (Java type_list / C# primary_constructor_base_type)
             // and emit each type node it holds; anything else in it names nothing. One level is enough for every
             // measured grammar shape. TypeScript's and JavaScript's bases (`implements ns.IFoo`, `extends ns.Base`)
             // were read here too; they are @reference.base captures now (#446 round 4).

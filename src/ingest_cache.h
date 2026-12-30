@@ -434,7 +434,10 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 478;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 480;          // bump on any grammar/.scm/extraction change
+                                                      // 480 = 2026-12-29, #1122 (#1168, landed via train/community-1230 above #1166's 478 on main 597bca6ca; rich 481; the PR's
+                                                      //   placeholder was 474): Kotlin class, object and named companion bases use @reference.base captures; function-type
+                                                      //   return types no longer create false base relations. kCacheVersion unchanged (66).
                                                       // 478 = 2026-12-29, #873 Swift follow-up (#1166, landed via train/community-1230 above #1174's 476 on main 597bca6ca; rich 479;
                                                       //   the PR's placeholder was 466): the Swift steering walk reads `guard` and `repeat`-`while` conditions, and a name a
                                                       //   `switch` arm binds hides the outer local, so cached Swift steer and tangle scores move. kCacheVersion unchanged (66).
