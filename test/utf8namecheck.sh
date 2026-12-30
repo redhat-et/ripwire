@@ -18,7 +18,7 @@
 #   (R) reach     — --impact= on the RAW name finds the file and its importer.
 #   (G) known gap — --impact= on the SCRUBBED spelling an answer printed (`f?.c`) finds nothing: found="0", exit 1.
 #
-# macOS refuses such names; there the gate prints one SKIP line and exits 0.
+# macOS refuses such names; there the gate prints one SKIP line and exits 0, once the binary has answered --version.
 #
 # Usage:  test/utf8namecheck.sh   [ RIPWIRE_BIN=path/to/ripwire ]
 
@@ -37,6 +37,8 @@ command -v xmllint >/dev/null 2>&1 || { echo "xmllint required"; exit 2; }
 command -v iconv   >/dev/null 2>&1 || { echo "iconv required"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 command -v git     >/dev/null 2>&1 || { echo "git required"; exit 2; }
+# Before the SKIP below, so a binary that does not run fails here on macOS too.
+"$BIN" --version >/dev/null 2>&1 || { echo "utf8namecheck: BIN=$BIN does not run"; exit 2; }
 
 # ── fixture: names are bytes, so python writes them; exit 3 = this filesystem refuses the names ──────
 # "plain" writes the same tree under ordinary names: the control for --html, whose page xmllint faults anyway.
