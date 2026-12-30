@@ -98,14 +98,14 @@ else
 fi
 
 # ── (D) sanitizer arm ────────────────────────────────────────────────────────────────────────────────────────
-SAN="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+SAN="-fsanitize=address,undefined,float-divide-by-zero,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer"
 if "$CXX" -fsanitize=integer -x c++ -o /dev/null - <<<'int main(){}' >/dev/null 2>&1; then
-    SAN="-fsanitize=address,undefined,integer -fno-sanitize-recover=all -fno-omit-frame-pointer"
+    SAN="-fsanitize=address,undefined,integer,float-divide-by-zero,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer"
 fi
 if ! ripwire_asan_probe "$CXX" "$WORK"; then
     echo "  SKIP  (D) sanitizer run: $RIPWIRE_ASAN_PROBE_WHY"
     ASAN_SKIPPED=1
-elif "$CXX" "$CXXSTD" -O1 -g $SAN -DPROFILE_ENABLED=0 -I"$ROOT/src/infra" -I"$ROOT/third_party" -I"$ROOT/src" \
+elif "$CXX" "$CXXSTD" -O1 -g -fno-fast-math $SAN -DPROFILE_ENABLED=0 -I"$ROOT/src/infra" -I"$ROOT/third_party" -I"$ROOT/src" \
         "$SRC" "$PR_SRC" "$DIAG_SRC" -o "$WORK/san" > "$WORK/san.log" 2>&1; then
     ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
         gate_bounded 300 "$WORK/san" "$CORPUS" > "$WORK/san.out" 2>&1
