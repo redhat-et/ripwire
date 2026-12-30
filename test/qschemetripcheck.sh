@@ -34,10 +34,27 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-30, #1168 merged with main 24b294065: RE-PINNED with UPDATE_GOLDEN=1. Watched text:
+#   kParserVer and kIngestParserVerMirror 474 (branch) / 472 (main) -> 476: keep Kotlin base captures, Swift
+#   extension conformance and the query-depth fix, while rejecting caches from either parent.
+#   kCacheVersion 66 and kQSnapCacheScheme unchanged. No manifest function moved.
 # 2026-12-29, fix/kotlin-base-captures-1122, rebased on main 9732d8ddd: RE-PINNED with UPDATE_GOLDEN=1. Watched text:
 #   kParserVer and kIngestParserVerMirror 464 -> 474 (above the open PRs' 472, rich 473; this branch's rich tag is 475):
 #   Kotlin base captures exclude function-type return types. kCacheVersion 66 and kQSnapCacheScheme unchanged.
 #   No manifest function moved. Hash d931c249df…e7d95fad22.
+# 2026-12-27, fix/query-depth-overflow (audit F8): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 470 -> 472 (placeholder above main's 470 (#1164, the Swift train); rich 473): vendored
+#   tree_sitter/002 captures calls past tree depth 65 535, so a 470 record of such a file is stale.
+#   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash fe31e1e515…6c8311a0b5.
+# 2026-12-28, #1164 CodeRabbit round (train/swift-1153): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 469 -> 470 (placeholder) with their history comments: Swift closure-local and recovery-nested type scopes and
+#   adopted-span inherit references move. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 51b43dde28…5cf860e5f6.
+# 2026-12-28, #1164 review fix round (train/swift-1153): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 468 -> 469 (placeholder above main's 464 (#1145) and the open branches' 464/465) with their history comments, so no
+#   cache an earlier 468 binary of this train wrote is served. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 15d50d4aeb…fb8f7ca777.
+# 2026-12-28, #1126 Swift extension conformance (train/swift-1153, on main 9732d8ddd): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 464 -> 468 (placeholder above main's 464 (#1145) and the open branches' 464/465;
+#   the PR's 460; rich 469) with their history comments. kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 84ade3a681…0932a5e410.
 # 2026-12-28, fix/cpp-std-receiver-edges (lane ATOMIC-EDGE, #1117), rebased on main f21ec11af: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 463 -> 464 (placeholder above main's 463, train #1120; rich 465; the landing renumbers): a C++ std-template member
 #   field records its std type (ingest_relations.h captureStdTemplateField). kCacheVersion 66 and kQSnapCacheScheme unchanged.

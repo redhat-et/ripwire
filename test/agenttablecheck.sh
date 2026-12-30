@@ -38,6 +38,8 @@ ROWCOUNT="$( wc -l < "$TMP/rows" | tr -d ' ' )"
 
 "$BIN" wrap 2>&1 | head -40 >"$TMP/usage" || true
 
+grep -E '^  CLI-first:' "$TMP/usage" | grep -qw zed || fail "(A) missing CLI-first Zed recipe"
+
 while IFS= read -r row; do
     name="$(       printf '%s' "$row" | sed -n 's/^[[:space:]]*{ "\([^"]*\)".*/\1/p' )"
     display="$(    printf '%s' "$row" | cut -d'"' -f4 )"

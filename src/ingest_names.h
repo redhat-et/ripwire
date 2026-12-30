@@ -2016,6 +2016,180 @@ inline TSNode svBodyStart( TSNode defNode )
     return body;
 }
 
+// The owner a Swift ancestor names for a type declared inside it, or nullopt when the ancestor is no owner: a struct / class / enum /
+// actor / protocol its own name; an extension the last segment of its extended type as written (`extension Foundation.
+// PredicateExpressions` → "PredicateExpressions"); a function, init, deinit or subscript its name (a function-local type); a closure
+// "{closure}", which no written path segment can spell (`let make = { struct Local {} }`: a closure-local type is never top level,
+// #1164 review).
+inline constexpr std::string_view kSwiftClosureOwner = "{closure}";
+inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view src )
+{
+    const char* t = ts_node_type( p );
+    if( kindIs( t, "class_declaration" ) || kindIs( t, "protocol_declaration" ) )
+    {
+        const TSNode name = fieldChild( p, NodeField::Name );
+        if( ts_node_is_null( name ) )
+        {
+            return std::nullopt;
+        }
+        if( !kindIs( ts_node_type( name ), "user_type" ) )
+        {
+            return std::string( nodeTextOf( name, src ) );
+        }
+        return finalSegment( swiftWrittenTypePath( name, src ) );   // an extension
+    }
+    if( kindIs( t, "function_declaration" ) )
+    {
+        return std::string( nodeTextOf( fieldChild( p, NodeField::Name ), src ) );
+    }
+    if( kindIs( t, "init_declaration" ) || kindIs( t, "deinit_declaration" ) || kindIs( t, "subscript_declaration" ) )
+    {
+        const std::string_view kind( t );
+        return std::string( kind.substr( 0, kind.find( '_' ) ) );   // the keyword the definition is named by (tags.scm)
+    }
+    if( kindIs( t, "lambda_literal" ) )
+    {
+        return std::string( kSwiftClosureOwner );
+    }
+    return std::nullopt;
+}
+
+// Swift parse recovery (an interface file's bodyless members): an ERROR node can swallow `struct S {` or `extension A.B {` whole,
+// leaving a type declared inside it with no owner node above. The layout still says it: the owner is the header on the nearest
+// line above that is indented less than the line that names the type (`extension Foundation.PredicateExpressions {` above an
+// indented `public struct Range`). Read only under an ERROR; nullopt when that line is no type header, and for a name on an
+// unindented line (top level; swiftTypeOwnerOf also reads such a name as top level inside a declaration that holds an error,
+// where the layout closed that declaration above it: swiftLayoutClosesBefore).
+inline constexpr std::array<std::string_view, 6> kSwiftOwnerKeywords = { "struct", "class", "enum", "actor", "extension", "protocol" };
+
+// the words `class` modifies when it is no header (`class func f() {`, `class var v: T {`)
+inline constexpr std::array<std::string_view, 9> kSwiftClassMemberWords = { "func", "var", "let", "subscript", "init", "deinit", "typealias", "override", "final" };
+
+// the next word of a header line at or after `at`, skipping punctuation and an attribute's parenthesised arguments; a dotted path
+// stays one word when `dotted`. {"", line.size()} past the last word.
+struct HeaderWord
+{
+    std::string_view word;
+    std::size_t      end = 0;
+};
+inline HeaderWord nextHeaderWord( std::string_view line, std::size_t at, bool dotted )
+{
+    while( at < line.size() && !rw::strkern::isAsciiAlpha( line[ at ] ) && line[ at ] != '_' )
+    {
+        at = line[ at ] == '(' ? std::min( line.find( ')', at ), line.size() ) : at + 1;
+    }
+    std::size_t end = at;
+    while( end < line.size() && ( rw::strkern::isAsciiAlnum( line[ end ] ) || line[ end ] == '_' || ( dotted && line[ end ] == '.' ) ) )
+    {
+        ++end;
+    }
+    return { line.substr( at, end - at ), end };
+}
+
+// the name a header line declares (`@available(…) public extension Foundation.X<T> : P {` → "X"), "" when it is no header
+inline std::string swiftHeaderNameOf( std::string_view line )
+{
+    const std::size_t last = line.find_last_not_of( " \t\r" );
+    if( last == std::string_view::npos || line[ last ] != '{' )
+    {
+        return {};
+    }
+    for( HeaderWord w = nextHeaderWord( line, 0, false ); !w.word.empty(); w = nextHeaderWord( line, w.end, false ) )
+    {
+        if( isOneOf( w.word, kSwiftOwnerKeywords ) )
+        {
+            const std::string_view name = nextHeaderWord( line, w.end, true ).word;
+            return name.empty() || isOneOf( name, kSwiftClassMemberWords ) ? std::string() : finalSegment( name );
+        }
+    }
+    return {};
+}
+
+// the start of the line that holds byte `at`, and how far that line is indented before `at`
+struct LineIndent
+{
+    std::size_t lineStart = 0;
+    std::size_t indent    = 0;
+};
+inline LineIndent lineIndentAt( std::string_view src, std::size_t at )
+{
+    at                          = std::min( at, src.size() );
+    const std::size_t lineStart = lineStartAt( src, at );   // decoratorrun.h
+    return { lineStart, std::min( lintdetail::indentOf( src.substr( lineStart ) ), at - lineStart ) };
+}
+
+inline std::optional<std::string> swiftOwnerFromLayout( TSNode nameNode, std::string_view src )
+{
+    const auto [ lineStart, indent ] = lineIndentAt( src, ts_node_start_byte( nameNode ) );
+    if( indent == 0 )
+    {
+        return std::nullopt;
+    }
+    for( std::size_t end = lineStart; end > 0; )
+    {
+        const LineIndent       above = lineIndentAt( src, end - 1 );   // the line whose newline sits at end - 1
+        const std::string_view line  = src.substr( above.lineStart, end - 1 - above.lineStart );
+        if( above.indent < line.size() && above.indent < indent )
+        {
+            std::string name = swiftHeaderNameOf( line.substr( above.indent ) );
+            return name.empty() ? std::nullopt : std::optional<std::string>( std::move( name ) );
+        }
+        end = above.lineStart;
+    }
+    return std::nullopt;
+}
+
+// Did the layout close the declaration starting at byte `ownerStart` above the line holding byte `at`? A line between the two whose
+// first character is `}`, at no deeper indent than the declaration's own first line (iface/Dims.swift: the `}` that closes
+// `extension Dims` above the `struct Fixed` recovery nested in it). An unindented type with no such line (`public struct Outer {`
+// over `public struct Inner {}`, an error later in Outer) sits where the parse put it.
+inline bool swiftLayoutClosesBefore( std::string_view src, std::size_t ownerStart, std::size_t at )
+{
+    const LineIndent owner = lineIndentAt( src, ownerStart );
+    for( std::size_t end = lineIndentAt( src, at ).lineStart; end > owner.lineStart; )
+    {
+        const LineIndent       above = lineIndentAt( src, end - 1 );   // the line whose newline sits at end - 1
+        const std::string_view line  = src.substr( above.lineStart, end - 1 - above.lineStart );
+        if( above.lineStart > owner.lineStart && above.indent <= owner.indent && above.indent < line.size() && line[ above.indent ] == '}' )
+        {
+            return true;
+        }
+        end = above.lineStart;
+    }
+    return false;
+}
+
+inline constexpr std::array<std::string_view, 4> kSwiftTypeDeclKinds = { "class_declaration", "protocol_declaration", "typealias_declaration",
+                                                                        "associatedtype_declaration" };
+
+// Swift (DefScopeWalker::SwiftTypes, #1153 review): a nested TYPE's immediate owner (swiftOwnerNameOf of the nearest owner above it,
+// or, under an ERROR node the parse recovered, the header the layout shows: swiftOwnerFromLayout),
+// the IMMEDIATE-segment contract every scope walker keeps (`struct A { struct B { struct C {} } }` → C's "B"). graph.h
+// siblingPathAdmits reads it to match an `extension A.B: P` against the type it names. A function-local type scopes to its
+// function and a closure-local one to "{closure}", so neither reads as top-level. "" for a top-level type and for every definition
+// that is no type: a member keeps no scope, as before.
+inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
+{
+    const TSNode def = parentOf( nameNode );
+    if( ts_node_is_null( def ) || !isOneOf( ts_node_type( def ), kSwiftTypeDeclKinds ) )
+    {
+        return {};
+    }
+    for( TSNode p = parentOf( def ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        const bool                 error = ts_node_is_error( p );
+        std::optional<std::string> owner = error ? swiftOwnerFromLayout( nameNode, src ) : swiftOwnerNameOf( p, src );
+        if( owner )
+        {   // recovery can also nest an unindented (top-level) type in the open declaration before it: the layout wins there too, but
+            // only where the layout closed that declaration above the type (swiftLayoutClosesBefore, #1164 review)
+            const std::size_t at = ts_node_start_byte( nameNode );
+            const bool displaced = !error && ts_node_has_error( p ) && lineIndentAt( src, at ).indent == 0 && swiftLayoutClosesBefore( src, ts_node_start_byte( p ), at );
+            return displaced ? std::string() : std::move( *owner );
+        }
+    }
+    return {};
+}
+
 // The scope the language's walker gives the definition named by `nameNode`; "" for a language with no row.
 inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src )
 {
@@ -2027,6 +2201,7 @@ inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src 
     case DefScopeWalker::Proto:  return protoEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::Zig:    return zigEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::SystemVerilog: return svEnclosingScopeOf( nameNode, src );
+    case DefScopeWalker::SwiftTypes: return swiftTypeOwnerOf( nameNode, src );
     case DefScopeWalker::None:   break;
     }
     return {};

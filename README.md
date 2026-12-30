@@ -1221,8 +1221,8 @@ ripwire --version
   is lower-case. For a case-sensitive compare, use `.Hash.ToLower() -ceq`.
 - **Comparing two outputs in Git Bash:** use `cmp`. There `fc` is a shell builtin (it replays history) and compares
   nothing; the Windows tool is `fc.exe`, run as `MSYS_NO_PATHCONV=1 fc.exe /b a b` so `/b` is not rewritten as a path.
-- **Git for Windows** is needed for the git-history features (churn, `--situ`, the `git` row of `--doctor`) and for
-  the skills installer. The map itself runs without it.
+- **Git for Windows** is needed for the git-history features (churn, `--situ`, the `git` row of `--doctor`).
+  The map and the PowerShell skills installer both run without it.
 - **`ripwire . --doctor`**: every row should read `ok="1"`. `binary-path` finds `ripwire` the way PowerShell does
   (`Path` in order, then `PATHEXT`). When it fails, `which=` names the `ripwire` that `Path` finds first, and
   `which_version=` is what that one prints for `--version`. `same_bytes="unknown"` means a copy could not be read;
@@ -1233,12 +1233,13 @@ ripwire --version
   `RIPWIRE_CACHE_STATS=1 ripwire . > /dev/null`) prints one `cache-stats` line on stderr. Run it twice with no other ripwire build in between: `reparsed=0` and `reused=` equal to `files=` mean every
   file came from the cache. `warm_growths=` is a performance counter, not a reuse fact: it counts how often a worker
   thread's buffer had to grow, which depends on how the threads split the files, so it varies from run to run by design.
-- **Agent skills** (Claude Code, Codex): from Git Bash, in the unzipped folder, `bash skills/install.sh` (Claude Code)
-  or `bash skills/install.sh --codex`. From PowerShell, name Git Bash by full path,
-  `& "C:\Program Files\Git\bin\bash.exe" skills/install.sh`: a bare `bash` there is often WSL's
-  (`C:\Windows\System32\bash.exe`), which installs into the WSL home, where Windows agents never look. Or copy them by hand in PowerShell:
-  `New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null; Copy-Item -Recurse -Force "$bin\skills\ripwire-*" "$HOME\.claude\skills\"`
-  (Codex reads `$HOME\.agents\skills`). `--hook` is untested on Windows, and `scripts/install.sh` (the curl installer) does not run there.
+- **Agent skills** (Claude Code, Codex): if `$bin\skills\install.ps1` is present, follow the
+  [PowerShell instructions](INSTALL.md#skills) to check the script and run
+  `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$bin\skills\install.ps1"`.
+  Append `-Codex` for Codex. The installer tracks the links and copies it creates and leaves manual copies alone.
+  For older zips, use Git Bash in the extracted folder and run `bash skills/install.sh` or
+  `bash skills/install.sh --codex`. The Bash `--hook` option is untested on Windows. The curl installer
+  (`scripts/install.sh`) does not run there.
 </details>
 
 **Building it yourself needs CMake 3.24+ and a C++23 compiler, and nothing else installed first** —
@@ -1965,6 +1966,7 @@ ripwire wrap hermes      # CLI-first: hermes mcp add as the warm-index alternati
 ripwire wrap cursor      # MCP:       the mcpServers stanza for .cursor/mcp.json (or ~/.cursor/mcp.json)
 ripwire wrap windsurf    # MCP:       that client's stanza
 ripwire wrap gemini      # MCP:       that client's stanza
+ripwire wrap zed         # MCP:       context_servers in ~/.config/zed/settings.json
 ripwire wrap aider       # no MCP:    a ranked map file, and the aider invocation that reads it
 ripwire wrap --all       # detect every installed agent and emit each one's config
 ```
@@ -1973,7 +1975,7 @@ ripwire wrap --all       # detect every installed agent and emit each one's conf
 <summary><b>One stdio server, 33 verbs</b> — 17 read, 13 flagship-reflex, 3 span-addressed edit</summary>
 
 **One stdio server, 33 verbs** — 17 read, 13 flagship-reflex, 3 span-addressed edit — and a client
-that isn't one of the six above can be pointed at the same process by hand.
+without a recipe can be pointed at the same process by hand.
 </details>
 
 <details>

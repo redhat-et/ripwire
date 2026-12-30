@@ -9,9 +9,11 @@
 #   (B) the installers, DEFAULT-ON since owner ruling 111 (2026-11-20): --hook / --codex --hook REGISTER it, as do
 #       --hook-legend-seen (Claude), --codex --hook-legend-seen and --opencode --hook-legend-seen, once each however
 #       often they run — and --no-hook-legend-seen installs the advisory entries without it, for both clients
-#   (C) opencode: the plugin, loaded through the loader the installer writes, rewrites output.args.command of a bash
-#       call once the session holds definitions, leaves other tools alone, records nothing from a truncated output,
-#       and forgets on session.compacted
+#   (C) opencode: the plugin, loaded through the loader the installer writes (one default export), under BOTH plugin
+#       APIs — 1.x (the default called as a factory: tool.execute.before/after, tool "bash") and 2.x (the default's
+#       id + setup(api): api.tool.hook execute.before/after, tool "shell", rewrite by assigning ev.input) — rewrites the
+#       shell call's command once the session holds definitions, leaves other tools alone, records nothing from a
+#       truncated output, and forgets on session.compacted
 #   (D) --doctor --agent=claude|codex: the legend-seen row is ok and installed="0" when absent, installed="1" and ok
 #       when installed, and ok="0" once its script is gone
 #   (H) every rewritten call: rc 0, a smaller answer, rows byte-identical to the untouched call
@@ -128,49 +130,129 @@ HOME="$OA" PATH="$HPATH" bash "$ROOT/skills/install.sh" --opencode >"$TMP/i.oa" 
 if [ "$rc" -eq 0 ] && [ -f "$OA/.config/opencode/plugin/ripwire-legend-seen.js" ] && grep -q "REWRITES a ripwire" "$TMP/i.oa"; then
     ok "(B) --opencode alone installs the legend-seen plugin BY DEFAULT, disclosing the rewrite (ruling 111)"
 else no "(B) --opencode alone: rc=$rc loader=$( [ -f "$OA/.config/opencode/plugin/ripwire-legend-seen.js" ] && echo yes || echo no )"; fi
+# Since 2026-12-28 --opencode also installs the skills (opencode 2.x's `skill` tool reads ~/.config/opencode/skills; the
+# skill side is gated in skillinstallcheck.sh (2c)), so --no-hook-legend-seen no longer leaves nothing to do: it installs
+# the skills, writes no loader, says so, and exits 0. Red on the tree before, which refused with status 2.
 HOME="$TMP/ob" PATH="$HPATH" bash "$ROOT/skills/install.sh" --opencode --no-hook-legend-seen >"$TMP/i.ob" 2>&1; rc=$?
-if [ "$rc" -eq 2 ] && [ ! -e "$TMP/ob/.config/opencode/plugin/ripwire-legend-seen.js" ] && grep -q 'leaves nothing to install' "$TMP/i.ob"; then
-    ok "(B) --opencode --no-hook-legend-seen refuses: nothing is left for this installer to do"
-else no "(B) --opencode --no-hook-legend-seen rc=$rc"; fi
+if [ "$rc" -eq 0 ] && [ ! -e "$TMP/ob/.config/opencode/plugin/ripwire-legend-seen.js" ] && [ -f "$TMP/ob/.config/opencode/skills/.ripwire-manifest-v1" ] \
+   && grep -q 'skipped the opencode legend-seen plugin' "$TMP/i.ob"; then
+    ok "(B) --opencode --no-hook-legend-seen installs the skills and no plugin, and says it skipped the plugin"
+else no "(B) --opencode --no-hook-legend-seen rc=$rc: $( tail -2 "$TMP/i.ob" | tr '\n' ' ' )"; fi
+# ONE export in the loader, the default: opencode 2.x refuses a plugin module without a default ("Plugin must export a
+# default definition with an id and an effect or setup function", measured on 2.0.29), and opencode 1.x calls EVERY
+# exported function as a plugin, so a second export would register the rewrite twice there. Red before (one named export).
+LOADER="$OA/.config/opencode/plugin/ripwire-legend-seen.js"
+if [ "$( grep -c '^export' "$LOADER" 2>/dev/null )" = 1 ] && grep -q '^export default ' "$LOADER"; then
+    ok "(B) the opencode loader has exactly one export, the default (2.x needs it; 1.x would register a second export twice)"
+else no "(B) opencode loader exports: $( grep '^export' "$LOADER" 2>/dev/null | tr '\n' ' ' )"; fi
 
 # ═══ (C) opencode, through the loader the installer wrote ════════════════════════════════════════════════════════
 if [ -z "$NODE" ]; then
     no "(C) node is not on PATH: the opencode plugin cannot be exercised here"
 else
+    cmd0="ripwire . --callers=helper"
+    # Through the LOADER's default export, under BOTH plugin APIs one module serves (measured against opencode 2.0.29):
+    #   1.x: the default is called as a factory ({ directory }) => { "tool.execute.before", "tool.execute.after", event },
+    #        shell tool "bash";
+    #   2.x: the default is a plain { id, setup(api) } object (2.x refuses a function, measured); hooks come from api.tool.hook("execute.before"|"execute.after", fn), a
+    #        rewrite assigns ev.input, the shell tool is "shell", a finished call is { status, result: { content: [text] } },
+    #        and events are { type, data: { sessionID } }.
+    # The 2.x api object below is the shape opencode 2.0.29's own setup adapter hands a plugin; tmp/orch-1228's sandbox run
+    # verified the real thing end to end. Every 2.x arm is red on the tree before (no default export, "bash" only).
     cat >"$TMP/oc.mjs" <<'JS'
 import { pathToFileURL } from "node:url";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 const [ loader, repo, plain ] = process.argv.slice( 2 );
-const { RipwireLegendSeen } = await import( pathToFileURL( loader ).href );
-const p = await RipwireLegendSeen( { directory: repo } );
-const out = {};
+// OC_FAKE_HOST stands in for the host binary the plugin asks `--version`, for the import only (CodeRabbit #1167)
+const realExec = process.execPath;
+if( process.env.OC_FAKE_HOST ) { process.execPath = process.env.OC_FAKE_HOST; }
+const def = ( await import( pathToFileURL( loader ).href ) ).default;
+process.execPath = realExec;
+const out = { kind: typeof def, v1: {}, v2: {} };
 const cmd = "ripwire . --callers=helper";
-const before = async ( tool, command ) => { const o = { args: { command } }; await p[ "tool.execute.before" ]( { tool, sessionID: "ses_oc1", callID: "c" }, o ); return o.args.command; };
-const after = async ( command, output, truncated ) => p[ "tool.execute.after" ]( { tool: "bash", sessionID: "ses_oc1", callID: "c", args: { command } }, { title: "", output, metadata: { truncated } } );
-out.first = await before( "bash", cmd );
-await after( cmd, readFileSync( plain, "utf8" ), true );
-out.afterTruncated = await before( "bash", cmd );
-await after( cmd, readFileSync( plain, "utf8" ), false );
-out.second = await before( "bash", cmd );
-out.otherTool = await before( "read", cmd );
-out.ran = execSync( out.second, { cwd: repo, encoding: "utf8" } );
-await p.event( { event: { type: "session.compacted", properties: { sessionID: "ses_oc1" } } } );
-out.afterCompact = await before( "bash", cmd );
+const text = readFileSync( plain, "utf8" );
+// ── 1.x ──
+if( typeof def === "function" )
+{
+    const p = await def( { directory: repo } );
+    const before = async ( tool, command ) => { const o = { args: { command } }; await p[ "tool.execute.before" ]( { tool, sessionID: "ses_v1", callID: "c" }, o ); return o.args.command; };
+    const after = async ( tool, command, output, truncated ) => p[ "tool.execute.after" ]( { tool, sessionID: "ses_v1", callID: "c", args: { command } }, { title: "", output, metadata: { truncated } } );
+    out.v1.first = await before( "bash", cmd );
+    await after( "bash", cmd, text, true );
+    out.v1.afterTruncated = await before( "bash", cmd );
+    await after( "bash", cmd, text, false );
+    out.v1.second = await before( "bash", cmd );
+    out.v1.shell = await before( "shell", cmd );
+    out.v1.otherTool = await before( "read", cmd );
+    out.v1.ran = execSync( out.v1.second, { cwd: repo, encoding: "utf8" } );
+    await p.event( { event: { type: "session.compacted", properties: { sessionID: "ses_v1" } } } );
+    out.v1.afterCompact = await before( "bash", cmd );
+}
+// ── 2.x ──
+out.v2.shape = typeof def?.id === "string" && def.id.length > 0 && typeof def?.setup === "function";
+if( out.v2.shape )
+{
+    const hooks = {};
+    let sub;
+    await def.setup( { location: { directory: repo }, tool: { hook: async ( name, fn ) => { hooks[ name ] = fn; } }, event: { subscribe: async ( fn ) => { sub = fn; } } } );
+    const before = async ( tool, command ) => { const ev = { tool, sessionID: "ses_v2", id: "c", input: { command, description: "d" } }; await hooks[ "execute.before" ]( ev ); return ev.input; };
+    const after = async ( tool, command, output, truncated ) => hooks[ "execute.after" ]( { tool, sessionID: "ses_v2", id: "c", input: { command }, status: "completed",
+        result: { content: [ { type: "text", text: output }, { type: "text", text: "Exited with code 0" } ], metadata: { status: "completed", truncated, exit: 0 } } } );
+    out.v2.hooks = Object.keys( hooks ).sort().join( "," );
+    out.v2.first = ( await before( "shell", cmd ) ).command;
+    await after( "shell", cmd, text, true );
+    out.v2.afterTruncated = ( await before( "shell", cmd ) ).command;
+    await after( "shell", cmd, text, false );
+    const second = await before( "shell", cmd );
+    out.v2.second = second.command;
+    out.v2.keptOtherArgs = second.description === "d";
+    out.v2.otherTool = ( await before( "read", cmd ) ).command;
+    out.v2.ran = execSync( out.v2.second, { cwd: repo, encoding: "utf8" } );
+    await sub?.( { type: "session.compacted", data: { sessionID: "ses_v2" } } );
+    out.v2.afterCompact = ( await before( "shell", cmd ) ).command;
+}
 console.log( JSON.stringify( out ) );
 JS
-    OC="$( cd "$REPO" && env HOME="$IH" PATH="$HPATH" node "$TMP/oc.mjs" "$IH/.config/opencode/plugin/ripwire-legend-seen.js" "$REPO" "$TMP/plain" 2>"$TMP/oc.err" )"
+    # The module picks its default from the HOST's `<execPath> --version`: under node (no "opencode vN" answer) the 1.x
+    # factory, which is also what an unrecognized host gets; RIPWIRE_OPENCODE_API=2 pins the 2.x { id, setup } object,
+    # which is what opencode 2.0.29 gets on its own (verified in the sandbox run). Each API runs in its own process.
+    OC1="$( cd "$REPO" && env -u RIPWIRE_OPENCODE_API HOME="$IH" PATH="$HPATH" node "$TMP/oc.mjs" "$IH/.config/opencode/plugin/ripwire-legend-seen.js" "$REPO" "$TMP/plain" 2>"$TMP/oc.err" )"
+    OC2="$( cd "$REPO" && env RIPWIRE_OPENCODE_API=2 HOME="$IH" PATH="$HPATH" node "$TMP/oc.mjs" "$IH/.config/opencode/plugin/ripwire-legend-seen.js" "$REPO" "$TMP/plain" 2>>"$TMP/oc.err" )"
+    OC="$( printf '%s\n%s\n' "$OC1" "$OC2" | jq -cs '{ kind1: .[0].kind, kind2: .[1].kind, v1: .[0].v1, v2: .[1].v2 }' 2>/dev/null )"
     j(){ printf '%s' "$OC" | jq -r "$1" 2>/dev/null; }
-    SEENO="$IH/.ripwire/legend-seen-opencode/ses_oc1/main/seen"
-    if [ "$( j .first )" = "ripwire . --callers=helper" ] && [ "$( j .afterTruncated )" = "ripwire . --callers=helper" ]; then ok "(C) opencode: first call untouched, and a truncated output records nothing"
-    else no "(C) opencode first/truncated: $( head -c 300 "$TMP/oc.err" ) $OC"; fi
-    if [ "$( j .second )" = "ripwire --legend-seen=$SEENO . --callers=helper" ]; then ok "(C) opencode: the next bash call's args.command names the session FILE"
-    else no "(C) opencode rewrite: [$( j .second )]"; fi
-    if [ "$( j .otherTool )" = "ripwire . --callers=helper" ]; then ok "(C) opencode: another tool's args are left alone"; else no "(C) opencode touched a non-bash tool"; fi
-    j .ran >"$TMP/oc.out"
-    if [ "$( wc -c <"$TMP/oc.out" | tr -d ' ' )" -lt "$PLAINB" ] && [ "$( strip "$TMP/oc.out" )" = "$( strip "$TMP/plain" )" ]; then ok "(H) opencode rewritten call: a smaller answer, rows byte-identical"
-    else no "(H) opencode rewritten call differs or did not shrink"; fi
-    if [ "$( j .afterCompact )" = "ripwire . --callers=helper" ]; then ok "(C) opencode: session.compacted forgets the FILE"; else no "(C) compaction kept the FILE: [$( j .afterCompact )]"; fi
+    if [ "$( j .kind1 )" = function ] && [ "$( j .kind2 )" = object ]; then
+        ok "(C) the loader's default is the 1.x factory on a host that is not opencode 2.x, and the 2.x { id, setup } object when 2.x is pinned"
+    else no "(C) loader default kinds: unpinned=$( j .kind1 ) pinned-2=$( j .kind2 ) (want function, object)"; fi
+    # hostMajor()'s positive detection, unpinned: a host that answers "opencode v2.0.29" gets the object, "opencode v1.4.3"
+    # the factory, and RIPWIRE_OPENCODE_API=1 wins over a detected 2.x host. A probe that always answered 0 passes the arm
+    # above; it fails this one.
+    printf '#!/bin/sh\necho "opencode v2.0.29"\n' >"$TMP/host2"; printf '#!/bin/sh\necho "opencode v1.4.3"\n' >"$TMP/host1"
+    chmod +x "$TMP/host2" "$TMP/host1"
+    ock(){ ( cd "$REPO" && env "$@" HOME="$IH" PATH="$HPATH" node "$TMP/oc.mjs" "$IH/.config/opencode/plugin/ripwire-legend-seen.js" "$REPO" "$TMP/plain" 2>>"$TMP/oc.err" ) | jq -r .kind 2>/dev/null; }
+    kH2="$( ock -u RIPWIRE_OPENCODE_API OC_FAKE_HOST="$TMP/host2" )"; kH1="$( ock -u RIPWIRE_OPENCODE_API OC_FAKE_HOST="$TMP/host1" )"
+    kP1="$( ock RIPWIRE_OPENCODE_API=1 OC_FAKE_HOST="$TMP/host2" )"
+    if [ "$kH2" = object ] && [ "$kH1" = function ] && [ "$kP1" = function ]; then
+        ok "(C) unpinned, a host answering 'opencode v2.0.29' gets the { id, setup } object and 'v1.4.3' the factory; RIPWIRE_OPENCODE_API=1 overrides a 2.x host"
+    else no "(C) host detection: v2 host=$kH2 v1 host=$kH1 pinned-1 on v2 host=$kP1 (want object, function, function)"; fi
+    for api in v1 v2; do
+        if [ "$api" = v1 ]; then sid=ses_v1; sh=bash; label="opencode 1.x (default called as a factory)"; else sid=ses_v2; sh=shell; label="opencode 2.x (default id + setup)"; fi
+        SEENO="$IH/.ripwire/legend-seen-opencode/$sid/main/seen"
+        if [ "$( j ".$api.first" )" = "$cmd0" ] && [ "$( j ".$api.afterTruncated" )" = "$cmd0" ]; then ok "(C) $label: first call untouched, and a truncated output records nothing"
+        else no "(C) $label first/truncated: [$( j ".$api.first" )] [$( j ".$api.afterTruncated" )] $( head -c 300 "$TMP/oc.err" )"; fi
+        if [ "$( j ".$api.second" )" = "ripwire --legend-seen=$SEENO . --callers=helper" ]; then ok "(C) $label: the next $sh call's command names the session FILE"
+        else no "(C) $label rewrite: [$( j ".$api.second" )]"; fi
+        if [ "$( j ".$api.otherTool" )" = "$cmd0" ]; then ok "(C) $label: another tool's args are left alone"; else no "(C) $label touched a non-shell tool: [$( j ".$api.otherTool" )]"; fi
+        j ".$api.ran" >"$TMP/oc.$api.out"
+        if [ "$( wc -c <"$TMP/oc.$api.out" | tr -d ' ' )" -lt "$PLAINB" ] && [ "$( strip "$TMP/oc.$api.out" )" = "$( strip "$TMP/plain" )" ]; then ok "(H) $label rewritten call: a smaller answer, rows byte-identical"
+        else no "(H) $label rewritten call differs or did not shrink"; fi
+        if [ "$( j ".$api.afterCompact" )" = "$cmd0" ]; then ok "(C) $label: session.compacted forgets the FILE"; else no "(C) $label compaction kept the FILE: [$( j ".$api.afterCompact" )]"; fi
+    done
+    if [ "$( j .v1.shell )" = "ripwire --legend-seen=$IH/.ripwire/legend-seen-opencode/ses_v1/main/seen . --callers=helper" ]; then ok "(C) opencode 1.x: a tool named shell is rewritten too"
+    else no "(C) opencode 1.x shell tool: [$( j .v1.shell )]"; fi
+    if [ "$( j .v2.shape )" = true ] && [ "$( j .v2.hooks )" = "execute.after,execute.before" ] && [ "$( j .v2.keptOtherArgs )" = true ]; then
+        ok "(C) opencode 2.x: the default carries id + setup, setup registers execute.before and execute.after, a rewrite keeps the call's other args"
+    else no "(C) opencode 2.x shape: shape=$( j .v2.shape ) hooks=[$( j .v2.hooks )] keptOtherArgs=$( j .v2.keptOtherArgs )"; fi
 fi
 
 # ═══ (D) --doctor rows ═══════════════════════════════════════════════════════════════════════════════════════════

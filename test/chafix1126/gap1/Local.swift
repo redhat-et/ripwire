@@ -1,0 +1,3 @@
+func build() {
+    struct Local {}
+}

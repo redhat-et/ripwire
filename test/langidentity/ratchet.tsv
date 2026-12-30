@@ -69,7 +69,9 @@
 #   LangFacts::renamedImport column. Measured with the landing binary by langidentitycheck (305).
 # 305 -> 304 (#1055): expressionBase left with the walk, and its `lang != Lang::JavaScript && lang != Lang::TypeScript`
 #   guard with it; TS and JS class bases are @reference.base captures (queries/{typescript,tsx,javascript}/tags.scm).
-ceiling	304
+# 304 -> 303 (#1126): the sibling-implementation base reader (ingest_relations.h emitCapturedImplBase) serves Rust and Swift, so its
+#   `lang == Lang::Rust` assertion went. Measured with the head binary by langidentitycheck (303).
+ceiling	303
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h

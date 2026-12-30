@@ -19,6 +19,7 @@
 
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/cxxflags.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 FIX="$ROOT/test/queryfix"
@@ -222,6 +223,29 @@ out="$( "$BIN" "$EDITFIX" --callers=DoesNotExist --no-cache 2>&1 1>/dev/null )"
 printf '%s' "$out" | grep -qF "did you mean" \
     && no "M9 --callers=DoesNotExist: the read verb fabricated a candidate too" \
     || ok "M9 --callers=DoesNotExist: no candidate — the same answer the edit verbs now give"
+
+OBJ="$(dirname "$BIN")/CMakeFiles/ripwire.dir"
+if [ ! -f "$OBJ/flags.make" ] || [ ! -f "$OBJ/link.txt" ]; then
+    no "(U) missing CMake flags or link command under $OBJ: the unit arm needs a Unix Makefiles build"
+elif ! cxxflags_load "$OBJ/flags.make"; then
+    no "(U) cannot parse $OBJ/flags.make without executing it"
+else
+    CXX="$( awk 'NR==1{ print $1; exit }' "$OBJ/link.txt" )"
+    [ -n "$CXX" ] && command -v "$CXX" >/dev/null 2>&1 || CXX="$( command -v c++ || command -v clang++ )"
+    diag="$OBJ/src/infra/diagnostics.cpp.o"
+    [ -f "$diag" ] || diag=''
+    if "$CXX" "${CXX_FLAGS[@]}" "${CXX_DEFINES[@]}" -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG -D_GLIBCXX_ASSERTIONS \
+         "${CXX_INCLUDES[@]}" -I"$ROOT/src" "$ROOT/test/didyoumean_unit.cpp" ${diag:+"$diag"} -o "$TMP/didyoumean_unit" >"$TMP/u_build.log" 2>&1; then
+        "$TMP/didyoumean_unit" >"$TMP/u_run.log" 2>&1
+        urc=$?
+        n="$( grep -c '^  PASS  ' "$TMP/u_run.log" )"
+        { [ "$urc" = 0 ] && [ "$n" -ge 7 ]; } \
+            && ok "(U) didyoumean_unit: $n case(s) hold" \
+            || no "(U) didyoumean_unit rc=$urc, $n case(s) passed: $(grep -m6 -E 'FAIL|assert|Assertion|out of bounds' "$TMP/u_run.log")"
+    else
+        no "(U) didyoumean_unit does not compile: $(grep -m6 'error' "$TMP/u_build.log")"
+    fi
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

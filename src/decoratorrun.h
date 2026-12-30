@@ -601,7 +601,7 @@ inline DecoratorForm docAttributeForm( Lang lang ) noexcept
 }
 
 // The start of the line holding byte `at` (0 on the first line).
-inline std::size_t lineStartAt( const std::string& src, std::size_t at ) noexcept
+inline std::size_t lineStartAt( std::string_view src, std::size_t at ) noexcept
 {
     std::size_t ls = at < src.size() ? at : src.size();
     while( ls > 0 && src[ ls - 1 ] != '\n' )

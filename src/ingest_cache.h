@@ -434,10 +434,35 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 474;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 476;          // bump on any grammar/.scm/extraction change
+                                                      // 476 = 2026-12-30, #1168 merged with main 24b294065: combines Kotlin base captures (474)
+                                                      //   with Swift extension conformance and the query-depth fix (472). Reject both parents
+                                                      //   caches; no record format change (kCacheVersion 66).
                                                       // 474 = 2026-12-29, #1122 (above the open PRs' 470/472; rich file tag 475): Kotlin class,
                                                       //   object and named companion bases use @reference.base captures; function-type return
                                                       //   types no longer create false base relations. kCacheVersion unchanged (66).
+                                                      // 472 = 2026-12-27, audit F8, vendored tree_sitter/002 (PLACEHOLDER above main's 470 (#1164, the Swift
+                                                      //   train); the landing renumbers; rich file tag 473): the query engine's
+                                                      //   start depth is 32-bit, so a file whose tree nests past 65 535 visible levels now keeps the calls
+                                                      //   below that depth. A cache written by 470 holds such a file as a WHOLE record with those calls
+                                                      //   missing, which a warm run would serve, so this bump is required by the patch itself. Also: the
+                                                      //   re-vendor fallback (treeDeeperThan) rows such a file extract-partial. kCacheVersion unchanged (66).
+                                                      // 470 = 2026-12-28, #1126 train, #1164 CodeRabbit round (PLACEHOLDER above main's 464 (#1145) and the open branches'
+                                                      //   464/465; the landing renumbers): no record format moves. A Swift type local to a closure records scope
+                                                      //   "{closure}"; an unindented nested type keeps its errored owner unless a `}` line closed that owner above it;
+                                                      //   a bodyless type that took an enclosing declaration's span mints no inherit reference from its clauses.
+                                                      // 469 = 2026-12-28, #1126 train, #1164 review fix round (PLACEHOLDER above main's 464 (#1145) and the open branches'
+                                                      //   464/465; the landing renumbers; one blob family since 56, so no rich tag is derived): no record format
+                                                      //   moves. The bump only keeps a cache written by an earlier 468 binary of this train (whose Swift records
+                                                      //   and answers differ from this one's) from being served: same number, no error, no warning (review j).
+                                                      // 468 = 2026-12-28, #1126, @pfalor (PLACEHOLDER above main's 464 (#1145) and the open branches' 464/465; the PR's 460;
+                                                      //   the landing renumbers; rich file tag 469): a Swift `extension Type: Protocol` records an inherit reference
+                                                      //   (queries/swift/tags.scm @reference.base with @implementor), so an implementor list and --uses gain its rows
+                                                      //   (test/chacheck.sh section 12). Rust's references are byte-identical. kCacheVersion unchanged (66). Caches
+                                                      //   written by 464 hold no such reference. Same number, same train (#1153 review, lane SWIFT-NEST):
+                                                      //   a nested Swift type records its immediate owner in Symbol::scope (DefScopeWalker::SwiftTypes) and
+                                                      //   a qualified extended type its written path in memberVia; no record format moves (both fields were
+                                                      //   already cached), and no 468 cache exists outside this train's own runs.
                                                       // 464 = 2026-12-28, lane ATOMIC-EDGE (#1117; PLACEHOLDER above main's 463 (train #1120), the landing renumbers;
                                                       //   rich file tag 465): a C++ member written as a std class template of externalnames.h
                                                       //   kCppStdReceiverTypes that is neither a smart pointer nor an element container

@@ -1614,7 +1614,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
 // and signature). Name-based, like every call edge here, and conservative in both directions it can be: a name with one
 // marked and one unmarked definition is skipped (the call cannot be bound to either), and a caller that is itself
 // marked is skipped (a deprecated function keeping its deprecated helpers is not a new cost). A count that rose inside
-// a symbol the change rewrote is the row (appendPerfShapeRows); `deprecatedCallees` names what the caller calls NOW.
+// a symbol the change rewrote is the row (perfshape_kind::judge, qdkind_perfshape.h); `deprecatedCallees` names what the caller calls NOW.
 // Reads every file that holds a function or method once; an unreadable file's definitions count as unmarked, so
 // their names are skipped — the result is a floor, never a total.
 struct PerfShapeCounts
@@ -3960,8 +3960,13 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
 constexpr std::uint32_t kIngestCacheVersionMirror   = 66;   // MUST equal ingest.cpp's kCacheVersion (gated); 66 = lane ruby-example-group-self (RubyGroupSelf, RubyGroupMixin, RubyBlockTaker; a placeholder), 65 = noise tiers (FileHealth copyrightHolder), 64 = train 072b (leaner-blob compact row codec + minified-lex FileHealth minifiedLineBytes + minified-neutral pruned-def statistics family + py-receivers Python ReturnType / CallResult / RecvCall / PyOverloadStub rows), 60 = lane qd-debug-leftover (construct-hit debug-print tag), 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
-constexpr std::uint32_t kIngestParserVerMirror    = 474;  // MUST equal ingest.cpp's kParserVer   (gated)
+constexpr std::uint32_t kIngestParserVerMirror    = 476;  // MUST equal ingest.cpp's kParserVer   (gated)
+                                                          // 476 = 2026-12-30, #1168 merge: Kotlin base captures (474) plus main 24b294065 (472); reject both parents caches.
                                                           // 474 = 2026-12-29, #1122 (rich 475): Kotlin base captures exclude function-type return types.
+                                                          // 472 = 2026-12-27, audit F8 tree_sitter/002 (placeholder, rich 473): calls past tree depth 65 535 are captured.
+                                                          // 470 = 2026-12-28, #1126 train after the #1164 CodeRabbit review (placeholder): Swift closure-local / recovery-nested type scopes and adopted-span inherit references move.
+                                                          // 469 = 2026-12-28, #1126 train after the #1164 review (placeholder above main's 464 (#1145) and the open branches' 464/465): no format change; no earlier 468 cache of this train is served.
+                                                          // 468 = 2026-12-28, #1126 (placeholder, rich 469; the PR's 460): Swift `extension Type: Protocol` is an inherit reference; a nested Swift type's owner and the extended type's written path ride it too.
                                                           // 464 = 2026-12-28, lane ATOMIC-EDGE #1117 (placeholder above main's 463, train #1120; rich 465): C++ std-template member fields record their std type.
                                                           // 463 = 2026-12-28, community train 1227's one landing number (rich 464; first landed as 460 on f5c5bb7bc): #1111 Dart import / export URIs
                                                           //   are @import.path captures; #1090 the steering walk reads Swift; #1087 TS/JS class bases are @reference.base captures.
@@ -9596,6 +9601,16 @@ inline Facts& factsOf( Facts* shared, Facts& own, const IngestResult& ing, const
     return facts;
 }
 
+namespace perfshape_kind
+{
+inline void record( const IngestResult& ing, std::string_view root, Facts& facts, Snapshot& part );   // defined in qdkind_perfshape.h (a section below Origin)
+}
+namespace defectshape_kind
+{
+inline void record( const IngestResult& ing, const std::vector<char>* fileInBaseline, const std::vector<std::string>* macroOverride, Facts& facts,
+                    Snapshot& part );   // defined in qdkind_defectshape.h (a section below Origin)
+}
+
 // The snapshot's whole-file passes, each only for the kinds it feeds (see computeSnapshot): clone groups, construct
 // counts, defect sites, body hashes. `facts`: the caller's, shared when the delta side reads the same ingest.
 inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, const KindScope& scope,
@@ -9622,16 +9637,11 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     }
     if( kindSelected( scope.kinds, "perf-shape" ) )
     {
-        snap.perfShapeBySym = facts.perfShape( ing, root ).packed;   // a copy: a shared value is read again by the delta
+        perfshape_kind::record( ing, root, facts, snap );   // qdkind_perfshape.h
     }
-    // the defect-shape baseline: every offending site (a sorted multiset of anchor + site identity) and each
-    // scanned file's presence record. Filtered to the baseline files inside defectSitesOf (IDENTITY BASIS).
     if( kindSelected( scope.kinds, "defect-shape" ) )
     {
-        std::vector<DefectSiteAt>        ownSites;
-        const std::vector<DefectSiteAt>& sites = facts.defects( ing, fileInBaseline, scope.macroOverride, ownSites, nullptr );
-        snap.defectSites.resize( sites.size() );
-        std::ranges::transform( sites, snap.defectSites.begin(), &DefectSiteAt::key );
+        defectshape_kind::record( ing, fileInBaseline, scope.macroOverride, facts, snap );   // qdkind_defectshape.h
     }
     // the super-linear baseline: every site of order N^2 or more, keyed like a defect site (anchor + identity)
     if( kindSelected( scope.kinds, "super-linear" ) )
@@ -9645,7 +9655,7 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
     // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy), both clone kinds read
     // each overload's own body (v47 bodySetBySym: a new overload beside an existing name is new code), and so does perf-shape
-    // (appendPerfShapeRows: a count that rose around an untouched body makes no row), and defect-shape (appendDefectShapeRows:
+    // (perfshape_kind::judge: a count that rose around an untouched body makes no row), and defect-shape (defectshape_kind::judge:
     // npos-wrap / unsigned-wrap gate in a function whose body changed; without the hashes an edited function read as untouched).
     if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" )
         || kindSelected( scope.kinds, "perf-shape" ) || kindSelected( scope.kinds, "defect-shape" ) )
@@ -14883,17 +14893,9 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const Graph& g
     }
 }
 
-// ── perf-shape (the sixteenth kind) ──────────────────────────────────────────────────────────────────────────
-// A HINT, never a gate and never a verdict: one row per (symbol, rule) whose packed count ROSE against the baseline
-// inside a symbol this change wrote — a new symbol, or one whose body hash moved. The body test is what keeps a
-// marker added to the CALLEE from flagging every untouched caller: their counts rise too, and none of them changed.
-// A baseline with no body hashes cannot answer "touched", so an existing symbol then makes no row (a floor).
-// A row in a symbol that existed is sev="minor" (so it does not gate); in a new one it is origin="new-symbol".
-// why= lists the deprecated names the symbol calls now (the baseline keeps counts, not names, so the list is the
-// current set, of which now-was are new).
-// `facts`: the tree's facts; the body hashes are read (and gathered, once per ingest: QD-KINDS H7) only for a candidate row.
 // Did the definition under `key` (a qualityKey) change its raw body since the baseline? False when either side holds no body hash
-// for it (a key the baseline did not hold: ask Origin::existed about that one).
+// for it (a key the baseline did not hold: ask Origin::existed about that one). Read by perf-shape and defect-shape: a row only in a
+// symbol the change wrote.
 inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts& facts, std::uint64_t key )
 {
     const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBodyHash = facts.bodyHash( ing );
@@ -14902,234 +14904,17 @@ inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts&
     return nb != nowBodyHash.end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
 }
 
-inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, const PerfShapeCounts& now,
-                                 Facts& facts )
-{
-    if( now.packed.empty() )
-    {
-        return;
-    }
-    const Snapshot&                   base      = origin.base();
-    const std::vector<std::uint64_t>& keyByNode = origin.keys();
-    const auto rewrote = [ & ]( std::uint64_t key ) { return bodyRewritten( ing, base, facts, key ); };
-    ScratchMap<std::uint8_t> seen( ing.symbols.size() );
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i >= g.canonId.size() || g.canonId[i].empty() || i >= keyByNode.size() )
-        {
-            continue;
-        }
-        const std::uint64_t key   = keyByNode[i];
-        const auto          nowIt = now.packed.find( key );
-        if( nowIt == now.packed.end() || !insertScratchSeen( seen, key ) )
-        {
-            continue;
-        }
-        const auto          wasIt     = base.perfShapeBySym.find( key );
-        const std::uint32_t wasPacked = wasIt == base.perfShapeBySym.end() ? 0u : wasIt->second;
-        for( std::size_t ruleIndex = 0; ruleIndex < perfshape::kPerfRuleNames.size(); ++ruleIndex )
-        {
-            const std::uint32_t wasCount = perfshape::perfRuleCount( wasPacked, ruleIndex );
-            const std::uint32_t nowCount = perfshape::perfRuleCount( nowIt->second, ruleIndex );
-            if( nowCount <= wasCount )
-            {
-                continue;
-            }
-            const bool existed = origin.existed( key );
-            if( existed && !rewrote( key ) )
-            {
-                continue;   // the count rose around an untouched body: the callee was marked, this symbol did not change
-            }
-            Regression row{ "perf-shape", g.canonId[i], wasCount, nowCount, key, existed, std::string( perfshape::kPerfRuleNames[ruleIndex] ), !existed };
-            const auto lo = rw::sortutil::lowerBound( now.deprecatedCallees.begin(), now.deprecatedCallees.end(), key, std::less<>(),
-                                                      []( const std::pair<std::uint64_t, std::string>& e ) { return e.first; } );
-            for( auto it = lo; it != now.deprecatedCallees.end() && it->first == key; ++it )
-            {
-                row.why += ( row.why.empty() ? "" : " " ) + it->second;
-            }
-            regs.push_back( std::move( row ) );
-            origin.stamp( regs, i );
-        }
-    }
-}
+}   // namespace quality
+}   // namespace rw - closed so the kind sections below Origin reopen it at global scope, as qdkind_coupling.h does above (these
+    // judge through Origin, declared above)
 
-// ── defect-shape (the twelfth kind) ───────────────────────────────────────────────────────────────────
-// A site is NEW when its identity (facet + normalized text) occurs more often in the current tree than in
-// the baseline, REPO-WIDE: an untouched, moved or renamed defect is not new, an edited one is, and a swap
-// (one site fixed and another added in the same definition) still is. The excess of each identity is
-// credited to the anchors that hold more copies of it now than at the baseline, in anchor-key order
-// (deterministic). An anchor credited with a new site of a facet gets ONE row for that facet; was= and now=
-// count the anchor's sites of that facet on each side. format-arity gates on ANY origin — a placeholder /
-// argument mismatch is a defect, not debt; npos-wrap and unsigned-wrap gate only on a row anchored in a CHANGED function (one the
-// baseline did not hold, or whose raw body differs from the baseline's: bodyRewritten), so an existing site the change did not
-// touch never gates, whatever made it read as new; the other facets are report-only: sev="minor" by facet, not by size. A file the baseline could not read judges none of its sites.
-// Called from computeDelta with its Origin (the healed floor, the existed oracle and the locator).
-inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, std::string_view root,
-                                   Facts& facts, const std::vector<std::string>* macroOverride, std::uint32_t& shellCut )
+#include "qdkind_perfshape.h"     // the perf-shape kind: record, judge, its legend
+#include "qdkind_defectshape.h"   // the defect-shape kind: record, judge, its row legends
+
+namespace rw
 {
-    PROFILE_SCOPE_DESCRIBE( "qd delta: appendDefectShapeRows" );
-    const Snapshot&                  base     = origin.base();
-    std::vector<DefectSiteAt>        ownSites;
-    const std::vector<DefectSiteAt>& nowSites = facts.defects( ing, nullptr, macroOverride, ownSites, &shellCut );   // QD-PASS-ONCE
-    const auto isRealSite = []( std::uint64_t v ) { return v != kDefectFilePresent && v != kDefectFileUnreadable; };
-    std::vector<std::uint64_t> baseVals, nowVals, baseUnreadable;
-    for( const DefectSiteKey& d : base.defectSites )
-    {
-        if( isRealSite( d.site ) )
-        {
-            baseVals.push_back( d.site );
-        }
-        else if( d.site == kDefectFileUnreadable )
-        {
-            baseUnreadable.push_back( d.anchor );
-        }
-    }
-    for( const DefectSiteAt& d : nowSites )
-    {
-        if( isRealSite( d.key.site ) )
-        {
-            nowVals.push_back( d.key.site );
-        }
-    }
-    std::sort( baseVals.begin(), baseVals.end() );
-    std::sort( nowVals.begin(), nowVals.end() );
-    std::sort( baseUnreadable.begin(), baseUnreadable.end() );
-    const auto countOf = []( const std::vector<std::uint64_t>& v, std::uint64_t x )
-    {
-        const auto r = rw::sortutil::equalRange( v.begin(), v.end(), x );
-        return static_cast<std::uint32_t>( r.second - r.first );
-    };
-    // the repo-wide excess still to credit, per identity
-    std::vector<std::pair<std::uint64_t, std::uint32_t>> excess;
-    for( std::size_t k = 0; k < nowVals.size(); )
-    {
-        const std::uint64_t v  = nowVals[k];
-        const std::uint32_t nN = countOf( nowVals, v );
-        const std::uint32_t nB = countOf( baseVals, v );
-        if( nN > nB )
-        {
-            excess.push_back( { v, nN - nB } );
-        }
-        k += nN;
-    }
-    const auto baseAnchorCount = [ & ]( std::uint64_t anchor, std::uint64_t site )
-    {
-        const auto r = rw::sortutil::equalRange( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ anchor, site } );
-        return static_cast<std::uint32_t>( r.second - r.first );
-    };
-    const auto facetCount = []( const auto& sites, std::uint64_t anchor, defectshape::Facet f, auto keyOf )
-    {
-        std::uint32_t n = 0;
-        for( const auto& s : sites )
-        {
-            const DefectSiteKey& k = keyOf( s );
-            n += ( k.anchor == anchor && k.site != kDefectFilePresent && k.site != kDefectFileUnreadable && defectFacetOf( k.site ) == f ) ? 1u : 0u;
-        }
-        return n;
-    };
-    struct Credited
-    {
-        std::uint64_t      anchor = 0;
-        defectshape::Facet facet  = defectshape::Facet::FormatArity;
-        const DefectSiteAt* first = nullptr;
-    };
-    // ── ROW 8 of the super-linear audit (2026-11-28) ──────────────────────────────────────────────────
-    // `credited` is the ORDERED TRUTH and stays a vector: the row loop below reads it in insertion order,
-    // and the probe DEREFERENCES what it finds (`seen->first = &at`, the row's earliest new site). So the
-    // hash structure is a pure membership SIDE-TABLE over it — anchor -> the indexes of that anchor's
-    // entries — never a replacement for it. Swapping the container out from under an ordered consumer is
-    // the mistake the sibling lane's row 3556 recorded; this does not.
-    // The probe was a linear find_if over a GROWING vector, so a tree with N distinct new (anchor, facet)
-    // rows paid N^2/2 compares: 4,000 new sites measured 7,998,000, and 16,000 measured 127,992,000.
-    // Exactness: the key is the anchor ITSELF (an exact 64-bit compare inside the bucket, not a hash
-    // match), and the facet is compared exactly against each candidate entry. A list holds at most one
-    // entry per facet, so it is bounded by the facet count, not by the tree.
-    std::vector<Credited>                                 credited;
-    HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 4>> creditedAt;
-    const auto creditedIndexOf = [ & ]( std::uint64_t anchor, defectshape::Facet f ) -> std::uint32_t
-    {
-        const auto at = creditedAt.find( anchor );
-        if( at == creditedAt.end() )
-        {
-            return UINT32_MAX;
-        }
-        for( const std::uint32_t idx : at->second )
-        {
-            qscanAdd( qualityScanCounters().defectCreditCmp );   // row 8's instrument: one credited entry compared
-            if( credited[ idx ].facet == f )
-            {
-                return idx;
-            }
-        }
-        return UINT32_MAX;
-    };
-    for( std::size_t k = 0; k < nowSites.size(); )
-    {
-        const DefectSiteKey key = nowSites[k].key;
-        std::size_t         e   = k;
-        while( e < nowSites.size() && nowSites[e].key == key )
-        {
-            ++e;
-        }
-        const std::uint32_t headA = static_cast<std::uint32_t>( e - k );
-        const DefectSiteAt& at    = nowSites[k];
-        k                         = e;
-        if( !isRealSite( key.site ) || at.fileId >= ing.files.size()
-            || rw::sortutil::binarySearch( baseUnreadable.begin(), baseUnreadable.end(), defectFileAnchor( relForHash( ing.files[ at.fileId ], root ) ) ) )
-        {
-            continue;
-        }
-        const std::uint32_t baseA = baseAnchorCount( key.anchor, key.site );
-        const auto ex = rw::sortutil::lowerBound( excess.begin(), excess.end(), std::pair<std::uint64_t, std::uint32_t>{ key.site, 0 } );
-        if( headA <= baseA || ex == excess.end() || ex->first != key.site || ex->second == 0 )
-        {
-            continue;
-        }
-        ex->second -= std::min( ex->second, headA - baseA );
-        const defectshape::Facet f    = defectFacetOf( key.site );
-        const std::uint32_t      seen = creditedIndexOf( key.anchor, f );
-        if( seen == UINT32_MAX )
-        {
-            creditedAt[ key.anchor ].push_back( static_cast<std::uint32_t>( credited.size() ) );
-            credited.push_back( { key.anchor, f, &at } );
-        }
-        else if( defectshape::facetNamesSite( f ) && at.line < credited[ seen ].first->line )
-        {
-            credited[ seen ].first = &at;   // the row names its earliest new site (p= is the site's line); key order is not line order
-        }
-    }
-    for( const Credited& c : credited )
-    {
-        const std::uint32_t was = facetCount( base.defectSites, c.anchor, c.facet, []( const DefectSiteKey& d RW_LIFETIMEBOUND ) -> const DefectSiteKey& { return d; } );
-        const std::uint32_t now = facetCount( nowSites, c.anchor, c.facet, []( const DefectSiteAt& d RW_LIFETIMEBOUND ) -> const DefectSiteKey& { return d.key; } );
-        const NodeId        owner = c.first->owner;
-        const std::string   rel( relForHash( ing.files[ c.first->fileId ], root ) );
-        const bool          isNew = ( owner != kNoNode )
-                                      ? !origin.existed( c.anchor )
-                                      : !rw::sortutil::binarySearch( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ c.anchor, kDefectFilePresent } );
-        const std::string   sym = ( owner != kNoNode && owner < g.canonId.size() && !g.canonId[owner].empty() ) ? g.canonId[owner] : rel;
-        const std::uint64_t rowKey = defectRowKey( c.anchor, c.facet, defectSiteValsOf( nowSites, c.anchor, c.facet, []( const DefectSiteAt& d RW_LIFETIMEBOUND ) -> const DefectSiteKey& { return d.key; } ) );
-        // npos-wrap / unsigned-wrap: gating only in a CHANGED function — one the baseline did not hold, or whose body the change edited
-        const bool inChangedFn = owner != kNoNode && ( isNew || bodyRewritten( ing, base, facts, c.anchor ) );
-        const bool gates       = defectshape::facetGatesOnAnyOrigin( c.facet ) || ( defectshape::facetGatesInChangedFunction( c.facet ) && inChangedFn );
-        regs.push_back( { "defect-shape", sym, was, now, rowKey, !gates, std::string( defectshape::facetName( c.facet ) ), isNew } );
-        // unchecked-status and unhandled-arm name their SITE, not the definition: p= is the first new site's line, and
-        // call= the call whose status is dropped / why= what the classifier leaves out, so the row reads without opening
-        // the body (a 300-line function holds many calls and switches)
-        const bool atSite = defectshape::facetNamesSite( c.facet );
-        if( owner != kNoNode && !atSite )
-        {
-            origin.stamp( regs, owner );
-        }
-        else
-        {
-            regs.back().path = rel;
-            regs.back().line = c.first->line;
-        }
-        regs.back().call = atSite ? std::string( c.first->call ) : std::string();
-        regs.back().why  = c.first->why;
-    }
-}
+namespace quality
+{
 
 // The super-linear kind's delta pass: per anchor, a site the baseline anchor does not hold as often (and the tree does not
 // hold as often either: a site that moved between definitions is not new) makes ONE row, naming the highest-order new site
@@ -16829,9 +16614,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
         }
     }
 
-    if( kindSelected( scope.kinds, "defect-shape" ) )
+    if( kindSelected( scope.kinds, defectshape_kind::kName ) )
     {
-        appendDefectShapeRows( regs, ing, g, origin, root, facts, scope.macroOverride, notes.shellCut );   // the twelfth kind (see its doc)
+        defectshape_kind::judge( ing, g, origin, root, facts, scope.macroOverride, notes.shellCut, regs );   // the twelfth kind (qdkind_defectshape.h)
     }
     if( kindSelected( scope.kinds, coupling_kind::kName ) )
     {
@@ -16841,9 +16626,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     {
         appendSuperLinearRows( regs, ing, g, origin, root );   // the fifteenth kind (see its doc)
     }
-    if( kindSelected( scope.kinds, "perf-shape" ) )
+    if( kindSelected( scope.kinds, perfshape_kind::kName ) )
     {
-        appendPerfShapeRows( regs, ing, g, origin, facts.perfShape( ing, root ), facts );   // the sixteenth kind (see its doc)
+        perfshape_kind::judge( ing, g, origin, root, facts, regs );   // the sixteenth kind (qdkind_perfshape.h)
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {

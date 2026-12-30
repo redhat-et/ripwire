@@ -39,6 +39,61 @@ OUT="$( "$BIN" wrap "$AGENT" --force 2>&1 )" \
     && ok "\`ripwire wrap $AGENT\` exits 0" \
     || no "\`ripwire wrap $AGENT\` failed: $( printf '%s' "$OUT" | head -1 )"
 
+# These clients share the command/args form. Only execute the expected ripwire command.
+case "$AGENT" in
+    zed) KEY=context_servers ;;
+    cursor|windsurf|gemini) KEY=mcpServers ;;
+    *) KEY="" ;;
+esac
+if [ -n "$KEY" ]; then
+    if CHECK="$( python3 - "$KEY" "$BIN" "$OUT" 2>&1 <<'PY'
+import json, os, re, shutil, subprocess, sys
+
+sys.tracebacklimit = 0
+key, binary, recipe = sys.argv[1:]
+
+def require(condition, message):
+    if not condition:
+        sys.exit(message)
+
+start = recipe.find("\n{\n")
+require(start >= 0, "missing JSON stanza")
+config, _ = json.JSONDecoder().raw_decode(recipe[start + 1:])
+server = config[key]["ripwire"]
+command = server["command"]
+require(server["args"] == ["--mcp"], "expected args [--mcp]")
+require(command == "ripwire" or os.path.isabs(command), "expected ripwire or an absolute path")
+resolved = shutil.which(command)
+require(resolved and os.path.samefile(resolved, binary), "command missing, not executable or resolves to another binary")
+if command == "ripwire":
+    print("minimal PATH (/usr/bin:/bin): " + (shutil.which(command, path="/usr/bin:/bin") or "not found"), end=". ", flush=True)
+
+requests = [
+    dict(id=1, method="initialize", params=dict(protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="verify", version="1"))),
+    dict(method="notifications/initialized"),
+    dict(id=2, method="tools/list"),
+]
+wire = "".join(json.dumps(dict(jsonrpc="2.0", **r)) + "\n" for r in requests)
+proc = subprocess.run([resolved, *server["args"]], input=wire, text=True, stdout=subprocess.PIPE, check=True, timeout=20)
+init, listing = map(json.loads, proc.stdout.splitlines())
+require(init["id"] == 1 and init["result"]["serverInfo"]["name"] == "ripwire", "initialize failed")
+tools = listing["result"]["tools"]
+count = re.search(r"\((\d+) total\)", recipe)
+require(listing["id"] == 2 and tools and count and len(tools) == int(count[1]), "tools/list count differs from recipe or empty")
+names = {t["name"] for t in tools if t["name"]}
+require(len(names) == len(tools), "missing or duplicate tool names")
+groups = re.findall(r"^#   (?:read|flagship reflex|edit): +(.+)$", recipe, re.MULTILINE)
+advertised = [name.strip() for group in groups for name in group.split(",")]
+require(len(advertised) == len(tools) and set(advertised) == names, "tools/list names differ from recipe")
+print(f"{key} JSON, executable, initialize and tools/list ({len(tools)} tools)")
+PY
+    )"; then
+        ok "$CHECK"
+    else
+        no "MCP verification: $CHECK"
+    fi
+fi
+
 FLAG="$( printf '%s' "$OUT" | grep -oE 'install\.sh( --[a-z-]+)?' | head -1 | sed 's/install\.sh *//' )"
 DEST="$( printf '%s' "$OUT" | sed -n 's/.*# deploy to \(.*\) (drift-gated).*/\1/p' | head -1 )"
 
@@ -80,6 +135,19 @@ CAVEAT="$( printf '%s' "$OUT" | sed -n 's/^# NOTE: \(.*\)/\1/p' | grep -v 'PATH'
 
 echo
 echo "== phase 2 — ONLY YOU CAN DO THIS. Nothing above proves the agent behaves. =="
+if [ -n "$KEY" ]; then
+    cat <<EOF
+  1. Run \`ripwire wrap $AGENT\`. Merge ripwire under $KEY in the named file. Keep existing servers.
+     Paste the rules block into the named project file. Start a fresh thread in the repo.
+  2. Ask "What does ripwire do, and when should you reach for it instead of grep?"
+  3. Ask "Use ripwire to find where this repo parses command-line flags, then read the top hit."
+     PASS if the agent explains the rules, lists the advertised tools and shows a ripwire MCP
+     call with a result it uses.
+  4. Check bare and absolute commands from both shell and desktop.
+EOF
+    STEP4="MCP works with bare and absolute commands (record each launch method)"
+else
+    STEP4="MCP alternative works (or: n/a, no MCP form for this agent)"
 cat <<EOF
   1. Wire it up:  run the commands \`ripwire wrap $AGENT\` printed, in a real repo.
   2. Start $AGENT there and paste this, VERBATIM:
@@ -99,6 +167,7 @@ cat <<EOF
 
   4. If the recipe offered an MCP alternative, register that instead and repeat step 3.
 EOF
+fi
 
 echo
 echo "== paste this into the PR =="
@@ -106,7 +175,7 @@ cat <<EOF
 
 <details><summary><b>verify-agent-integration.sh $AGENT</b> — $( uname -s ) $( uname -m )</summary>
 
-\`ripwire $( "$BIN" --version 2>/dev/null | head -1 )\` · agent version: <!-- paste \`$AGENT --version\` -->
+\`$( "$BIN" --version 2>/dev/null | head -1 )\` · agent version: <!-- paste \`$AGENT --version\` -->
 
 **Phase 1 (automated): $pass passed, $failn failed**
 $RESULTS
@@ -114,7 +183,7 @@ $RESULTS
 **Phase 2 (by hand):**
 - [ ] step 2 — the agent knows what ripwire is without being told
 - [ ] step 3 — the agent actually invokes it on a real task
-- [ ] step 4 — MCP alternative works (or: n/a, no MCP form for this agent)
+- [ ] step 4 — $STEP4
 
 Notes:
 </details>

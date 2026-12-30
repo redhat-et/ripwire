@@ -134,10 +134,21 @@ is left untouched, with a one-line note, and is never counted as installed. A co
 your own copy under a different name. openclaw reads `~/.agents/skills` only while its state directory is
 the default `~/.openclaw`. Add `--contributor` to also activate the skill for building ripwire itself.
 
-On Windows (the release zip), run the installer in the unzipped folder from a Git Bash window, or from PowerShell by
-Git Bash's full path:
-`& "C:\Program Files\Git\bin\bash.exe" skills/install.sh`. A bare `bash` there is often WSL's
-(`C:\Windows\System32\bash.exe`), which installs into the WSL home, where Windows agents never look.
+On Windows, verify the zip as shown in the [Windows instructions](README.md#windows). Open PowerShell
+in the extracted folder and review `skills\install.ps1`. If your browser marked the script as downloaded,
+[unblock that file](https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/unblock-file)
+with `Unblock-File -LiteralPath .\skills\install.ps1`. Then run this in Windows PowerShell 5.1:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\skills\install.ps1
+```
+
+The policy applies to this process only. For PowerShell 7, use `pwsh` in place of `powershell.exe`.
+Append `-Codex` for `~\.agents\skills` instead of `~\.claude\skills`. The PowerShell installer skips
+the Claude locator subagent and the workflow hook.
+
+For Git Bash or a release without `install.ps1`, run `& "C:\Program Files\Git\bin\bash.exe" skills/install.sh`
+from PowerShell. The full path avoids a WSL `bash` that would install into the Linux home.
 
 ### Advisory hooks (optional)
 
@@ -155,7 +166,7 @@ sessions as a control arm by default, and those get no primer.
 ### MCP server (optional)
 
 The CLI is the cheaper interface; the MCP server is a second way in. `ripwire wrap <agent>` prints the exact
-configuration for `claude`, `codex`, `cursor`, `gemini`, `windsurf`, `opencode`, `hermes` or `openclaw`, plus
+configuration for `claude`, `codex`, `cursor`, `gemini`, `windsurf`, `zed`, `opencode`, `hermes` or `openclaw`, plus
 a short block to paste into that agent's rules file. For Claude Code, `ripwire wrap claude` prints:
 
 ```bash
@@ -165,6 +176,35 @@ claude mcp add ripwire -- ripwire --mcp --mcp-tools=no-edit
 `--mcp-tools=no-edit` leaves out the three edit twins (Claude Code edits through a ranged Read and its native
 Edit); `ripwire wrap claude --mcp-tools=full` keeps them, and a bare `claude mcp add ripwire -- ripwire --mcp`
 serves all 33 tools.
+
+#### Zed
+
+Run `ripwire wrap zed`. Zed's agent can use its terminal to run `ripwire . --for="<your task>"`
+without registering a server.
+Paste the rules block into the project's `AGENTS.md` unless a [higher-priority instruction file](https://zed.dev/docs/ai/instructions)
+exists. Zed reads only the first match, so use the first existing file in this order instead:
+`.rules`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `AGENT.md`.
+
+For an optional MCP server with a warm index across calls, open **zed: open settings file**
+(normally `~/.config/zed/settings.json` on macOS/Linux) and merge the printed `ripwire` entry
+into [`context_servers`](https://zed.dev/docs/ai/mcp).
+Keep any other servers. If Zed cannot find `ripwire`, use the executable's absolute path as `command`.
+
+```json
+{
+  "context_servers": {
+    "ripwire": { "command": "ripwire", "args": ["--mcp"] }
+  }
+}
+```
+
+In a new Zed Agent thread, ask it to use Ripwire's `for` tool on a task and check the tool result.
+
+On 2026-12-28, Zed 1.33.0 on macOS arm64 passed all 33 tools from ripwire 0.7.3-dev.7
+to a scripted local model endpoint. Zed exposed Ripwire's `grep` as `ripwire_grep` alongside its own
+`grep`. Zed ran `for` and returned a map with both the bare command on PATH and an absolute path
+after terminal and desktop launches. The endpoint received the project instructions and requested
+the call explicitly. This test did not measure whether a model would choose Ripwire on its own.
 
 ## Check and upgrade
 
@@ -189,11 +229,14 @@ rm -rf ~/.local/share/ripwire
 could not be (their `.ripwire-installed-copy` marker names the directory itself, the installer's own ownership rule),
 `ripwire-*` directories that hold no files at any depth (what a symlink that did not take leaves behind, which the
 installer also counts as its own), and its manifest. It never deletes another skill, or a `ripwire-*` directory that
-holds a file but not that marker, such as your own. A directory `find` cannot fully read is kept.
+holds a file but not that marker, such as your own. A directory `find` cannot fully read is kept, and so is any
+root given as a relative path, which the installer refuses.
 
 ```bash
 for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" "${AGENTS_HOME:-$HOME/.agents}/skills" \
-         "$HOME/.agents/skills" "${CODEX_HOME:-$HOME/.codex}/skills" "${HERMES_HOME:-$HOME/.hermes}/skills"; do
+         "$HOME/.agents/skills" "${CODEX_HOME:-$HOME/.codex}/skills" "${HERMES_HOME:-$HOME/.hermes}/skills" \
+         "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"; do
+  case "$d" in /*) ;; *) continue ;; esac   # a relative root: the installer refuses it, so nothing of its own is there
   [ -d "$d" ] || continue
   find "$d" -maxdepth 1 -name 'ripwire-*' -type l -delete
   find "$d" -mindepth 1 -maxdepth 1 -name 'ripwire-*' -type d -exec sh -c \
@@ -238,6 +281,7 @@ every session in control; `arm=treatment` spells out the default.
 
 - Claude Code: `claude mcp remove ripwire`.
 - Codex: delete the `[mcp_servers.ripwire]` table from `~/.codex/config.toml`.
+- Zed: remove only `ripwire` from `context_servers` in `~/.config/zed/settings.json`.
 - Cursor, Gemini CLI, Windsurf: delete the `"ripwire"` entry under `mcpServers` in `.cursor/mcp.json` or
   `~/.cursor/mcp.json`, `~/.gemini/settings.json`, or `~/.codeium/windsurf/mcp_config.json`.
 - opencode: delete `"ripwire"` under `"mcp"` in `opencode.json` or `~/.config/opencode/opencode.json`.

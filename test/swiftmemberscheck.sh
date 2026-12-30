@@ -196,6 +196,134 @@ echo "$REFS" | grep -q 'n="swiftCaller"' \
     && ok "F5: --callers=swiftFreeFunc reports swiftCaller" \
     || no "F5: --callers=swiftFreeFunc did not report swiftCaller: $REFS"
 
+# ════════════════════════════════════════════════════════════════════════════════════════════════════
+echo
+echo "=== F6: a bare use of a nested type inside its owner is not bound to a top-level namesake (#1164 review) ==="
+# ════════════════════════════════════════════════════════════════════════════════════════════════════
+# #1153 gives a nested Swift TYPE its owner in Symbol::scope (for `extension A.B: P`). Read as an ownerClass, that scope made the
+# implicit-receiver ladder prove a nested type only for a caller in the owner's class cone, and a top-level namesake always, so a
+# bare `Inner(...)` in Outer.Inner, in a sibling nested type, in a stored-property initializer and in `extension Outer` bound the
+# top-level Inner as one unhedged edge and Outer.Inner lost those callers (--impact still said stop="covered"). Swift scoping is
+# lexical: each of those sites means Outer.Inner. Red on 9fef7717e; green when a type's scope is no ownerClass (receiverevidence.h).
+# The arms read p= lines (the fixture's own line numbers) and a hedged row (prov="split" / via="name") is not a confident edge.
+mkdir -p "$TMP/f6"
+cat > "$TMP/f6/Outer.swift" <<'EOF'
+struct Outer {
+    struct Inner {
+        init(v: Int) {}
+        static func make() -> Inner {
+            return Inner(v: 0)
+        }
+    }
+    struct Sibling {
+        func siblingBuildsInner() {
+            _ = Inner(v: 1)
+        }
+    }
+    struct Cfg {
+        let held = Inner(v: 9)
+    }
+    func ownerBuildsInner() {
+        _ = Inner(v: 2)
+    }
+}
+EOF
+cat > "$TMP/f6/OuterExt.swift" <<'EOF'
+extension Outer {
+    func extBuildsInner() {
+        _ = Inner(v: 3)
+    }
+    struct Ext {
+        func extTypeBuildsInner() {
+            _ = Inner(v: 4)
+        }
+    }
+}
+EOF
+cat > "$TMP/f6/TopInner.swift" <<'EOF'
+struct Inner {
+    init(v: Int) {}
+}
+
+func freeBuildsTopInner() {
+    _ = Inner(v: 6)
+}
+EOF
+# a type declared INSIDE an extension (its scope is the extended type), used bare from that extension, from another extension of
+# the same type and from the type itself, beside a top-level namesake
+cat > "$TMP/f6/Host.swift" <<'EOF'
+struct Host {
+    func hostBuildsPart() {
+        _ = Part(k: 1)
+    }
+}
+extension Host {
+    struct Part {
+        init(k: Int) {}
+        static func mk() -> Part {
+            return Part(k: 0)
+        }
+    }
+    func extBuildsPart() {
+        _ = Part(k: 2)
+    }
+}
+EOF
+cat > "$TMP/f6/HostMore.swift" <<'EOF'
+extension Host {
+    func moreBuildsPart() {
+        _ = Part(k: 3)
+    }
+}
+EOF
+cat > "$TMP/f6/TopPart.swift" <<'EOF'
+struct Part {
+    init(k: Int) {}
+}
+
+func freeBuildsTopPart() {
+    _ = Part(k: 4)
+}
+EOF
+f6(){ "$BIN" "$TMP/f6" --no-cache "$1" 2>/dev/null >"$2" || no "F6: ripwire $1 exited non-zero"; }
+f6 --callers=Outer.swift:2    "$TMP/f6_inner"
+f6 --callers=TopInner.swift:1 "$TMP/f6_top"
+f6 --impact=Outer.swift:2     "$TMP/f6_impact"
+f6 --callers=Host.swift:7     "$TMP/f6_part"
+f6 --callers=TopPart.swift:1  "$TMP/f6_toppart"
+# rowAt FILE NAME P: the <s> row of NAME at p=P (empty when absent)
+rowAt(){ grep -o "<s [^>]*n=\"$2\" p=\"$3\"[^>]*>" "$1" | head -1; }
+# the nested type lists every bare use inside its owner (any provenance), counted so a fixture nobody read fails
+want_listed(){ local file="$1" what="$2"; shift 2; local seen=0 miss=""
+    while [ $# -ge 2 ]; do if [ -n "$( rowAt "$file" "$1" "$2" )" ]; then seen=$(( seen + 1 )); else miss="$miss $1@$2"; fi; shift 2; done
+    if [ -z "$miss" ] && [ "$seen" -gt 0 ]; then ok "F6: $what ($seen callers listed)"; else no "F6: $what: missing [$miss ] (listed $seen)"; fi; }
+# the top-level namesake never takes one of those uses as a confident row; a hedged split arm is allowed. The control row (a free
+# function's use of the top-level type) must be read, or the arm counted nothing.
+want_unclaimed(){ local file="$1" what="$2" ctlN="$3" ctlP="$4"; shift 4; local checked=0 bad="" row
+    [ -n "$( rowAt "$file" "$ctlN" "$ctlP" )" ] || { no "F6: $what: control $ctlN@$ctlP not listed (premise)"; return; }
+    while [ $# -ge 2 ]; do checked=$(( checked + 1 )); row=$( rowAt "$file" "$1" "$2" )
+        if [ -n "$row" ] && ! printf '%s' "$row" | grep -qE 'prov="split"|via="name"'; then bad="$bad $1@$2"; fi; shift 2; done
+    if [ -z "$bad" ] && [ "$checked" -gt 0 ]; then ok "F6: $what (checked $checked uses; control listed)"; else no "F6: $what: confident false rows [$bad ]"; fi; }
+INNER_USES="make Outer.swift:4 siblingBuildsInner Outer.swift:9 held Outer.swift:14 extBuildsInner OuterExt.swift:2 extTypeBuildsInner OuterExt.swift:6"
+# shellcheck disable=SC2086
+want_listed "$TMP/f6_inner" "--callers of Outer.Inner lists its uses from Outer.Inner.make, a sibling nested type, a stored-property initializer and extension Outer" $INNER_USES
+want_listed "$TMP/f6_inner" "--callers of Outer.Inner keeps its use directly in Outer" ownerBuildsInner Outer.swift:16
+# shellcheck disable=SC2086
+want_unclaimed "$TMP/f6_top" "--callers of the top-level Inner takes none of Outer's bare uses unhedged" freeBuildsTopInner TopInner.swift:5 $INNER_USES
+# --impact: stop="covered" claims every reaching file is listed; it may say so only when those callers are in it
+if grep -q 'stop="covered' "$TMP/f6_impact"; then
+    imiss=""; for n in make siblingBuildsInner held extBuildsInner extTypeBuildsInner; do grep -q "<s [^>]*n=\"$n\"" "$TMP/f6_impact" || imiss="$imiss $n"; done
+    grep -q '<rf p="OuterExt.swift"' "$TMP/f6_impact" || imiss="$imiss OuterExt.swift"
+    if [ -z "$imiss" ]; then ok "F6: --impact of Outer.Inner says stop=\"covered\" with every caller and OuterExt.swift listed"
+    else no "F6: --impact of Outer.Inner says stop=\"covered\" but misses [$imiss ]"; fi
+elif grep -q '<impact ' "$TMP/f6_impact"; then ok "F6: --impact of Outer.Inner makes no covered claim"
+else no "F6: --impact of Outer.Inner printed no <impact> element"; fi
+PART_USES="hostBuildsPart Host.swift:2 mk Host.swift:9 extBuildsPart Host.swift:13 moreBuildsPart HostMore.swift:2"
+# shellcheck disable=SC2086
+want_listed "$TMP/f6_part" "--callers of a type declared in extension Host lists its uses from Host, both extensions and its own static func" $PART_USES
+# shellcheck disable=SC2086
+want_unclaimed "$TMP/f6_toppart" "--callers of the top-level Part takes none of Host's bare uses unhedged" freeBuildsTopPart TopPart.swift:5 $PART_USES
+
 # ── determinism ─────────────────────────────────────────────────────────────────────────────────────
 echo
 "$BIN" "$TMP/f2" --no-cache > "$TMP/det_a" 2>/dev/null

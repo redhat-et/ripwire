@@ -330,6 +330,164 @@ NS=$( grep -c 'role="extends"' "$TMP/euses_bases" || true )
 [ "$RC" != 0 ] && grep -q "matched no indexed definition" "$TMP/euses_bases.err" && [ "$NS" = 0 ] && ok "JS base capture: extends bases[0] names nothing (main minted the array bases)" \
     || no "JS base capture: extends bases[0] minted $NS extends site(s) for bases, want 0 (exit $RC, want the no-definition error)"
 
+# ── 12) #1126: Swift `extension Type: Protocol` on the same @reference.base + @implementor path (test/chafix1126, names read by
+# hand). Red on main 972c96830: Bar listed B and S only and no extension had an extends site. The name of an extended type is
+# looked up like Rust's, except that its WRITTEN path must name it (LangFacts::implementorWrittenPath, #1153 review: a bare name only
+# a top-level type, `A.B` only a B declared in A, a leading module segment dropped only where it names a directory of the
+# candidate's path) and that on a tie LangFacts::
+# implementorTieNeedsSameFile takes the ONE candidate the extension's own file declares; otherwise nobody is listed and
+# implementors_floor="1" stays (Rust keeps its last-segment, lowest-id rule, section 10).
+FIX1126="$ROOT/test/chafix1126"
+s1126(){ "$BIN" "$FIX1126" --no-cache "$1" 2>/dev/null >"$2" || no "Swift extension conformance: ripwire $1 exited non-zero"; }
+implRows(){ grep -o '<impl n="[^"]*" p="[^"]*"' "$1" | sed 's/^<impl n="\([^"]*\)" p="\([^"]*\)"/\1@\2/' | sort | tr '\n' ' '; }
+for n in Bar Pair Other Boxed Outside Twinned Faraway Echoed; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
+wantImpl(){ local got; got=$( implRows "$TMP/slego_$1" ); grep -q "<iface n=\"$1\" " "$TMP/slego_$1" && [ "$got" = "$2" ] && ok "Swift extension conformance: $3" \
+    || no "Swift extension conformance: $1's implementors are [$got], want [$2] ($3)"; }
+wantSites(){ local got; got=$( extendsAt "$TMP/suses_$1" "$2" ); grep -q '<uses ' "$TMP/suses_$1" && [ "$got" = "$3" ] && ok "Swift extension conformance: $4" \
+    || no "Swift extension conformance: $1's extends sites in $2 are [$got], want [$3] ($4)"; }
+wantImpl Bar "B@a.swift:4 E@a.swift:6 S@a.swift:5 " "Bar lists E (extension E: Bar) beside B and S"
+wantSites Bar a.swift "4 5 7 " "the extension's extends site is a.swift:7"
+wantImpl Pair "Attributed@shapes.swift:13 Generic@shapes.swift:10 Inner@shapes.swift:7 Multi@shapes.swift:4 " "a list, a nested type, a conditional conformance and an @unchecked one"
+wantImpl Other "Multi@shapes.swift:4 " "the second protocol of a list; a where clause's constraint is no base"
+wantImpl Boxed "Multi@shapes.swift:4 " "a module-qualified protocol (Mod.Boxed) binds by its last segment"
+# decoys: a type the tree does not define keeps its site and lists nobody; a where clause, an empty extension, a member's
+# parameter type, an array-sugar extension and a suppressed `~Outside` have no extends site at all
+wantImpl Outside "" "an extension of a type not in the tree (String, Array) lists no implementor"
+wantSites Outside decoys.swift "3 4 " "only extension String (:3) and extension Array (:4) are extends sites of Outside"
+grep -q '<iface n="Outside" [^>]*implementors_floor="1"' "$TMP/slego_Outside" && ok "Swift extension conformance: the unlisted String / Array conformances are disclosed (implementors_floor)" \
+    || no "Swift extension conformance: Outside's row does not say implementors_floor=1"
+# two types named Twin: the one in the extension's own file is meant, never the lower id in one/
+wantImpl Twinned "Twin@two/Twin.swift:2 " "a tie goes to the type the extension's own file declares, not to the lowest id"
+# Twin from a third file: undecided, so neither is listed; Lone is the control. Right.Item beside Left.Item in one file is decided
+# by its written path (#1153 review): Right's Item (far/Far.swift:4), never Left's
+wantImpl Faraway "Item@far/Far.swift:4 Lone@one/Twin.swift:2 " "an undecided tie lists nobody (Twin from a third file); Right.Item is Right's, not Left's"
+wantSites Faraway far/Far.swift "2 5 6 " "an undecided tie keeps its extends site"
+grep -q '<iface n="Faraway" [^>]*implementors_floor="1"' "$TMP/slego_Faraway" && ok "Swift extension conformance: an undecided tie is disclosed (implementors_floor)" \
+    || no "Swift extension conformance: Faraway's row does not say implementors_floor=1"
+# an undecided tie keeps its floor even when a namesake is listed through another clause (CodeRabbit on #1153): one/Twin.swift's
+# own `extension Twin: Echoed` lists that Twin; echo/Echo.swift's bare `extension Twin: Echoed` names two Twins, neither in its file
+wantImpl Echoed "Twin@one/Twin.swift:1 " "a same-file tie is listed (one/Twin.swift), the undecided one in echo/ is not"
+grep -q '<iface n="Echoed" [^>]*implementors_floor="1"' "$TMP/slego_Echoed" && ok "Swift extension conformance: an undecided tie beside a listed namesake is disclosed (implementors_floor)" \
+    || no "Swift extension conformance: Echoed's row does not say implementors_floor=1 (the undecided echo/Echo.swift clause was read as bound by the listed namesake)"
+# The written path (#1153 review, LangFacts::implementorWrittenPath): a bare `extension Deep` means a TOP-LEVEL Deep, so
+# nest/Nest.swift's own nested Nest.Deep is not taken; the top-level Deep in one/Twin.swift is (this arm pinned the reverse as a known gap)
+s1126 --lego=Nested "$TMP/slego_Nested"
+[ "$( implRows "$TMP/slego_Nested" )" = "Deep@nest/Nest.swift:2 " ] && no "a bare extended name took the same file's nested Nest.Deep (the #1153 known gap is back)" \
+    || wantImpl Nested "Deep@one/Twin.swift:3 " "a bare extended name takes the top-level Deep, never the same file's nested Nest.Deep"
+for n in Wire Sided Fits Modded Three Binned Ghost; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
+wantFloor(){
+    if grep -q "<iface n=\"$1\" [^>]*implementors_floor=\"1\"" "$TMP/slego_$1"; then ok "Swift extension conformance: $2"
+    else no "Swift extension conformance: $1's row does not say implementors_floor=1 ($2)"; fi
+}
+# wrong-row shapes: each lists nobody (or the right type) and keeps its floor; the sites prove the clauses were read
+wantImpl Wire "Data@gap1/Packet.swift:2 " "only extension Packet.Data lists Packet.Data: a bare Data / Local takes no nested Data and no function-local Local"
+wantSites Wire gap1/Wire.swift "2 3 " "extension Data (:2) and extension Local (:3) keep their extends sites"
+wantFloor Wire "the bare Data / Local conformances stay disclosed beside the listed Packet.Data (it answers only for its own clause)"
+wantImpl Sided "Slot@qual2/East.swift:1 " "extension East.Slot in a file that declares West.Slot lists East's Slot"
+wantImpl Ghost "" "a path no in-tree type matches (Thing.Shelf) and a protocol (extension Modded) list nobody"
+wantSites Ghost path/Fit.swift "11 12 " "extension Thing.Shelf (:11) and extension Modded (:12) keep their extends sites"
+wantFloor Ghost "the unmatched Thing.Shelf / Modded clauses are disclosed"
+# positives: a nested type extended from another file beside a top-level namesake, a module-qualified top-level type beside a
+# nested namesake, three levels beside the same two levels under another owner, a type nested by an extension, and its bare namesake
+wantImpl Fits "Shelf@path/Rack.swift:2 " "extension Rack.Shelf (from path/Fit.swift) lists Rack's Shelf, not the top-level Shelf"
+# a dropped module segment must name a directory of the candidate's path (#1164 review): MyModule names none of path/Thing.swift's,
+# so MyModule.Thing is that module's own Thing, not the in-tree one (and never Rack.Thing): nobody, the floor, the site kept
+wantImpl Modded "" "extension MyModule.Thing lists neither the top-level Thing (MyModule is no directory of path/Thing.swift) nor Rack.Thing"
+wantSites Modded path/Fit.swift "7 " "extension MyModule.Thing keeps its extends site (:7)"
+wantFloor Modded "the MyModule.Thing conformance is disclosed"
+wantImpl Three "Gamma@path/Deep3.swift:3 " "extension Alpha.Beta.Gamma lists Alpha's Beta's Gamma, not Omega's"
+wantImpl Binned "Bin@path/RackExt.swift:2 Bin@path/RackExt.swift:4 " "extension Rack.Bin lists the Bin an extension of Rack declares; bare Bin the top-level one"
+# interface-file shapes (bodyless members, test/chafix1126/iface): extension Swift.Set takes no nested Placement.Set; and parse
+# recovery folds `extension Crate.Inner : Keyed` into the open `extension Box.Inner`, so Keyed is paired with the folded header's
+# own type (recoveredImplementorOf), never Box.Inner; the garbled header names no in-tree path here, so nobody + the floor
+for n in Settable Keyed; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
+wantImpl Settable "" "extension Swift.Set takes no nested Placement.Set"
+wantFloor Settable "the Swift.Set conformance is disclosed"
+# (the pinned grammar puts the recovered `extension Crate.Inner` user_type in an ERROR child of the declaration, before `: Keyed`;
+# the grammar admits no bare user_type child there outside an ERROR). Nor is it the `init` the
+# folded `public typealias T` spans: that bodyless typealias, inside the ERROR, took the open declaration's span by the declarator
+# climb, whose clause walk read `: Keyed` as its own (#1164 review; listed `init@iface/Keys.swift:8` on 931c15213 and on main)
+got=$( implRows "$TMP/slego_Keyed" ); sites=$( extendsAt "$TMP/suses_Keyed" iface/Keys.swift )
+[ -n "$sites" ] && [ -z "$got" ] && ok "Swift extension conformance: a conformance folded into extension Box.Inner by parse recovery lists nobody, neither Box.Inner nor a member beside it (sites: $sites)" \
+    || no "Swift extension conformance: Keyed lists [$got] (sites [$sites]), want nobody: Box.Inner (iface/Keys.swift:1) or a folded member took a folded conformance, or no site was read"
+wantFloor Keyed "the folded Keyed clause stays disclosed"
+# recovery nests the unindented, top-level `struct Fixed` in the open `extension Dims` (no ERROR above it): it stays top level,
+# so the bare `extension Fixed : Sizing` still lists it (iface/Dims.swift)
+s1126 --lego=Sizing "$TMP/slego_Sizing"
+wantImpl Sizing "Fixed@iface/Dims.swift:9 " "a top-level type parse recovery nested in the declaration before it keeps top level"
+
+# A MODULE qualifier (#1164 review): a leading segment that names no in-tree type is dropped only when it names a directory of the
+# candidate's path (LangFacts::writtenModule, Swift DirsOnly: a module directory, SwiftPM's Sources/<Module>/; verbatim case, `_`
+# for `-`). Otherwise `extension Swift.Result: P` beside an in-tree `enum Result` listed the in-tree Result with no floor: the
+# qualifier is written exactly when the bare name collides. Red on 9fef7717e for Swift.Result and Foundation.Data.
+M1164="$TMP/s1164"; mkdir -p "$M1164/Model" "$M1164/Sources/Kit" "$M1164/Sources/App" "$M1164/lower/kit"
+printf 'enum Result {\n    case ok\n}\nprotocol PShadowMod {}\nextension Swift.Result: PShadowMod {}\n' >"$M1164/Shadow.swift"
+printf 'struct Data {\n    let bytes: [UInt8]\n}\n' >"$M1164/Model/Data.swift"
+printf 'import Foundation\nprotocol PData {}\nextension Foundation.Data: PData {}\n' >"$M1164/Model/FoundationDataExt.swift"
+printf 'public struct Widget {}\n' >"$M1164/Sources/Kit/Widget.swift"
+printf 'protocol PKit {}\nextension Kit.Widget: PKit {}\n' >"$M1164/Sources/App/KitExt.swift"
+printf 'struct Gizmo {}\nprotocol PGizmo {}\nextension Kit.Gizmo: PGizmo {}\n' >"$M1164/Sources/App/Gizmo.swift"
+printf 'struct Bolt {}\n' >"$M1164/lower/kit/Bolt.swift"
+printf 'protocol PBolt {}\nextension Kit.Bolt: PBolt {}\n' >"$M1164/Sources/App/BoltExt.swift"
+# a type nested by `extension Host.Part` is Part's (the extension's LAST segment), so `extension Host.Part.Sub` lists it
+printf 'struct Host {}\nextension Host {\n    struct Part {}\n}\n' >"$M1164/Host.swift"
+printf 'extension Host.Part {\n    struct Sub {}\n}\nstruct Sub {}\nprotocol PDeepExt {}\nextension Host.Part.Sub: PDeepExt {}\n' >"$M1164/HostDeep.swift"
+for n in PShadowMod PData PKit PGizmo PBolt PDeepExt; do
+    "$BIN" "$M1164" --no-cache --lego=$n 2>/dev/null >"$TMP/slego_$n" || no "Swift module qualifier: ripwire --lego=$n exited non-zero"
+    "$BIN" "$M1164" --no-cache --uses=$n 2>/dev/null >"$TMP/suses_$n" || no "Swift module qualifier: ripwire --uses=$n exited non-zero"
+done
+wantImpl PShadowMod "" "extension Swift.Result lists no in-tree Result (Swift names no directory of Shadow.swift)"
+wantSites PShadowMod Shadow.swift "5 " "extension Swift.Result keeps its extends site (:5)"
+wantFloor PShadowMod "the Swift.Result conformance is disclosed"
+wantImpl PData "" "extension Foundation.Data lists no in-tree Data (Model/Data.swift)"
+wantSites PData Model/FoundationDataExt.swift "3 " "extension Foundation.Data keeps its extends site (:3)"
+wantFloor PData "the Foundation.Data conformance is disclosed"
+wantImpl PKit "Widget@Sources/Kit/Widget.swift:1 " "extension Kit.Widget lists the Widget under the module directory Sources/Kit/"
+wantImpl PGizmo "" "extension Kit.Gizmo lists no Gizmo outside a Kit directory (Sources/App/Gizmo.swift)"
+wantFloor PGizmo "the Kit.Gizmo conformance is disclosed"
+wantImpl PBolt "" "extension Kit.Bolt lists no Bolt under lower/kit/ (a module directory is matched verbatim, case included)"
+wantFloor PBolt "the Kit.Bolt conformance is disclosed"
+wantImpl PDeepExt "Sub@HostDeep.swift:2 " "extension Host.Part.Sub lists the Sub that extension Host.Part declares, not the top-level Sub"
+
+# A type an extension declares keeps that extension's LAST segment as its scope (#1164 review, CodeRabbit T1): with `C` declared in
+# `extension A.B` (One.swift) and in `extension X.B` (Two.swift), both read as B's, so `extension X.B.C: PT1` in One.swift cannot
+# tell them apart: nobody and the floor, never A.B's C by the same-file rule. Red on 931c15213 (listed C@One.swift:2, no floor).
+T1164="$TMP/s1164t1"; mkdir -p "$T1164"
+printf 'struct A {\n    struct B {}\n}\nstruct X {\n    struct B {}\n}\n' >"$T1164/Types.swift"
+printf 'extension A.B {\n    struct C {}\n}\nprotocol PT1 {}\nextension X.B.C: PT1 {}\n' >"$T1164/One.swift"
+printf 'extension X.B {\n    struct C {}\n}\n' >"$T1164/Two.swift"
+"$BIN" "$T1164" --no-cache --lego=PT1 2>/dev/null >"$TMP/slego_PT1" || no "Swift extension owner: ripwire --lego=PT1 exited non-zero"
+"$BIN" "$T1164" --no-cache --uses=PT1 2>/dev/null >"$TMP/suses_PT1" || no "Swift extension owner: ripwire --uses=PT1 exited non-zero"
+wantImpl PT1 "" "extension X.B.C lists neither C: an extension-declared C is known as B's alone (A.B's in One.swift, X.B's in Two.swift)"
+wantSites PT1 One.swift "5 " "extension X.B.C keeps its extends site (:5)"
+wantFloor PT1 "the X.B.C conformance is disclosed"
+
+# A type local to a closure scopes to "{closure}", never top level (#1164 review, CodeRabbit T2). `let make = { struct Local {} }`
+# beside a top-level `struct Local` made an undecided same-file tie (nobody); and from another file than the top-level Widget, the
+# same-file rule took the closure's Widget, with no floor. Red on 931c15213 (PT2 nobody + floor; PT2b Widget@Make.swift:2).
+T2D="$TMP/s1164t2"; mkdir -p "$T2D"
+printf 'protocol PT2 {}\nstruct Local {}\nlet make = {\n    struct Local {}\n    return Local()\n}\nextension Local: PT2 {}\n' >"$T2D/Closure.swift"
+printf 'struct Widget {}\n' >"$T2D/Top.swift"
+printf 'let build = {\n    struct Widget {}\n    return Widget()\n}\nprotocol PT2b {}\nextension Widget: PT2b {}\n' >"$T2D/Make.swift"
+for n in PT2 PT2b; do
+    "$BIN" "$T2D" --no-cache --lego=$n 2>/dev/null >"$TMP/slego_$n" || no "Swift closure-local type: ripwire --lego=$n exited non-zero"
+done
+wantImpl PT2 "Local@Closure.swift:2 " "a bare extension Local lists the top-level Local, not the one local to the closure beside it"
+wantImpl PT2b "Widget@Top.swift:1 " "a bare extension Widget lists the top-level Widget, never the closure-local Widget of the clause's own file"
+
+# An unindented type the parse keeps inside its owner stays the owner's when an error elsewhere in that owner (a bodyless member)
+# is no recovery that displaced it (#1164 review, CodeRabbit T3): only a `}` line closing the owner above the type moves it to top
+# level (iface/Dims.swift, the Sizing arm). Red on 931c15213: Outer.Inner read as top level, so `extension Outer.Inner: PT3` listed
+# nobody and the bare `extension Inner: PT3b` took Outer's Inner (its own file) over the top-level Inner, with no floor.
+T3D="$TMP/s1164t3"; mkdir -p "$T3D"
+printf 'public struct Outer {\npublic struct Inner {}\npublic func render() -> Swift.String\n}\npublic protocol PT3 {}\nextension Outer.Inner: PT3 {}\npublic protocol PT3b {}\nextension Inner: PT3b {}\n' >"$T3D/Iface.swift"
+printf 'public struct Inner {}\n' >"$T3D/Top.swift"
+for n in PT3 PT3b; do
+    "$BIN" "$T3D" --no-cache --lego=$n 2>/dev/null >"$TMP/slego_$n" || no "Swift recovery owner: ripwire --lego=$n exited non-zero"
+done
+wantImpl PT3 "Inner@Iface.swift:2 " "extension Outer.Inner lists the unindented Inner the parse kept in Outer, despite Outer's bodyless member"
+wantImpl PT3b "Inner@Top.swift:1 " "a bare extension Inner lists the top-level Inner, not Outer's unindented Inner of the clause's own file"
+
 # ── 12) #1122 / #446 Kotlin: class bases read as @reference.base captures. These rows were pinned on main's walk
 # before the port: direct, called, qualified and generic bases, delegated interfaces, named companions, objects,
 # nested classes, enums and comments between specifiers. Anonymous companions/object expressions gain no extends site.

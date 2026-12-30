@@ -75,9 +75,11 @@ over it.
 | aider | ranked repo map, no MCP | none | none — `ripwire . --for="<your task>" > .ripwire-map.txt`, then `aider --read .ripwire-map.txt` | `CONVENTIONS.md` | none |
 
 One addition since `766913d0`: the opencode recipe also names `bash skills/install.sh --opencode
---hook-legend-seen`, a plugin that adds `--legend-seen=<session file>` to each ripwire call. It
-installs no skills, so the table's "none" stands, but if you take that line, its effect on the CLI
-path is part of what you verify.
+--hook-legend-seen`, a plugin that adds `--legend-seen=<session file>` to each ripwire call; if you take
+that line, its effect on the CLI path is part of what you verify. Since 2026-12-28 a plain
+`bash skills/install.sh --opencode` also links the ripwire skills into `~/.config/opencode/skills`,
+where opencode 2.x's `skill` tool discovers them (the table's "none" predates that), and the plugin
+serves both opencode 1.x and 2.x plugin APIs.
 
 At `09995f4b` the server advertises **33 tools**: a `tools/list` over its stdio answers 33 tools in
 40,170 bytes (`test/mcpmanifestcheck.sh` measures the same number). Read the count from your own

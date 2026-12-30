@@ -12,64 +12,137 @@
 // calls it through the same three names (main.cpp pulls them in with using-declarations so its 17 call
 // sites are untouched).
 
+#include "infra/strkern.h"
 #include "model.h"
 
 #include <algorithm>
-#include <cctype>
+#include <array>
+#include <bit>
+#include <compare>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rw
 {
 
-// §P12.1: bounded edit distance (Optimal String Alignment — Levenshtein + adjacent-transposition, the
-// restricted form of Damerau-Levenshtein), case-insensitive. Returns the true distance when it is <=
-// maxDist, else maxDist+1 as a "too far to matter" sentinel — callers only ever compare against maxDist,
-// never need the exact magnitude past the cutoff. Length-delta pre-filter first (distance is always >=
-// |len(a)-len(b)|, O(1)) prunes almost the whole corpus before the O(n*m) DP runs, which is what keeps
-// didYouMean() linear-ish over ~6000 symbol names despite the DP being quadratic per candidate — symbol
-// names are short (identifiers, not templates-expanded text) so n*m per surviving candidate is tiny.
-inline int boundedEditDistance( std::string_view a, std::string_view b, int maxDist )
+namespace dym_detail
 {
-    const std::size_t n = a.size(), m = b.size();
-    const int lenDelta = int( n ) > int( m ) ? int( n ) - int( m ) : int( m ) - int( n );
-    if( lenDelta > maxDist )
+inline constexpr std::size_t lengthDelta( std::string_view a, std::string_view b ) noexcept
+{
+    return a.size() > b.size() ? a.size() - b.size() : b.size() - a.size();
+}
+
+inline constexpr int tooFar( int d ) noexcept { return d < std::numeric_limits<int>::max() ? d + 1 : std::numeric_limits<int>::max(); }
+
+// Folding to upper case puts all tracked bytes in [32,95]. Each edit introduces at most one new bit per side.
+inline std::uint64_t lowerMask( std::string_view s ) noexcept
+{
+    std::uint64_t mask = 0;
+    for( unsigned char c : s )
     {
-        return maxDist + 1;
+        const int bit = strkern::asciiUpper( c ) - 32;
+        if( bit >= 0 && bit < 64 ) { mask |= std::uint64_t( 1 ) << bit; }
     }
+    return mask;
+}
 
-    const auto lo = []( char c ) { return static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) ); };
+// Banded OSA DP over pre-lowercased `bLo` and raw `a` (lowercased on read), stack-allocated for short strings.
+inline int boundedOsa( std::string_view a, std::string_view bLo, int maxDist )
+{
+    const std::size_t n = a.size(), m = bLo.size(), cols = m + 1;
+    if( n == 0 || m == 0 ) { return int( n + m ); }
+    if( maxDist == 0 ) { return strkern::lowerFoldedEquals( a, bLo ) ? 0 : 1; }
 
-    // rolling three rows (prev2/prev1/cur) — prev2 is needed for the transposition term. Row 0 = distance
-    // from the empty prefix of a to each prefix of b (pure insertions), matching the standard DP boundary.
-    std::vector<int> prev2( m + 1, 0 ), prev1( m + 1 ), cur( m + 1 );
-    for( std::size_t j = 0; j <= m; ++j )
-    {
-        prev1[j] = int( j );
-    }
+    constexpr std::size_t kStackCols = 256, kRingRows = 3;
+    std::array<int, kRingRows * kStackCols> stackBuf{};
+    std::vector<int> heapBuf( cols > kStackCols ? kRingRows * cols : 0 );
+    std::span<int> buf = heapBuf.empty() ? std::span<int>( stackBuf ) : std::span<int>( heapBuf );
+    auto prev2 = buf.first( cols ), prev1 = buf.subspan( cols, cols ), cur = buf.subspan( 2 * cols, cols );
 
+    // Leave room for an edit beyond the sentinel, even for an INT_MAX cutoff.
+    const std::size_t band = std::min( std::size_t( maxDist ), std::max( n, m ) );
+    const int inf = std::min( int( band ), std::numeric_limits<int>::max() - 2 ) + 1;
+    for( std::size_t j = 0; j <= std::min( m, band + 1 ); ++j ) { prev1[j] = int( j ); }
+
+    char prevAi = 0;
     for( std::size_t i = 1; i <= n; ++i )
     {
-        cur[0] = int( i );
-        const char ai = lo( a[i - 1] );
-        for( std::size_t j = 1; j <= m; ++j )
+        const char        ai  = strkern::asciiLower( a[i - 1] );
+        const std::size_t jLo = i > band ? i - band : 1, jHi = std::min( m, i + band );
+        cur[jLo - 1] = jLo == 1 ? int( i ) : inf;
+        if( jHi < m ) { cur[jHi + 1] = inf; }
+        int rowMin = inf;
+        for( std::size_t j = jLo; j <= jHi; ++j )
         {
-            const char bj   = lo( b[j - 1] );
+            const char bj   = bLo[j - 1];
             const int  cost = ( ai == bj ) ? 0 : 1;
             int val = std::min( { cur[j - 1] + 1, prev1[j] + 1, prev1[j - 1] + cost } );
-            if( i > 1 && j > 1 && ai == lo( b[j - 2] ) && lo( a[i - 2] ) == bj )
+            if( i > 1 && j > 1 && ai == bLo[j - 2] && prevAi == bj )
             {
                 val = std::min( val, prev2[j - 2] + 1 );   // adjacent transposition ("teh" -> "the")
             }
             cur[j] = val;
+            rowMin = std::min( rowMin, val );
         }
-        prev2.swap( prev1 );
-        prev1.swap( cur );
+        if( rowMin >= inf ) { return tooFar( maxDist ); }
+        prevAi = ai;
+        std::swap( prev2, prev1 );
+        std::swap( prev1, cur );
     }
-    const int dist = prev1[m];
-    return dist > maxDist ? maxDist + 1 : dist;
+    return std::min( prev1[m], tooFar( maxDist ) );
+}
+
+// Fewer unmatched target bytes means a longer folded prefix. Names borrow storage from the index.
+struct Candidate
+{
+    int              dist;
+    std::size_t      unmatched;
+    std::string_view name;
+    auto operator<=>( const Candidate& ) const = default;
+};
+
+struct PreparedTarget
+{
+    std::string   lower;
+    std::uint64_t mask = lowerMask( lower );
+    explicit PreparedTarget( std::string_view s ) : lower( strkern::lowerAsciiCopy( s ) ) {}
+    int distance( std::string_view cand, int limit ) const
+    {
+        if( limit < 0 || lengthDelta( cand, lower ) > std::size_t( limit ) ) { return tooFar( limit ); }
+        if( limit < 64 )
+        {
+            const std::uint64_t cm = lowerMask( cand );
+            if( std::popcount( cm & ~mask ) > limit || std::popcount( mask & ~cm ) > limit ) { return limit + 1; }
+        }
+        return boundedOsa( cand, lower, limit );
+    }
+    std::size_t commonPrefix( std::string_view cand ) const noexcept
+    {
+        std::size_t p = 0;
+        while( p < cand.size() && p < lower.size() && strkern::asciiLower( cand[p] ) == lower[p] ) { ++p; }
+        return p;
+    }
+    Candidate rank( std::string_view name, int limit ) const
+    {
+        const int dist = distance( name, limit );
+        if( dist > limit ) { return {}; }
+        return { dist, lower.size() - commonPrefix( name ), name };
+    }
+};
+}   // namespace dym_detail
+
+// §P12.1: bounded edit distance (Optimal String Alignment — Levenshtein + adjacent-transposition), case-insensitive.
+inline int boundedEditDistance( std::string_view a, std::string_view b, int maxDist )
+{
+    // Reject length mismatches before allocating or folding a one-off target.
+    if( maxDist < 0 || dym_detail::lengthDelta( a, b ) > std::size_t( maxDist ) ) { return dym_detail::tooFar( maxDist ); }
+    return dym_detail::PreparedTarget( b ).distance( a, maxDist );
 }
 
 // A3-F16a: "did you mean 'Y'?" for every SYM-taking verb's "not found" error (--callers/--callees/--uses/
@@ -103,8 +176,9 @@ inline int boundedEditDistance( std::string_view a, std::string_view b, int maxD
 template <class It, class NameOf>
 inline std::string_view nearestNameByEditDistance( It first, It last, std::string_view typed, int maxEditDistance, NameOf&& nameOf )
 {
-    struct Cand { int dist; std::size_t prefixLen; std::string_view n; };
-    Cand best{ maxEditDistance + 1, 0, {} };
+    if( maxEditDistance < 0 ) { return {}; }
+    const dym_detail::PreparedTarget target( typed );
+    dym_detail::Candidate            best{ maxEditDistance, 0, {} };
     for( It it = first; it != last; ++it )
     {
         const std::string_view cand = nameOf( *it );
@@ -112,26 +186,10 @@ inline std::string_view nearestNameByEditDistance( It first, It last, std::strin
         {
             continue;
         }
-        const int dist = boundedEditDistance( cand, typed, maxEditDistance );
-        if( dist > maxEditDistance )
-        {
-            continue;
-        }
-        std::size_t       pfx = 0;
-        const std::size_t lim = std::min( cand.size(), typed.size() );
-        while( pfx < lim && std::tolower( static_cast<unsigned char>( cand[pfx] ) ) == std::tolower( static_cast<unsigned char>( typed[pfx] ) ) )
-        {
-            ++pfx;
-        }
-        const bool better = dist < best.dist
-                          || ( dist == best.dist && pfx > best.prefixLen )
-                          || ( dist == best.dist && pfx == best.prefixLen && ( best.n.empty() || cand < best.n ) );
-        if( better )
-        {
-            best = { dist, pfx, cand };
-        }
+        const auto current = target.rank( cand, best.dist );
+        if( !current.name.empty() && ( best.name.empty() || current < best ) ) { best = current; }
     }
-    return best.n;
+    return best.name;
 }
 
 // The nearest INDEXED FILE PATH to a typed path, by bounded edit distance over the BASENAME — empty when
@@ -159,16 +217,12 @@ inline std::string_view nearestIndexedFile( const IngestResult& ing, std::string
         return slash == std::string_view::npos ? p : p.substr( slash + 1 );
     };
 
-    const std::string_view typedBase = baseName( typed );
-    std::string_view       best;
-    int                    bestDist = kMaxEditDistance + 1;
+    const dym_detail::PreparedTarget target( baseName( typed ) );
+    std::string_view                 best;
+    int                              bestDist = kMaxEditDistance;
     for( const std::string& indexedPath : ing.files )
     {
-        const int dist = boundedEditDistance( baseName( indexedPath ), typedBase, kMaxEditDistance );
-        if( dist > kMaxEditDistance )
-        {
-            continue;
-        }
+        const int dist = target.distance( baseName( indexedPath ), bestDist );
         if( dist < bestDist || ( dist == bestDist && ( best.empty() || indexedPath < best ) ) )   // deterministic tie-break
         {
             bestDist = dist;

@@ -155,7 +155,64 @@ echo "=== 2c. every MCP-capable NON-claude agent still lists the FULL server's v
 # agents registers the unflagged server, so its recipe must name every verb the FULL tools/list serves and say
 # "(N total)" with that N. aider has no MCP surface and is excluded.
 FULL_COUNT="$( wc -l <"$TMP/full_verbs" | tr -d ' ' )"
-for _agent in codex cursor windsurf gemini opencode openclaw hermes; do
+# Pin each command/args destination independently of the agent table.
+check_json_path() {
+    "$BIN" wrap "$1" --force >"$TMP/recipe" && grep -Fxq "# ripwire -> add to $2" "$TMP/recipe" \
+        || no "wrong JSON configuration path for $1"
+}
+check_json_path cursor '.cursor/mcp.json  (project)  or  ~/.cursor/mcp.json  (global)'
+check_json_path windsurf '~/.codeium/windsurf/mcp_config.json'
+check_json_path gemini '~/.gemini/settings.json'
+check_json_path zed '~/.config/zed/settings.json (macOS/Linux)'
+
+# Zed recommends the CLI and keeps context_servers as an alternative.
+for spec in full core; do
+    "$BIN" wrap zed --force "--mcp-tools=$spec" >"$TMP/zed" 2>&1 || no "wrap zed failed ($spec)"
+    if python3 - "$TMP/zed" "$spec" <<'PYZ'
+import json, os, sys
+recipe = open(sys.argv[1]).read()
+note = ".rules, .cursorrules, .windsurfrules, .clinerules, .github/copilot-instructions.md, AGENT.md"
+if recipe.count(note) != 1:
+    sys.exit("expected the Zed instruction precedence note exactly once")
+if not (recipe.startswith("# ripwire -> Zed (CLI-first)") and
+        recipe.index(' . --for="<your task>"') < recipe.index("# ALTERNATIVE") < recipe.index('"context_servers"')):
+    sys.exit("expected Zed CLI before optional MCP")
+config, _ = json.JSONDecoder().raw_decode(recipe[recipe.index("{"):])
+server = config["context_servers"]["ripwire"]
+args = ["--mcp"] + ([] if sys.argv[2] == "full" else ["--mcp-tools=core"])
+command = server["command"]
+if (not (command == "ripwire" or os.path.isabs(command)) or
+        config != {"context_servers": {"ripwire": {"command": command, "args": args}}}):
+    sys.exit("wrong Zed settings path, key or argv")
+PYZ
+    then ok "Zed settings ($spec)"
+    else no "invalid Zed settings ($spec)"
+    fi
+done
+
+# Keep the count intact but replace an advertised name. Put the proxy on PATH so the
+# recipe resolves back to it and both calls still reach the real binary under test.
+mkdir -p "$TMP/proxy"
+cat >"$TMP/proxy/ripwire" <<'PROXY'
+#!/usr/bin/env bash
+if [ "$1" = wrap ] && [ "$MUTATE" = yes ]; then
+    "$REAL_BIN" "$@" | sed 's/^#   read:  *[^,]*/#   read:             unexpected_tool/'
+else
+    exec "$REAL_BIN" "$@"
+fi
+PROXY
+chmod +x "$TMP/proxy/ripwire"
+verify_zed() {
+    PATH="$TMP/proxy:$PATH" RIPWIRE_BIN="$TMP/proxy/ripwire" REAL_BIN="$BIN" MUTATE="$1" \
+        bash "$ROOT/scripts/verify-agent-integration.sh" zed >"$TMP/verify" 2>&1
+}
+if verify_zed no && ! verify_zed yes && grep -qF 'tools/list names differ' "$TMP/verify"; then
+    ok "Zed verification rejects a swapped tool even at the right count"
+else
+    no "Zed verification mutation control: $( head -5 "$TMP/verify" )"
+fi
+
+for _agent in codex cursor windsurf gemini zed opencode openclaw hermes; do
     _out="$( "$BIN" wrap "$_agent" 2>&1 )"
     _miss=""
     while IFS= read -r verb; do
@@ -215,7 +272,7 @@ else
     no "wrap --all missing aider configuration"
 fi
 
-# Check that summary line is present and correct (claude + codex + aider = 3 configured, cursor/windsurf/gemini = 3 skipped)
+# Check that summary line is present and correct (claude + codex + aider = 3 configured)
 if echo "$WRAP_ALL_OUT" | grep -q 'summary: 3 surfaces configured'; then
     ok "wrap --all summary line correct (3 surfaces: claude, codex, aider)"
 else
@@ -270,6 +327,7 @@ check_blurb claude   "CLAUDE.md"
 check_blurb codex    "AGENTS.md"
 check_blurb cursor   ".cursor/rules"
 check_blurb windsurf ".windsurfrules"
+check_blurb zed      "AGENTS.md"
 check_blurb gemini   "GEMINI.md"
 check_blurb opencode "AGENTS.md"
 check_blurb aider    "CONVENTIONS.md"
@@ -288,8 +346,8 @@ echo "=== 6. blurb body — one shared source, byte-identical across agents ==="
 
 "$BIN" wrap claude 2>/dev/null | blurb_body >"$TMP/blurb_claude"
 # EVERY agent row (fix1 N2: cursor/windsurf/openclaw/hermes were never compared, so a one-byte fork of their
-# blurb stayed green). gemini is the reference; the other seven must be byte-identical to it.
-_peers="gemini aider codex opencode cursor windsurf openclaw hermes"
+# blurb stayed green). gemini is the reference; the peers must be byte-identical to it.
+_peers="gemini aider codex opencode cursor windsurf zed openclaw hermes"
 for _peer in $_peers; do
     "$BIN" wrap "$_peer" 2>/dev/null | blurb_body >"$TMP/blurb_$_peer"
     [ -s "$TMP/blurb_$_peer" ] || no "$_peer: wrap printed no blurb body (the comparison below would pass vacuously)"
@@ -299,7 +357,7 @@ for _peer in $_peers; do
     cmp -s "$TMP/blurb_gemini" "$TMP/blurb_$_peer" || _diverged="$_diverged $_peer"
 done
 if [ -z "$_diverged" ]; then
-    ok "blurb body is byte-identical across all 8 non-claude agents (single source of truth)"
+    ok "blurb body is byte-identical across all non-claude agents (single source of truth)"
 else
     no "blurb body DIVERGES from gemini's for:$_diverged — the shared-source contract is broken"
 fi
@@ -424,7 +482,7 @@ echo "=== 8. one-shot --for recipes name no budget (never --max-tokens, never a 
 # --token-budget is the flag that actually shapes --for's output. The wrap recipes are the tool's
 # own advice, so they must not teach the inert pairing (found live 2026-08-20: wrap claude
 # recommended `--for="<task>" --max-tokens=2000`, which produced an unbudgeted map + a warning).
-for _agent in claude codex cursor windsurf gemini opencode openclaw hermes aider; do
+for _agent in claude codex cursor windsurf gemini zed opencode openclaw hermes aider; do
     _out="$( "$BIN" wrap "$_agent" 2>/dev/null )"
     if ! echo "$_out" | grep -q -- '--for='; then
         no "wrap $_agent printed no --for= line — the --max-tokens check below would pass on nothing"
@@ -434,12 +492,12 @@ for _agent in claude codex cursor windsurf gemini opencode openclaw hermes aider
         ok "wrap $_agent never pairs --for with --max-tokens"
     fi
 done
-# K29 (2026-10-08): the one-shot --for recipes name NO budget: all five CLI-first agents (claude, opencode, codex,
-# openclaw, hermes) print the same line, plus aider's repo-map line. A budget handed to an agent is a ceiling it
+# K29 (2026-10-08): the one-shot --for recipes name NO budget: all CLI-first agents print
+# the same line, plus aider's repo-map line. A budget handed to an agent is a ceiling it
 # pastes for every task: in round-2 mechanical (provisional) scoring --token-budget=2000 answered fewer of the
 # measured questions than the default, and the owner rule is lean AND answered. The default budget shapes the
 # answer; the recipe must not narrow it.
-for _agent in claude opencode codex openclaw hermes aider; do
+for _agent in claude opencode codex openclaw hermes zed aider; do
     _out="$( "$BIN" wrap "$_agent" 2>/dev/null )"
     if ! echo "$_out" | grep -q -- ' --for="<your task>"'; then
         no "wrap $_agent lost its one-shot --for=\"<your task>\" recipe line"
