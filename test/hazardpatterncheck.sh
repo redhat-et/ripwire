@@ -64,7 +64,7 @@ export RIPWIRE_TESTLIB="$ROOT/test/lib"   # shardmatch.py: the --match scan, com
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 SRC="${RIPWIRE_HAZARD_SRC:-$ROOT/src}"   # the tree the static rules read; a red-first run points it at a base checkout
-TMP="$( mktemp -d )"; trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+TMP="$( mktemp -d )"; trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT   # u+w, never u+x: the exec bit is what escaped this trap on 2026-12-28
 fail=0
 
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
