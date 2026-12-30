@@ -15,7 +15,7 @@ ROWS_PIN = 374
 WHY_PIN = 'aa44b0981326b4380ec9de8a37e191f17938fda96e51281f66f21124164844b8'
 
 # The product key, re-stated from the row's own text (src/order.h rankLess, src/loopfacts.h bandOf / namesSmallSet /
-# isByteOp, src/quality.h superLinearSitesOf for the test/bench band). G0 proves the binary lists by exactly this key, which
+# isByteOp, src/qdkind_superlinear.h superlinear_kind::sitesOf for the test/bench band). G0 proves the binary lists by exactly this key, which
 # is what lets G3 place the seed rows (rows from other trees) by it.
 SMALL = ('words', 'names', 'labels', 'kinds', 'langs', 'grammars', 'exts', 'args', 'params', 'prefixes', 'suffixes', 'sufs',
          'levels', 'parts', 'segs', 'flags', 'modes', 'tags', 'cues', 'terms', 'toks', 'tokens', 'patterns', 'pats', 'keywords',
