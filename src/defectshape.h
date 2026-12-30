@@ -157,7 +157,7 @@ inline constexpr bool facetGatesOnAnyOrigin( Facet f ) noexcept
 // or one whose body it edited. An inline `x.find( c ) + 1` with no npos test of that value (npos-wrap, #987 / ec123a404) and an
 // unsigned `n-- > 0` / `n-- == 0` (unsigned-wrap) have no reading under which the wrap is handled: Release reads it silently,
 // -fsanitize=integer traps it. But an existing site the change did not touch is not this change's defect, so a row anchored on a
-// function whose body did not change (or on top-level code) is sev="minor" (appendDefectShapeRows). npos-stored stays
+// function whose body did not change (or on top-level code) is sev="minor" (defectshape_kind::judge, qdkind_defectshape.h). npos-stored stays
 // report-only: there the scan cannot prove that a test it sees dominates the use.
 inline constexpr bool facetGatesInChangedFunction( Facet f ) noexcept
 {
