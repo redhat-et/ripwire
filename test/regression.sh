@@ -1330,6 +1330,7 @@ for _g in \
     subtokencheck \
     svcheck \
     svectorcheck \
+    svhostilecheck \
     swiftcheck \
     swiftmemberscheck \
     swiftshapecheck \

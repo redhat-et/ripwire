@@ -766,8 +766,9 @@ jobs:
       # step is its own shell — a sourced environment would not survive to the next step.
       # The plain flavour also compiles the OPTIONAL SystemVerilog grammar (RIPWIRE_GRAMMAR_SYSTEMVERILOG, default OFF
       # everywhere else): this is the one leg that builds it, so the grammar and its code paths are compiled on every full
-      # run and test/svcheck.sh's ON arm runs against them below. This leg runs no gate suite, so a build with an extra
-      # language costs it nothing else; the grammar TU is measured at 1.2 GB peak RSS and under 5 s with clang (#1040).
+      # run, and test/svcheck.sh's ON arm and test/svhostilecheck.sh run against them below. This leg runs no gate suite,
+      # so a build with an extra language costs it nothing else; the grammar TU is measured at 1.2 GB peak RSS and under
+      # 5 s with clang (#1040).
       # Release stays OFF, like every other leg, whose regression suite runs svcheck's OFF arm (the disclosure).
       - name: Configure (portable — no RIPWIRE_NATIVE; empty build type = the plain flavour)
         env:
@@ -798,6 +799,10 @@ jobs:
       - name: Optional SystemVerilog grammar — svcheck ON arm (plain flavour only)
         if: matrix.flavor == 'plain'
         run: SVCHECK_EXPECT=on bash test/svcheck.sh build/ripwire
+
+      - name: Optional SystemVerilog grammar — hostile input (plain flavour only)
+        if: matrix.flavor == 'plain'
+        run: SVCHECK_EXPECT=on bash test/svhostilecheck.sh build/ripwire
 
   asan:
     needs: plan
