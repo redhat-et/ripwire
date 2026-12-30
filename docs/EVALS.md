@@ -6115,7 +6115,8 @@ four `--quality-delta` shapes, against 2–6 before: this lane closed `sa@key`, 
 shapes by absolute legend size and reports the fraction as INFO. A `legend<=payload` arm is
 unsatisfiable on the case these verbs exist to handle well — a clean tree's payload is near-zero by
 construction — so at 40% of a 572 B payload the whole legend would have to fit in 381 B, shorter than
-the list of the ten measured kinds (thirteen kinds now, with placeholder, defect-shape and tangle). **A ≤40% relative ceiling for `--quality-delta` and ≤50% for
+the list of the ten measured kinds (sixteen kinds now, with placeholder, defect-shape, tangle, coupling,
+super-linear and perf-shape). **A ≤40% relative ceiling for `--quality-delta` and ≤50% for
 `--safe-delete`/`--test-gate` were considered and are recorded as UNREACHABLE rather than as missed
 work**: post-fix fractions are 87.0% / 91.4% / 78.8% on the clean cases and 81.4–86.7% wherever
 the payload is real. The same reasoning `test/testgatelegendbudgetcheck.sh` recorded in 2026-08-28.
@@ -6446,12 +6447,13 @@ regenerated file. It skips (exit 0) when no reference binary is given, self-test
 and asserts it left the tree unmodified — an assertion that is itself **controlled**: a stray file is
 created on purpose, must be detected, and must then be gone.
 
-### `--quality-delta`'s thirteen kinds: ten measured failure modes, placeholder, defect-shape and tangle
+### `--quality-delta`'s sixteen kinds: ten measured failure modes, placeholder, defect-shape, tangle, coupling, super-linear and perf-shape
 
 These are the exact `kind=` strings the binary emits, from `src/quality.h`:
 
 `complexity` · `verbosity` · `nesting` · `params` · `duplication` · `dead-code` · `api-surface` ·
-`error-masking` · `short-horizon-churn` · `new-clone-of-reused-helper` · `placeholder` · `defect-shape` · `tangle`
+`error-masking` · `short-horizon-churn` · `new-clone-of-reused-helper` · `placeholder` · `defect-shape` · `tangle` ·
+`coupling` · `super-linear` · `perf-shape`
 
 `tangle` (QD-TANGLE, 2026-11-19) scores a long function's nesting past 3, deep share and steering locals amplified by
 length (AUC 0.986 on 44 hand labels; a long orchestrator of named steps scores 0). It was report-only until
@@ -6467,6 +6469,12 @@ Replayed on the 20 merges before 8861b0d4d (range form, tangle kind only; record
 `captureTagsFacts` 28.8→29.2); the four tag-best rows on functions that did not grow in their PR (`buildGraph` #706/#714, `serialize` #705, `captureTagsFacts`
 #714 29.2→29.1) print nothing. Expected effect: a PR that adds even a tenth to an over-bar function gates until it
 leaves the function no worse (or acks it).
+
+`coupling` (QD-COUPLING, #990/#845) reads the file graph: a new import cycle between two areas of the tree, and the
+classes, files and directories that gained couplings as a root count — report-only, never gating. `super-linear`
+flags work a loop repeats over a container that can grow, and `perf-shape` is a hint naming the `rule=` of a shape
+the change added inside a symbol it wrote (`deprecated-call` today, `src/perfshape.h`); neither ever gates
+(`docs/QUALITY_DELTA_KINDS.md`).
 
 The first ten each target a failure mode measured in the literature; `placeholder` (added 0.6.7) is an
 honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries fourteen
@@ -6858,8 +6866,9 @@ the scan does not read (a guard after the site, `K + x.find( c )`, a member or g
 `n-- != 0`, `size() - 1`), are in the facet's own header and `test/nposwrapcheck.sh`.
 
 **Evidence: the acted-on replay, not a blind label pass.** No row of the three is a blind row — the ledger's bar
-for a gating cell is a blind pass with `labelled` ≥ 20 and a Wilson lower bound of (valuable + minor) / labelled
-≥ 0.8 (`docs/precision_ledger.py`) — so the tree ships the gate ahead of its proof: `npos-wrap` and `unsigned-wrap`
+for a gating cell is a blind pass with `labelled` ≥ 20, a Wilson lower bound of (valuable + minor) / labelled
+≥ 0.8, and `wrong` / `labelled` ≤ 1/6 (`docs/precision_ledger.py`) — so the tree ships the gate ahead of its
+proof: `npos-wrap` and `unsigned-wrap`
 carry `status=gate-unproven` in `docs/precision_ledger.tsv`, and `npos-stored` (never gating) `status=minor`. What
 exists is the replay over ripwire's own merged agent PRs, where a finding the review loop acted on counts valuable
 (FIXED) and one it left counts minor (SURVIVED); a replay ranks where to look and cannot estimate precision:
@@ -6881,7 +6890,10 @@ for `npos-wrap`, FIXED 1 (1 in review) / SURVIVED 1 for `npos-stored`, FIXED 0 (
 (§1); the unsigned loop verbatim, `n-- == 0` on an unsigned parameter and `unsigned long long` with `0u`, in a new
 function and in one that existed (§1U); every guarded form a sweep of this tree's own `src/` found (§2), each with
 a mutation twin that must fire when only its guard is removed (§3); and the #1030 CodeRabbit round's negatives and
-the three floors it stated (§3b, §3c).
+the three floors it stated (§3b, §3c). §5 pins the gating claim itself: a changed function's row carries
+`gating="1"` at either origin, the header's `gating=` counts every such row, and the run exits 2 — while the stored
+form never carries `gating=`. §7 pins the other half: a site whose guard was deleted in a function whose own body
+did not change prints `sev="minor"` and never gates.
 
 **Cost.** Not measured: no byte-cost replay of these three rows exists in this record.
 
