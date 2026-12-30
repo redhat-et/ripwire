@@ -8,15 +8,19 @@
 # (Swift `library.makeFunction(name: "blurKernel")`, ObjC `[library newFunctionWithName:@"sceneFragment"]`, CUDA driver API
 # `cuModuleGetFunction(&fn, mod, "addKernel")`) has no call edge, so `--safe-delete=blurKernel` answered `uses="0"
 # risk="none-found"`, byte for byte the answer of `unusedKernel`, which nothing names. Now --callers, --uses and --safe-delete
-# carry name_bound="1" for an entry point (the test --affected's name_bound= uses), and --uses / --safe-delete count each string
-# literal whose WHOLE text is the name, in an indexed file, as a use (role="string" rows); --callers' count does not move.
+# carry name_bound="1" for an entry point (the test --affected's name_bound= uses), and --uses / --safe-delete count as a use
+# (role="string" rows) each string literal whose WHOLE text is the name that is plausibly a by-name load: one whole argument of a
+# call (not a keyword's, a declaration's or an ALL-CAPS macro's), in a non-test C/C++/ObjC/Swift/Python/Rust file, outside the
+# entry point's own body (gpunamebound.h WHAT). --callers' count does not move. Arm G pins what must NOT count (rev-3fix 3.1).
 #
 # Fixture test/gpunameboundfix/ (written for this gate): Shaders/*.metal (kernel, vertex, fragment entry points; helperTone, a
 # plain function), App/Renderer.swift (the Swift host, plus a literal that only CONTAINS a name, a sentence that holds one, a
 # name in a comment, and the non-entry helper's name as a string), App/ObjCRenderer.m (the ObjC host), cuda/kernels.cu (three
 # kernels: one loaded by the driver API only, one named nowhere indexed, one launched by <<<>>> AND named), host/driver.cpp
 # (cuModuleGetFunction), py/load.py (a single-quoted literal), tools/launch.hip (unindexed: .hip is unsupported-ext; it names
-# orphanKernel, which therefore stays none-found, as its own body's literal naming itself does not count).
+# orphanKernel, which therefore stays none-found, as its own body's literal naming itself does not count); arm G's non-loads
+# (py/config.py, App/Settings.swift, host/dispatch.cpp, tests/test_names.py naming kernels in cuda/unused.cu and Shaders/Extra.metal)
+# and arm H's further loader shapes (App/Pipelines.swift, App/ObjCShade.m, py/load.py:9, host/wrap.cpp).
 #
 # Exit 0 = ALL PASS, non-zero = SOME FAILED.
 
@@ -69,7 +73,7 @@ print("__ERROR__:" + r["error"].get("message","") if "error" in r else r["result
 }
 
 # ── A) a string-loaded entry point: name_bound=1, a role="string" use at the host line, risk not none-found ─────────────────
-# spec: SYMBOL|FILE:LINE[ FILE:LINE…]  (every exact-name literal of SYMBOL in an indexed file)
+# spec: SYMBOL|FILE:LINE[ FILE:LINE…]  (every by-name load literal of SYMBOL in the fixture)
 for spec in "blurKernel|App/Renderer.swift:14" "sceneVertex|App/Renderer.swift:13" "sceneFragment|App/ObjCRenderer.m:9" \
             "addKernel|host/driver.cpp:7 py/load.py:5"; do
     s="${spec%%|*}"; sites="${spec#*|}"; want=0
@@ -100,7 +104,7 @@ for spec in "blurKernel|App/Renderer.swift:14" "sceneVertex|App/Renderer.swift:1
     check "A: --safe-delete=$s name_bound=1 uses=$u" "A: --safe-delete=$s name_bound=${nb:-absent} uses=${u:-?}, want 1 and >= $want" \
           eval '[ "$nb" = "1" ] && [ "${u:-0}" -ge "$want" ]'
     check "A: --safe-delete=$s legend defines name_bound= and the uses= clause" "A: --safe-delete=$s legend lacks a clause" \
-          eval 'has "name_bound=1:" "$TMP/sd" && has "uses= counts the string literals" "$TMP/sd"'
+          eval 'has "name_bound=1:" "$TMP/sd" && has "uses= also counts each string literal" "$TMP/sd"'
     rw --safe-delete="$s" --legend=compact >"$TMP/sdc"
     check "A: --safe-delete=$s compact legend defines name_bound=" "A: --safe-delete=$s compact legend lacks name_bound=" has "name_bound=1:" "$TMP/sdc"
     rw --callers="$s" --legend=full >"$TMP/c"
@@ -213,6 +217,25 @@ for spec in "tintKernel|App/Pipelines.swift:4" "shadeKernel|App/ObjCShade.m:9" "
           eval '[ "$risk" = "uses-exist" ] && [ "$u" = "1" ]'
 done
 check "H: counted $hseen loader literals" "H: counted no loader literal — the arm proves nothing" [ "$hseen" -ge 1 ]
+
+# ── I) the counted string rows sit ahead of the alias rows hedged by name, which stay last and out of count= (rev-3fix 3.2) ──
+# hedge/: HedgeBlob is a struct AND a kernel; `using HedgeRef = HedgeBlob` beside a namesake HedgeRef makes far.cpp's use hedged.
+rw --uses=HedgeBlob >"$TMP/h"
+python3 -c '
+import re, sys
+doc = re.sub(r"<!--.*?-->", "", open(sys.argv[1]).read(), flags=re.S)
+for u in re.finditer(r"<u ([^>]*)/>", doc):
+    a = dict(re.findall(r"(\w+)=\"([^\"]*)\"", u.group(1)))
+    print("hedged" if "hedge" in a else a.get("role"))
+' "$TMP/h" >"$TMP/hr"
+nh="$( grep -c '^hedged$' "$TMP/hr" )"; nsr="$( grep -c '^string$' "$TMP/hr" )"; nall="$( grep -c . "$TMP/hr" )"
+check "I: premise — --uses=HedgeBlob lists $nh hedged row(s) and $nsr string row(s)" "I: premise — hedged=$nh string=$nsr, want >= 1 each (fixture moved?)" \
+      eval '[ "$nh" -ge 1 ] && [ "$nsr" -ge 1 ]'
+lastString="$( grep -n '^string$' "$TMP/hr" | tail -1 | cut -d: -f1 )"; firstHedged="$( grep -n '^hedged$' "$TMP/hr" | head -1 | cut -d: -f1 )"
+check "I: --uses=HedgeBlob string rows (last at $lastString) precede the hedged tail (first at $firstHedged)" \
+      "I: --uses=HedgeBlob a string row (at ${lastString:-?}) follows a hedged row (at ${firstHedged:-?})" eval '[ "${lastString:-99}" -lt "${firstHedged:-0}" ]'
+c="$( attr uses count <"$TMP/h" )"
+check "I: --uses=HedgeBlob count=$c = rows $nall minus hedged $nh" "I: --uses=HedgeBlob count=${c:-?}, want $(( nall - nh ))" [ "${c:-x}" = "$(( nall - nh ))" ]
 
 # ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
 for s in blurKernel addKernel; do
