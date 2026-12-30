@@ -273,11 +273,34 @@ ImportSpec normalisePythonImport( TSNode directive, std::string_view raw, std::s
 }
 
 // ── DepDialect::CSharp ───────────────────────────────────────────────────────────────────────────────
-// Preserve the walk's target selection, including its known alias gap: with the pinned grammar,
-// `using X = Foo.Bar` has no `type` field, so the first matching child is X. Fixing that or emitting
-// alias bindings belongs to 2b, after the shared binds channel (2a). Namespaces remain deferred in resolve.h.
+// The class name `using R = Lib.Real;` aliases (#488), null when the directive has no alias or aliases something else: a `global using`,
+// which holds in every file of the project and not in this one alone, a generic, tuple, array, nullable or pointer type, and a name
+// that starts at `global::` or an extern alias. Whether the name is a class or a namespace is not written here.
+inline TSNode csharpAliasedName( TSNode directive, std::string_view src )
+{
+    const TSNode alias = fieldChild( directive, NodeField::Name );
+    if( ts_node_is_null( alias ) || kindIs( ts_node_type( ts_node_child( directive, 0 ) ), "global" ) )
+    {
+        return TSNode{};
+    }
+    TSNode target = ts_node_next_named_sibling( alias );
+    while( !ts_node_is_null( target ) && kindIs( ts_node_type( target ), "comment" ) )
+    {
+        target = ts_node_next_named_sibling( target );
+    }
+    const bool plain = !ts_node_is_null( target ) && ( kindIs( ts_node_type( target ), "qualified_name" ) || kindIs( ts_node_type( target ), "identifier" ) )
+                    && nodeTextOf( target, src ).find_first_of( "<:" ) == std::string_view::npos;
+    return plain ? target : TSNode{};
+}
+
+// The Include target of a `using`: the namespace or class it names, and for an alias the aliased name (`Lib.Real`, not `R`; #488). An
+// alias csharpAliasedName refuses keeps the alias as its target, as before. Namespaces remain deferred in resolve.h.
 ImportSpec normaliseCSharpImport( TSNode directive, std::string_view src )
 {
+    if( const TSNode aliased = csharpAliasedName( directive, src ); !ts_node_is_null( aliased ) )
+    {
+        return { importSpecifierText( aliased, src ) };
+    }
     // Grammar-bump insurance: never taken on the pinned grammar (an alias directive has no `type` field), no arm pins it.
     if( const TSNode aliasType = fieldChild( directive, NodeField::Type ); !ts_node_is_null( aliasType ) )
     {
@@ -498,6 +521,25 @@ inline bool phpUseAliasBindOf( TSNode namesNode, TSNode aliasNode, std::string_v
     return true;
 }
 
+// C# (#488): `using R = Lib.Real;`. The record binds var = the alias to typeName = the class's last segment, importedName = its full name,
+// blanks removed. A comment inside the name refuses it.
+inline bool csharpUsingAliasBindOf( TSNode namesNode, TSNode aliasNode, std::string_view src, CapturedImportBind& out )
+{
+    out.directive = parentOf( namesNode );
+    std::string path( nodeTextOf( csharpAliasedName( out.directive, src ), src ) );
+    std::erase_if( path, []( char c ) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; } );
+    if( path.empty() || path.find( '/' ) != std::string::npos )
+    {
+        return false;
+    }
+    const std::size_t dot = path.rfind( '.' );
+    out.bound        = nodeTextOf( aliasNode, src );
+    out.target       = dot == std::string::npos ? path : path.substr( dot + 1 );   // `using R = Real;`: a class outside every namespace
+    out.importedName = std::move( path );
+    out.kind         = LocalBindKind::TypeImport;
+    return true;
+}
+
 // the shared emitter: the dialect arm reads the clause, then reach and depth apply to bindings as to Includes (a cut or
 // ERROR-wrapped import must not narrow a call), and the record is sited at the STATEMENT byte with empty spans.
 void emitCapturedImportBind( TSNode namesNode, TSNode aliasNode, std::uint32_t fileId, Lang lang, std::string_view src, std::vector<RawBind>& binds )
@@ -509,6 +551,7 @@ void emitCapturedImportBind( TSNode namesNode, TSNode aliasNode, std::uint32_t f
         case DepDialect::Python: read = pythonImportBindOf( namesNode, aliasNode, src, c ); break;
         case DepDialect::Web:    read = webReexportBindOf( namesNode, aliasNode, src, c ); break;   // re-exports only (lane alias-import)
         case DepDialect::Php:    read = phpUseAliasBindOf( namesNode, aliasNode, src, c ); break;   // aliased class imports only (#552)
+        case DepDialect::CSharp: read = csharpUsingAliasBindOf( namesNode, aliasNode, src, c ); break;   // aliased classes only (#488)
         default:                 break;   // no arm: this dialect's query writes no @import.names (slice 2b adds one per PR)
     }
     if( !read )

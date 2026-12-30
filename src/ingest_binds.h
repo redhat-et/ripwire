@@ -6401,8 +6401,28 @@ inline void captureJavaEvidence( BindCtx& cx, TSNode n, const char* t, std::uint
         captureJavaDeclEvidence( cx, n, t, at );
     }
 }
+// C# (#488): one Namespace per `namespace`, under its full name (`A.B.C` for a `namespace C` inside `namespace A.B`), so a class reads as
+// Lib's `Real` and not as any `Real` (graph.h renamedReceiverPin). `namespace A.B;` covers the rest of the file.
+inline void captureCSharpNamespace( BindCtx& cx, TSNode n, std::uint32_t at )
+{
+    const TSNode body = fieldChild( n, NodeField::Body );
+    std::string  path;
+    for( TSNode ns = n; !ts_node_is_null( ns ); ns = ancestorOfKind( ns, { "namespace_declaration" } ) )
+    {
+        path = importPathText( fieldChild( ns, NodeField::Name ), cx.src ) + ( path.empty() ? "" : "." ) + path;
+    }
+    cx.binds->push_back( RawBind{ .fileId = cx.fileId, .startByte = at, .lang = cx.lang, .kind = LocalBindKind::Namespace,
+                                  .spanStart = ts_node_is_null( body ) ? ts_node_end_byte( n ) : ts_node_start_byte( body ),
+                                  .spanEnd   = ts_node_is_null( body ) ? static_cast<std::uint32_t>( cx.src.size() ) : ts_node_end_byte( body ),
+                                  .var       = rw::InternedText( path ) } );
+}
 inline void captureCSharpEvidence( BindCtx& cx, TSNode n, const char* t, std::uint32_t at )
 {
+    if( kindIs( t, "namespace_declaration" ) || kindIs( t, "file_scoped_namespace_declaration" ) )
+    {
+        captureCSharpNamespace( cx, n, at );
+        return;
+    }
     if( captureTypedDeclShared( cx, n, t ) )
     {
         captureCSharpDeclEvidence( cx, n, t, at );

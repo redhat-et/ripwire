@@ -529,6 +529,21 @@ struct CallResultTypes
         }
         return best;
     }
+    // the full name of what declares `c`: the namespace that holds it and the types it is nested in, parted by `.` (`Lib.Outer` for the
+    // `Inner` of `namespace Lib { class Outer { class Inner {} } }`). A function around it adds nothing.
+    std::string declaredIn( NodeId c ) const
+    {
+        std::string types;
+        for( NodeId up = enclosingSymbol( c ); up != kNoNode; up = enclosingSymbol( up ) )
+        {
+            if( classKind( ing.symbols[ up ].kind ) )
+            {
+                types = std::string( ing.symbols[ up ].name ) + ( types.empty() ? "" : "." ) + types;
+            }
+        }
+        const Binding* ns = namespaceAt( ing.symbols[ c ].fileId, ing.symbols[ c ].sigStartByte );
+        return ns == nullptr ? types : std::string( ns->var ) + ( types.empty() ? "" : "." ) + types;
+    }
     // does a Namespace record of `c`'s file hold `c`
     bool inNamespace( NodeId c ) const { return namespaceAt( ing.symbols[ c ].fileId, ing.symbols[ c ].sigStartByte ) != nullptr; }
     // does C-family symbol `c`'s scope (Symbol::scope, the innermost segment) name a class rather than a namespace? C++ keeps
@@ -4621,6 +4636,15 @@ struct ReceiverEvidence
             return false;
         } );
         return fieldType;
+    }
+
+    // does `type`, or a base of it, declare a field or property `field`, whatever its class
+    bool declaresField( std::string_view type, std::string_view field ) const
+    {
+        return walkBaseLevels( type, [ & ]( const std::vector<std::string_view>& level, std::size_t )
+        {
+            return std::ranges::any_of( level, [ & ]( std::string_view t ) { return memberType.contains( typeKey( t, "#", field ) ); } );
+        } );
     }
 
     // The receiver chain of a member call as ( root, path, constructed class ), in every language's spelling.
