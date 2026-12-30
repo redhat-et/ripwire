@@ -13,8 +13,9 @@
 #
 # ARMS (fixture test/swiftparamsfix; the expected value is written beside each def)
 #   (A) positive, one per Swift shape: labels 2, variadic 1, inout 2, defaulted 3, function-type parameter 1, @escaping 2,
-#       generic 2, @autoclosure 2, init 3, subscript 2, method 4, operator 2, protocol requirement 2. None takes 0, so every
-#       A arm is red on the pre-fix binary (all read 0).
+#       generic 2, @autoclosure 2, init 3, subscript 2, method 4, operator 2, protocol requirement 2, and a nested func: the
+#       outer 1 (not 3: its body's nested func's 2 are not its own) and the inner 2. None takes 0, so every A arm is red on the
+#       pre-fix binary (all read 0); the outer arm also kills a subtree count (lane swift-b mutant Mb survived without it).
 #   (B) near-miss negatives (unchanged): no parameters 0, a body closure with 3 of its own 0, a trailing closure 0, deinit 0,
 #       a stored property has no params=, and the other languages' lists: Python 3, Kotlin 3, Go 2.
 #   (C) the cache round-trips the counts, in a cache directory and TMPDIR the gate owns (clean-env #303): warm run 1 writes
@@ -81,7 +82,9 @@ want method subscript      2 "A10 subscript"
 want fn     methodFour     4 "A11 struct method"
 want fn     +              2 "A12 operator"
 want method scaled         2 "A13 protocol requirement"
-premise A 13
+want fn     nestedOuterOne 1 "A14 a nested func's parameters are not the outer's"
+want fn     nestedInnerTwo 2 "A15 a nested func counts its own"
+premise A 15
 
 echo "(B) negatives that keep their count"
 seen=0

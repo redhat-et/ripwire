@@ -17,6 +17,12 @@ struct Grid {
     static func + (lhs: Grid, rhs: Grid) -> Grid { return lhs }                                    // 2: an operator
 }
 
+// a nested func: each def counts its own direct children only (the outer's 1, never its body's nested 2)
+func nestedOuterOne(_ a: Int) -> Int {                                                           // 1: not 3
+    func nestedInnerTwo(_ x: Int, _ y: Int) -> Int { return x + y }                                // 2: its own
+    return nestedInnerTwo(a, a)
+}
+
 protocol Shape {
     func scaled(by factor: Double, around origin: Double) -> Double                                  // 2: a protocol requirement
 }
