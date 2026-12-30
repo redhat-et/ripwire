@@ -123,17 +123,38 @@ done < "$TMP/rows"
 
 # (I) CAVEATS ARE LOAD-BEARING. A row carrying a conditional support claim must print that condition;
 # silently dropping it is the tool claiming support it cannot deliver.
+# The caveat is the struct's `caveat` COLUMN, found by name in `struct AgentTarget` and read out of each row by a
+# quote-aware comma split. Not "the last quoted field": subagentBrief came after caveat, so that read "" on every
+# row and this arm checked nothing; nor a spacing-sensitive regex (the first version needed one space, the table
+# used two). A gate that cannot fail is not a gate, so it counts the caveats it saw and fails on zero.
+CAVCOL="$( sed -n '/^struct AgentTarget$/,/^};/p' "$ROOT/src/wrap.h" | grep -E '^    [A-Za-z_:]+[[:space:]]+[A-Za-z_]+[[:space:]]*(=[^;]*)?;' \
+    | awk '{ print $2 }' | sed 's/[;=].*//' | grep -nx caveat | cut -d: -f1 )"
+[ -n "$CAVCOL" ] || fail "(I) no caveat member found in struct AgentTarget"
+CAVEATS=0
 while IFS= read -r row; do
     name="$( printf '%s' "$row" | sed -n 's/^[[:space:]]*{ "\([^"]*\)".*/\1/p' )"
-    # The LAST quoted field on the row is the caveat (empty string when there is none). Position, not a
-    # spacing-sensitive regex: the first version of this line required exactly one space after the comma,
-    # the table happened to use two, and the arm silently matched nothing — it reported OK with the
-    # caveat printf deleted from the binary. A gate that cannot fail is not a gate.
-    caveat="$( printf '%s' "$row" | awk -F'"' '{ print $(NF-1) }' )"
+    caveat="$( printf '%s' "$row" | awk -v want="${CAVCOL:-0}" '{
+        s = $0; sub( /^[[:space:]]*\{/, "", s ); n = 1; f = ""; q = 0
+        for( i = 1; i <= length( s ); i++ ) { c = substr( s, i, 1 )
+            if( q ) { if( c == "\\" ) { f = f c substr( s, i + 1, 1 ); i++; continue } if( c == "\"" ) q = 0; f = f c; continue }
+            if( c == "\"" ) q = 1
+            if( c == "," ) { if( n == want ) break; n++; f = ""; continue }
+            f = f c }
+        gsub( /^[[:space:]]+|[[:space:]]+$/, "", f ); if( n == want ) print f }' )"
+    case "$caveat" in \"*\") caveat="${caveat#\"}"; caveat="${caveat%\"}" ;; *) fail "(I) '$name' column $CAVCOL (caveat) is not a string literal: [$caveat]"; continue ;; esac
+    # The binary prints the literal's VALUE: decode its escapes (\" \\ \n \t ...) before searching the recipe for it.
+    caveat="$( printf '%s' "$caveat" | awk '{ o = ""
+        for( i = 1; i <= length( $0 ); i++ ) { c = substr( $0, i, 1 )
+            if( c == "\\" ) { i++; c = substr( $0, i, 1 ); if( c == "n" ) c = "\n"; else if( c == "t" ) c = "\t" }
+            o = o c }
+        printf "%s", o }' )"
     [ -n "$caveat" ] || continue
+    CAVEATS=$(( CAVEATS + 1 ))
     "$BIN" wrap "$name" --force 2>/dev/null >"$TMP/out"
     grep -qF "$caveat" "$TMP/out" || fail "(I) '$name' carries a caveat the recipe never prints: $caveat"
 done < "$TMP/rows"
+[ "$CAVEATS" -ge 1 ] || fail "(I) read 0 non-empty caveats out of $ROWCOUNT rows: the column parse matched nothing"
+echo "  (I) checked $CAVEATS caveat(s)"
 
 # (J) THE README IS ANOTHER PARALLEL LIST. Its `ripwire wrap <agent>` block is the first place a
 # reader looks, and nothing re-derived it from the table until now: on 2026-09-08 it still called claude
