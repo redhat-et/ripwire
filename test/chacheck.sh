@@ -494,7 +494,11 @@ phpBases(){
     "$BIN" "$ROOT/test/chafix446/php" --no-cache --lego="$name" >"$out" 2>/dev/null || no "PHP: --lego=$name failed"
     grep -q "<iface n=\"$name\" " "$out" || no "PHP: missing definition for $name"
     got=$( directOf "$out" )
-    [ "$got" = "$want" ] && ok "PHP: direct implementors of $name [$got]" || no "PHP: $name got [$got], want [$want]"
+    if [ "$got" = "$want" ]; then
+        ok "PHP: direct implementors of $name [$got]"
+    else
+        no "PHP: $name got [$got], want [$want]"
+    fi
 }
 # Neither namespace\Base nor the anonymous class contributes a direct implementor. Leaf is indirect.
 phpBases Base "A B Middle "
@@ -509,7 +513,11 @@ phpBases Shared ""  # use Shared inside User is a trait use.
 phpBases ParentType "ChildType "  # braced namespace
 "$BIN" "$ROOT/test/chafix446/php" --no-cache --uses=Base >"$TMP/php_uses" 2>/dev/null || no "PHP: --uses=Base failed"
 D=$( extendsAt "$TMP/php_uses" shapes.php )
-[ "$D" = "7 8 12 " ] && ok "PHP: one Base site per named direct subclass" || no "PHP: Base sites [$D], want [7 8 12 ]"
+if [ "$D" = "7 8 12 " ]; then
+    ok "PHP: one Base site per named direct subclass"
+else
+    no "PHP: Base sites [$D], want [7 8 12 ]"
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
