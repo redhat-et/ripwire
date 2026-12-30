@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-29, fix/kotlin-base-captures-1122, rebased on main 9732d8ddd: RE-PINNED with UPDATE_GOLDEN=1. Watched text:
+#   kParserVer and kIngestParserVerMirror 464 -> 474 (above the open PRs' 472, rich 473; this branch's rich tag is 475):
+#   Kotlin base captures exclude function-type return types. kCacheVersion 66 and kQSnapCacheScheme unchanged.
+#   No manifest function moved. Hash d931c249df…e7d95fad22.
 # 2026-12-28, fix/cpp-std-receiver-edges (lane ATOMIC-EDGE, #1117), rebased on main f21ec11af: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 463 -> 464 (placeholder above main's 463, train #1120; rich 465; the landing renumbers): a C++ std-template member
 #   field records its std type (ingest_relations.h captureStdTemplateField). kCacheVersion 66 and kQSnapCacheScheme unchanged.

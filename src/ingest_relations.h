@@ -1105,7 +1105,7 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 // Capture base classes for the inheritance/Lego view: walk a class node's base clause and emit an
 // inherit RawRef per base (derived → base). startByte sits inside the class header, so the enclosing
 // attribution assigns fromSymbol = the derived class. Explicit-syntax langs: C++/Java/Swift/
-// C#/PHP/Kotlin/Ruby. Ruby reuses the `superclass` clause name Java's extends clause already has, and
+// C#/PHP/Ruby. Ruby reuses the `superclass` clause name Java's extends clause already has, and
 // names its base with (constant)/(scope_resolution) — see isBaseTypeNodeIn. A Ruby MIXIN
 // (`include M` / `extend M` / `prepend M`) is a call in the class BODY, not a clause, so it is captured where
 // the call is read instead: the @reference.mixin capture (parser version 131; test/rubyreachcheck.sh). Lua is deliberately absent and it is a DISCLOSED non-goal, not an omission: Lua inheritance IS
@@ -1126,9 +1126,6 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 //               Java super_interfaces → type_list → type_identifier
 //               C# base_list → primary_constructor_base_type → (its `type` field child) — a record's
 //               base with constructor args (`record Foo(int X) : Base(X)`)
-//               Kotlin delegation_specifier → constructor_invocation → user_type (`class Foo : Bar(args)`);
-//               a bare interface (`class Foo : Baz`, no call) hits DIRECT instead — user_type sits right
-//               under delegation_specifier with no constructor_invocation wrapper.
 // So after matching a clause we scan its children for type nodes AND recurse one level into any wrapper
 // child, collecting type nodes at both depths. Rust's `impl Trait for T` is a SIBLING of T, not a clause of it, so it
 // does not come through here: queries/rust/tags.scm captures it as @reference.base with @implementor (slice 4d, #489),
@@ -1151,8 +1148,7 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
                                 || kindIs( ct, "inheritance_specifier" ) // Swift  : Protocol
                                 || kindIs( ct, "base_list" )             // C#     : Base, IBar
                                 || kindIs( ct, "base_clause" )           // PHP    extends Base
-                                || kindIs( ct, "class_interface_clause" ) // PHP  implements I, J
-                                || kindIs( ct, "delegation_specifier" ); // Kotlin : Base(), Interface (one per base)
+                                || kindIs( ct, "class_interface_clause" ); // PHP  implements I, J
         if( !isClause )
         {
             return true;

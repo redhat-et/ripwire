@@ -330,5 +330,81 @@ NS=$( grep -c 'role="extends"' "$TMP/euses_bases" || true )
 [ "$RC" != 0 ] && grep -q "matched no indexed definition" "$TMP/euses_bases.err" && [ "$NS" = 0 ] && ok "JS base capture: extends bases[0] names nothing (main minted the array bases)" \
     || no "JS base capture: extends bases[0] minted $NS extends site(s) for bases, want 0 (exit $RC, want the no-definition error)"
 
+# ── 12) #1122 / #446 Kotlin: class bases read as @reference.base captures. These rows were pinned on main's walk
+# before the port: direct, called, qualified and generic bases, delegated interfaces, named companions, objects,
+# nested classes, enums and comments between specifiers. Anonymous companions/object expressions gain no extends site.
+# The expect/actual pair stays two implementors (#154 is separate). Function-type return types are not bases.
+FIXK="$ROOT/test/chafix446/kotlin"
+krun(){ "$BIN" "$FIXK" --no-cache "$1" 2>/dev/null >"$2" || no "Kotlin base capture: ripwire $1 exited non-zero"; }
+krun --lego=KBase "$TMP/klego_base"
+D=$( directOf "$TMP/klego_base" )
+[ "$D" = "KCalled KCommented KFactory KMultiple KNested KObject KQualified " ] \
+    && ok "Kotlin base capture: KBase's seven implementors include the qualified, nested, named companion and object bases" \
+    || no "Kotlin base capture: KBase's direct implementors are [$D], want [KCalled KCommented KFactory KMultiple KNested KObject KQualified ]"
+krun --lego=KBar "$TMP/klego_bar"
+D=$( directOf "$TMP/klego_bar" )
+[ "$D" = "KBare KCommented KDelegated KEnum KFactory KMultiple KObject KPlatform KPlatform " ] \
+    && ok "Kotlin base capture: KBar keeps delegation, the enum and both expect/actual rows" \
+    || no "Kotlin base capture: KBar's direct implementors are [$D], want [KBare KCommented KDelegated KEnum KFactory KMultiple KObject KPlatform KPlatform ]"
+krun --lego=KGenericBase "$TMP/klego_generic"
+D=$( directOf "$TMP/klego_generic" )
+[ "$D" = "KGeneric " ] && ok "Kotlin base capture: KGenericBase<KArg>() names KGenericBase" \
+    || no "Kotlin base capture: KGenericBase's direct implementors are [$D], want [KGeneric ]"
+
+krun --uses=KBase "$TMP/kuses_base"
+D=$( extendsAt "$TMP/kuses_base" kshapes.kt )
+[ "$D" = "8 10 11 16 17 20 24 " ] && ok "Kotlin base capture: each KBase site appears once; ordinary construction at :32 is no base" \
+    || no "Kotlin base capture: KBase extends sites are [$D], want [8 10 11 16 17 20 24 ]"
+krun --uses=KBar "$TMP/kuses_bar"
+D=$( extendsAt "$TMP/kuses_bar" kshapes.kt )
+[ "$D" = "9 10 13 16 22 24 25 " ] && ok "Kotlin base capture: KBar's exact sites exclude the anonymous companion (:28) and object expression (:31)" \
+    || no "Kotlin base capture: KBar extends sites are [$D], want [9 10 13 16 22 24 25 ]"
+for part in common platform; do
+    D=$( extendsAt "$TMP/kuses_bar" "$part/kplatform.kt" )
+    [ "$D" = "3 " ] && ok "Kotlin base capture: $part KPlatform keeps exactly one extends site (#154 unchanged)" \
+        || no "Kotlin base capture: $part KPlatform extends sites are [$D], want [3 ]"
+done
+krun --uses=KGenericBase "$TMP/kuses_generic"
+krun --uses=KArg "$TMP/kuses_arg"
+D="$( extendsAt "$TMP/kuses_generic" kshapes.kt )|$( extendsAt "$TMP/kuses_arg" kshapes.kt )"
+[ "$D" = "12 |" ] && ok "Kotlin base capture: the generic base has one extends site, its type argument has none" \
+    || no "Kotlin base capture: KGenericBase|KArg extends sites are [$D], want [12 |]"
+
+# The capture's clause parent must remain the declaration: the nested and companion sites keep their original owners.
+if grep -q '<u role="extends" p="kshapes.kt:16" in_id="kshapes.kt::KHolder::KFactory"' "$TMP/kuses_base" \
+    && grep -q '<u role="extends" p="kshapes.kt:17" in_id="kshapes.kt::KHolder::KNested"' "$TMP/kuses_base"; then
+    ok "Kotlin base capture: named companion and nested class retain their enclosing attribution"
+else
+    no "Kotlin base capture: named companion or nested class lost its extends-site owner"
+fi
+# Constructor calls are a separate capture and survive the port; a bare interface never becomes a call.
+D=$( grep -o '<u role="call" p="kshapes.kt:[0-9]*"' "$TMP/kuses_base" | sed 's/.*://; s/"//' | tr '\n' ' ' )
+if [ "$D" = "8 10 11 16 17 20 24 32 " ] && ! grep -q '<u role="call"' "$TMP/kuses_bar"; then
+    ok "Kotlin base capture: all constructor calls remain, with no call to the bare interface"
+else
+    no "Kotlin base capture: KBase call sites are [$D], want [8 10 11 16 17 20 24 32 ], and KBar must have none"
+fi
+
+# Red on main: the old one-level walk mistakes a function type's return type for a base, even beside a real base.
+krun --lego=KFunctionBase "$TMP/klego_function_base"
+D=$( directOf "$TMP/klego_function_base" )
+[ "$D" = "KCallable " ] && ok "Kotlin base capture: a constructor base beside a function type is retained" \
+    || no "Kotlin base capture: KFunctionBase's direct implementors are [$D], want [KCallable ]"
+krun --lego=KFunctionResult "$TMP/klego_function_result"
+D=$( directOf "$TMP/klego_function_result" )
+[ "$D" = "KFunctionValue " ] && ok "Kotlin base capture: a function return type is no implemented interface" \
+    || no "Kotlin base capture: KFunctionResult's direct implementors are [$D], want [KFunctionValue ]"
+krun --uses=KFunctionResult "$TMP/kuses_function_result"
+D=$( extendsAt "$TMP/kuses_function_result" kfunctions.kt )
+[ "$D" = "5 " ] && ok "Kotlin base capture: only the genuine interface base has an extends site" \
+    || no "Kotlin base capture: KFunctionResult extends sites are [$D], want [5 ]"
+"$BIN" "$FIXK" --no-cache --uses=Unit >"$TMP/kuses_unit" 2>"$TMP/kuses_unit.err"
+RC=$?
+if [ "$RC" = 1 ] && grep -q 'matched no indexed definition: Unit' "$TMP/kuses_unit.err" && ! grep -q 'role="extends"' "$TMP/kuses_unit"; then
+    ok "Kotlin base capture: () -> Unit has no extends site"
+else
+    no "Kotlin base capture: () -> Unit must have no extends site and refuse the lookup (exit=$RC, want 1)"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

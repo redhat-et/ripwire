@@ -434,7 +434,10 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 464;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 474;          // bump on any grammar/.scm/extraction change
+                                                      // 474 = 2026-12-29, #1122 (above the open PRs' 470/472; rich file tag 475): Kotlin class,
+                                                      //   object and named companion bases use @reference.base captures; function-type return
+                                                      //   types no longer create false base relations. kCacheVersion unchanged (66).
                                                       // 464 = 2026-12-28, lane ATOMIC-EDGE (#1117; PLACEHOLDER above main's 463 (train #1120), the landing renumbers;
                                                       //   rich file tag 465): a C++ member written as a std class template of externalnames.h
                                                       //   kCppStdReceiverTypes that is neither a smart pointer nor an element container
