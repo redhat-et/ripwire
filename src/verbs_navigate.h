@@ -977,14 +977,20 @@ inline const char* useSiteRoleTag( const UseSite& u ) noexcept
     return u.nameString ? "string" : rw::refRoleTag( u.role );
 }
 
-// METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's string-literal sites, appended after every other row as role="string".
-inline void appendNameStringSites( const rw::IngestResult& ing, const rw::GpuNameBound& nb, std::string_view rootForId, std::vector<UseSite>& sites )
+// METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's by-name load sites, as role="string" rows counted in count=: after every
+// other counted row and ahead of the last `hedgedTail` rows (the alias rows hedged by name, which stay last and out of count=, as
+// appendMacroUseSites keeps them).
+inline void appendNameStringSites( const rw::IngestResult& ing, const rw::GpuNameBound& nb, std::string_view rootForId, std::vector<UseSite>& sites,
+                                   std::size_t hedgedTail )
 {
+    std::vector<UseSite> got;
     for( const rw::NameStringSite& s : nb.strings )
     {
         std::string in = s.from < ing.symbols.size() ? rw::canonicalIdForEmit( ing, ing.symbols[ s.from ], rootForId ) : std::string();
-        sites.push_back( UseSite{ s.fileId, s.line, rw::RefRole::Read, std::move( in ), s.from, rw::kNoNode, false, rw::kNoNode, true } );
+        got.push_back( UseSite{ s.fileId, s.line, rw::RefRole::Read, std::move( in ), s.from, rw::kNoNode, false, rw::kNoNode, true } );
     }
+    EXPECTS( hedgedTail <= sites.size(), "the hedged alias rows are the tail of `sites`" );
+    sites.insert( sites.end() - std::ptrdiff_t( hedgedTail ), std::make_move_iterator( got.begin() ), std::make_move_iterator( got.end() ) );
 }
 
 // XF-ALIAS-HOP (aliashop.h AliasReach): the use-sites written as an alias whose chain reaches one of `defs` (`ColumnPtr` for
@@ -1477,7 +1483,7 @@ std::optional<int> runUses( const MainDispatch& d )
         rw::MacroCeilingCut      usMacroCut;   // lane bx2-fix2-ceiling: the sites the per-macro ceiling withheld
         const std::size_t        usViaMacro   = appendMacroUseSites( ing, g, defs, usRootForId, sites, cfg.columnar ? 0 : usAliasFacts.hedged, usMacroCut );   // BX1 FIX 2: after the direct and alias rows
         const rw::GpuNameBound   usNameBound  = rw::gpuNameBound( ing, defs, sel.siteMatchName, /*wantStrings=*/true, !cfg.noCache );   // METAL-NAMEBOUND
-        appendNameStringSites( ing, usNameBound, usRootForId, sites );   // after every other row; counted in count=
+        appendNameStringSites( ing, usNameBound, usRootForId, sites, cfg.columnar ? 0 : usAliasFacts.hedged );   // counted in count=, ahead of the hedged tail
         const std::string        usViaMacroAttr = ( usViaMacro > 0 ? " via_macro=\"" + std::to_string( usViaMacro ) + "\"" : std::string() )
                                                 + rw::viaMacroCappedAttrXml( ing, usMacroCut, "--uses=" );
         const std::size_t        usHedged     = usAliasFacts.hedged;   // M1: listed last, never in count=

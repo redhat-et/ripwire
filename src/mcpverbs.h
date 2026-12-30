@@ -4081,7 +4081,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
 }
         return a.in < b.in; } );
     rankUseSites( ing, ix.g, sites );   // cut-fix C: the CLI --uses order, shared — the cap drops the lightest sites
-    // METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's string literals, after every other row, as the CLI --uses appends them
+    // METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's by-name load literals, after every other row (this twin lists no hedged
+    // alias rows, so they are the tail, where the CLI puts them ahead of its hedged ones)
     const GpuNameBound usNameBound = gpuNameBound( ing, defs, sym, /*wantStrings=*/true, /*useMemo=*/true );
     for( const NameStringSite& ns : usNameBound.strings )
     {
