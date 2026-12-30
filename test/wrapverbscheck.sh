@@ -167,7 +167,8 @@ check_json_path zed '~/.config/zed/settings.json (macOS/Linux)'
 
 # Zed recommends the CLI and keeps context_servers as an alternative.
 for spec in full core; do
-    "$BIN" wrap zed --force "--mcp-tools=$spec" >"$TMP/zed" 2>&1 || no "wrap zed failed ($spec)"
+    # The recipe is stdout. A stderr NOTE (run in this repo, --scan-skills flags skills/install.ps1) must not precede it.
+    "$BIN" wrap zed --force "--mcp-tools=$spec" >"$TMP/zed" 2>"$TMP/zed.err" || no "wrap zed failed ($spec): $( head -3 "$TMP/zed.err" )"
     if python3 - "$TMP/zed" "$spec" <<'PYZ'
 import json, os, sys
 recipe = open(sys.argv[1]).read()

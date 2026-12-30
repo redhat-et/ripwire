@@ -303,7 +303,7 @@ agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own 
   in about 4 s on envoy and 7 s on vscode; once indexed it is faster still.
 - **Measured the hard way.** Held-out tasks no tool was tuned on, one grader with its rules fixed before any tool ran,
   and every loss printed beside the wins.
-- **Built in the open.** 57 people have contributed; [the changelog](CHANGELOG.md) names each one.
+- **Built in the open.** 60 people have contributed; [the changelog](CHANGELOG.md) names each one.
 
 | You want to know | Ask ripwire | Without it, an agent |
 | --- | --- | --- |
@@ -1966,7 +1966,7 @@ ripwire wrap hermes      # CLI-first: hermes mcp add as the warm-index alternati
 ripwire wrap cursor      # MCP:       the mcpServers stanza for .cursor/mcp.json (or ~/.cursor/mcp.json)
 ripwire wrap windsurf    # MCP:       that client's stanza
 ripwire wrap gemini      # MCP:       that client's stanza
-ripwire wrap zed         # MCP:       context_servers in ~/.config/zed/settings.json
+ripwire wrap zed         # CLI-first: context_servers in Zed's settings.json as the warm-index alternative
 ripwire wrap aider       # no MCP:    a ranked map file, and the aider invocation that reads it
 ripwire wrap --all       # detect every installed agent and emit each one's config
 ```
