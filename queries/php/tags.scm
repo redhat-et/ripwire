@@ -12,8 +12,7 @@
 ;   - calls: bare `f()`, `$o->m()`, `$o?->m()`, `A::m()`, and `new C()` → the call references (edges)
 ;   - `use Foo\Bar;` → captured separately by ingest_relations.h::captureIncludes (NOT here — matches how every
 ;     other language's imports are handled; tags.scm never captures imports directly)
-;   - `class C extends B implements I` → captured separately by ingest_relations.h::captureBases (base_clause /
-;     class_interface_clause), which is what feeds --uses role="extends" and --lego
+;   - PHP bases feed --uses role="extends" and --lego through @reference.base below.
 ;
 ; Deliberately NOT captured (noise, matching C#/Java/Ruby): properties, local/global variables,
 ; attributes, parameters, and the `namespace App\Http;` declaration itself. The last one is a
@@ -34,6 +33,24 @@
 
 (interface_declaration
   name: (name) @name) @definition.interface
+
+; Capture the clause so its parent is the named declaration. Each direct child names
+; one base, even when a comment separates two interfaces. Keep qualified names whole.
+(class_declaration
+  (base_clause
+    [ (name) (qualified_name) (relative_name) ] @name) @reference.base)
+
+(interface_declaration
+  (base_clause
+    [ (name) (qualified_name) (relative_name) ] @name) @reference.base)
+
+(class_declaration
+  (class_interface_clause
+    [ (name) (qualified_name) (relative_name) ] @name) @reference.base)
+
+(enum_declaration
+  (class_interface_clause
+    [ (name) (qualified_name) (relative_name) ] @name) @reference.base)
 
 ; A trait is PHP's horizontal-reuse unit: it declares methods that a using class acquires. Structurally
 ; that is the interface/protocol role (a named bag of members that classes bind to), so it buckets as
