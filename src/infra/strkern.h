@@ -627,6 +627,22 @@ inline void lowerAsciiInPlace( std::string& s ) noexcept
     return out;
 }
 
+// A word without the quotes and sentence punctuation around it — never parentheses: `f.g.h()` stays a call, and a Go receiver
+// spelling `(*T).m` keeps its parentheses. The one copy (forliteral.h lit_detail and taskroute.h's selector walk read it).
+[[nodiscard]] inline constexpr std::string_view stripWordPunct( std::string_view w ) noexcept
+{
+    constexpr std::string_view kPunct = "\"'`,;:.!?<>[]{}";
+    while( !w.empty() && kPunct.find( w.front() ) != std::string_view::npos )
+    {
+        w.remove_prefix( 1 );
+    }
+    while( !w.empty() && kPunct.find( w.back() ) != std::string_view::npos )
+    {
+        w.remove_suffix( 1 );
+    }
+    return w;
+}
+
 // `a` equals `b` once BOTH are A-Z-folded — for two strings of unknown case (lowerFoldedEquals needs one side lowered).
 // Byte-identical to comparing std::tolower of each byte pair in the C locale.
 [[nodiscard]] inline constexpr bool equalsIgnoreAsciiCase( std::string_view a, std::string_view b ) noexcept

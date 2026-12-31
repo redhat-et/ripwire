@@ -78,7 +78,11 @@ int drainPending() { return flushPending(); }
 """,
         encoding="utf-8",
     )
-    run(["git", "add", "router.cpp", "package.json", "storage/queue.cpp"], repo)
+    # The one named skill file a corpus row asks to vet (tools/helper.md): --scan-skill=FILE is recommended only for a file that is
+    # there (AUDIT-1227 F8), so the fixture holds it.
+    (repo / "tools").mkdir()
+    (repo / "tools" / "helper.md").write_text("a skill file the scan-skill rows vet\n", encoding="utf-8")
+    run(["git", "add", "router.cpp", "package.json", "storage/queue.cpp", "tools/helper.md"], repo)
     run(["git", "commit", "-qm", "base"], repo)
     return repo
 
