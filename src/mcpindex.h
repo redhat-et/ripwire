@@ -34,6 +34,7 @@
 
 #include "infra/os.h"    // rw::os — stat + the nanosecond stat fields, open/close, flock, and the directory watcher
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/workcount.h"  // WorkField / WorkDeltas — the work keys on McpRequestTiming's line
 
 // The FS-event watcher (os::dirwatch_*) exists only where the platform has kqueue: <sys/event.h> does not exist on
 // Linux at all, which is where the first public CI run stopped ("fatal error: sys/event.h: No such file or
@@ -920,15 +921,18 @@ inline std::atomic<std::uint64_t>& mcpRebuildCounter()
 }
 
 // The RIPWIRE_MCP_TIMINGS line of one request, shared by the stdio loop (runMcp) and the HTTP server (runMcpHttp):
-//   ripwire-timing verb=<v> wall_ms=<f> rebuilt=<0|1> vri=<0|1> hmint=<N>
+//   ripwire-timing verb=<v> wall_ms=<f> rebuilt=<0|1> vri=<0|1> hmint=<N> <work key>=<N> ...
 // rebuilt=1: a full getIndex() rebuild fired while the request was handled (mcpRebuildCounter). vri=1: the request built
 // the value-reference index (McpIndex::valueRefBuilds) — once after every rebuild, never on a warm reuse. hmint=N: how many
 // symbol handle identities the handle resolver minted serving this request (McpIndex::handleIdMints) — N>0 on the request that
-// built the H3-A handle table, 0 on every later handle resolution against the same index. Off (the env
-// unset): no clock read, no counter read, nothing printed. stderr only, after the response is out.
+// built the H3-A handle table, 0 on every later handle resolution against the same index. The work keys that follow
+// hmint= are this request's share of the test-only work counters (`work`, mcpWorkFields in mcp.h; infra/workcount.h
+// WorkDeltas): every key on every line, 0 when the request did none of that work, always at the END so a reader that
+// matches the fields before them keeps matching. Off (the env unset): no clock read, no counter read, nothing printed.
+// stderr only, after the response is out.
 struct McpRequestTiming
 {
-    explicit McpRequestTiming( bool timingsOn )
+    explicit McpRequestTiming( bool timingsOn, std::span<const WorkField> work = {} )
         : m_on( timingsOn )
     {
         if( m_on )
@@ -937,6 +941,7 @@ struct McpRequestTiming
             m_rebuildAt0  = mcpRebuildCounter().load( std::memory_order_relaxed );
             m_vriAt0      = mcpIndexSlot().valueRefBuilds;
             m_hmintAt0    = mcpIndexSlot().handleIdMints;
+            m_work        = WorkDeltas( work );
         }
     }
     void emit( std::string_view verb ) const
@@ -949,7 +954,9 @@ struct McpRequestTiming
         const unsigned rebuilt = mcpRebuildCounter().load( std::memory_order_relaxed ) != m_rebuildAt0 ? 1u : 0u;
         const unsigned vri     = mcpIndexSlot().valueRefBuilds != m_vriAt0 ? 1u : 0u;
         const std::uint64_t hmint = mcpIndexSlot().handleIdMints - m_hmintAt0;
-        rw::emitTo( stderr, "ripwire-timing verb={} wall_ms={:.3f} rebuilt={} vri={} hmint={}\n", verb, wallMs, rebuilt, vri, hmint );
+        std::string work;
+        m_work.appendTo( work );
+        rw::emitTo( stderr, "ripwire-timing verb={} wall_ms={:.3f} rebuilt={} vri={} hmint={}{}\n", verb, wallMs, rebuilt, vri, hmint, work );
         std::fflush( stderr );
     }
 
@@ -959,6 +966,7 @@ private:
     std::uint64_t                         m_rebuildAt0 = 0;
     std::uint64_t                         m_vriAt0     = 0;
     std::uint64_t                         m_hmintAt0   = 0;
+    WorkDeltas                            m_work;
 };
 
 // P1-15 — the `_reingest` envelope field for a response whose handling ran an INCREMENTAL pass, or "" when

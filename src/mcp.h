@@ -23,6 +23,12 @@
 #include "mcpbodydedup.h"   // R12: a body this session already received rides as a repeat note (textResult)
 #include "legenddict.h"      // r2-LO: the session dictionary and the legend="ref" posture (resources/read, textResult)
 #include "mcpedit.h"       // the edit verbs + runEditVerb runMcp dispatches to
+#include "didyoumean.h"       // g_dymOsaCounters — mcpWorkFields' dym_* keys
+#include "cppscopechain.h"    // g_braceLexCounters — mcpWorkFields' bracelex_* keys
+#include "valuerefindex.h"    // g_vriBySymbolStats — mcpWorkFields' vri_* keys
+#include "forworktreeprior.h" // g_worktreeKmpCounters — mcpWorkFields' kmp_* keys
+#include "quality.h"          // qualityScanCounters — mcpWorkFields' qscan_* keys
+#include "infra/workcount.h"  // WorkField — mcpWorkFields' rows
 #include "gitstampcache.h"   // AT-STAMP-MCP: the STAMP record, armed once per tools/call (the at= stamp's two small git answers)
 #include "notfoundtext.h"   // BX2 FIX 9: a not-found answer's plain-text occurrences, as the CLI twin's
 
@@ -34,7 +40,9 @@
                            // translation units have long picked <iostream> up through this header
 #include <string>
 #include <algorithm>       // std::find — the --mcp-tools duplicate check and the batch-served lookup
+#include <array>           // mcpWorkFields' fixed row table
 #include <bit>             // std::popcount — the --mcp-tools profile check
+#include <span>            // mcpWorkFields' view
 #include "infra/tablelookup.h"   // findIndexByField — mcpToolIndex, the same row lookup wrap and ingest use
 #include <cstdlib>         // ::realpath — the workspace-pin canonicalization (mcpCanonRoot)
 #include <climits>         // PATH_MAX
@@ -3377,13 +3385,43 @@ inline McpDispatchPolicy mcpStdioPolicy( const McpStdioConfig& config )
     return policy;
 }
 
+// The work keys of the RIPWIRE_MCP_TIMINGS line (McpRequestTiming, mcpindex.h): the test-only work counters a request
+// can move, one key each, in this fixed order. Keys are stable names for readers; a family with several counters of one
+// unit sums them (vri_asks, vri_steps). qscan_* reuse the RIPWIRE_TEST_QUALITY_SCAN_COUNTERS names (quality.h).
+inline std::span<const WorkField> mcpWorkFields()
+{
+    const quality::QualityScanCounters& q = quality::qualityScanCounters();
+    const VriBySymbolStats&             v = g_vriBySymbolStats;
+    static const std::array<WorkField, 17> fields { {
+        { "dym_passes", { &dym_detail::g_dymOsaCounters.passes } },                                   // didyoumean.h: boundedOsa DP passes
+        { "dym_cells", { &dym_detail::g_dymOsaCounters.cells } },                                     // ... and the cells they filled
+        { "bracelex_passes", { &g_braceLexCounters.passes } },                                        // cppscopechain.h: whole-file brace-lex passes
+        { "bracelex_bytes", { &g_braceLexCounters.bytes } },                                          // ... and the bytes they walked
+        { "vri_asks", { &v.madeInAsks, &v.sitesInAsks, &v.postSitesInAsks, &v.targetsAsks } },        // valuerefindex.h lookups
+        { "vri_steps", { &v.madeInSteps, &v.sitesInSteps, &v.postSitesInSteps, &v.targetsSteps } },   // ... entries they examined
+        { "kmp_passes", { &worktree_detail::g_worktreeKmpCounters.passes } },                         // forworktreeprior.h: KMP searches
+        { "kmp_steps", { &worktree_detail::g_worktreeKmpCounters.compared } },                        // ... and their character steps
+        { "qscan_defect_line_bytes", { &q.defectLineBytes } },
+        { "qscan_defect_owner_defs", { &q.defectOwnerDefs } },
+        { "qscan_rust_drop_defs", { &q.rustDropDefs } },
+        { "qscan_defect_credit_cmp", { &q.defectCreditCmp } },
+        { "qscan_similar_row_cmp", { &q.similarRowCmp } },
+        { "qscan_heal_filled_cmp", { &q.healFilledCmp } },
+        { "qscan_near_move_cmp", { &q.nearMoveCmp } },
+        { "qscan_shrink_lcs_cells", { &q.shrinkLcsCells } },
+        { "qscan_loop_reads", { &q.loopReads } },
+    } };
+    return fields;
+}
+
 // stdio MCP loop: one JSON object per line. Returns the process exit code.
 inline int runMcp( const McpStdioConfig& config )
 {
     // MEASURE-FIRST instrumentation (RIPWIRE_MCP_TIMINGS, off by default → byte-identical + silent server, same
     // discipline as ingest.cpp's RIPWIRE_CACHE_STATS). When set, emit ONE stderr TSV line per handled request:
-    //   ripwire-timing verb=<v> wall_ms=<f> rebuilt=<0|1> vri=<0|1>
-    // (McpRequestTiming, mcpindex.h, writes it; vri=1: this request built the value-reference index.)
+    //   ripwire-timing verb=<v> wall_ms=<f> rebuilt=<0|1> vri=<0|1> hmint=<N> <work key>=<N> ...
+    // (McpRequestTiming, mcpindex.h, writes it; vri=1: this request built the value-reference index; the work keys are
+    // this request's share of the work counters, mcpWorkFields above.)
     // stderr only, so the JSON-RPC stdout stream is untouched and every determinism/protocol gate is unaffected.
     // NOTE: the design specified a `--mcp-timings` CLI flag; cli.h/main.cpp are owned by a concurrent agent this
     // round, so we use the env var instead (recorded in bench/PROFILE.md's appendix) — same zero-cost-off contract.
@@ -3413,7 +3451,7 @@ inline int runMcp( const McpStdioConfig& config )
         }
 
         // per-request timing capture (only when the env observable is on — zero clock/atomic work otherwise).
-        const McpRequestTiming timing( timingsOn );
+        const McpRequestTiming timing( timingsOn, mcpWorkFields() );
 
         const McpDispatchResult r = dispatchMcpLine( line, config.topK, config.stable, config.noRedact, policy );
         if( r.isNotification )

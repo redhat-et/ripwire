@@ -555,7 +555,7 @@ inline int runMcpHttp( const McpHttpConfig& cfg )
     const bool authRequired = !cfg.token.empty();
 
     // MEASURE-FIRST parity with the stdio loop: RIPWIRE_MCP_TIMINGS emits ONE stderr line per handled
-    // request (verb, wall-ms, rebuilt=0|1) — off by default (byte-identical, silent). The rebuilt bit is
+    // request (verb, wall-ms, rebuilt=0|1, the work keys of mcpWorkFields) — off by default (byte-identical, silent). The rebuilt bit is
     // what the workspace-pinning gate reads to assert an off-workspace refusal did NOT rebuild the index.
     const bool timingsOn = std::getenv( "RIPWIRE_MCP_TIMINGS" ) != nullptr;
 
@@ -642,7 +642,7 @@ inline int runMcpHttp( const McpHttpConfig& cfg )
         {
             // authorized, well-formed POST /mcp → the SAME shared handler the stdio loop uses. A notification
             // (no id) gets a bodyless 202; everything else a 200 with the JSON-RPC response as the body.
-            const McpRequestTiming timing( timingsOn );
+            const McpRequestTiming timing( timingsOn, mcpWorkFields() );
 
             const McpDispatchResult r = dispatchMcpLine( req.body, cfg.topK, cfg.stable, cfg.noRedact, policy );
             if( r.isNotification )

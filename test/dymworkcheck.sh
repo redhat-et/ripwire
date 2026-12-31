@@ -38,7 +38,9 @@
 # counts FAILS.
 # (B) the bound: cells and passes at or under the per-pair formula above. (A) the answer: the hint names the winner, the
 # name the construction makes nearest. (O) counters off: without the variable stdout and stderr carry no counter line,
-# and with it stdout is byte-identical and stderr is the same plus exactly that one line.
+# and with it stdout is byte-identical and stderr is the same plus exactly that one line. (M) over MCP with
+# RIPWIRE_MCP_TIMINGS=1: the find_symbol miss's `ripwire-timing` line carries this request's dym_passes/dym_cells (> 0),
+# tools/list's carries dym_passes=0 dym_cells=0, and every line keeps the old fields first with the work keys after.
 #
 # MUTATION CONTROL (recorded 2026-12-31): restoring the pre-#1187 doubling loop in rawDistance (band starts at
 # std::min(cap, std::max(4, int(delta))), then `band = band > cap / 2 ? cap : band * 2;`) FAILS (B1) and (B2) and passes
@@ -58,7 +60,7 @@ command -v python3 >/dev/null 2>&1 || { echo "dymworkcheck: python3 required"; e
 echo "dymworkcheck: BIN=$BIN"
 
 python3 -E - "$BIN" <<'PY'
-import os, random, re, subprocess, sys, tempfile
+import json, os, random, re, subprocess, sys, tempfile
 from pathlib import Path
 
 BIN = sys.argv[1]
@@ -118,6 +120,25 @@ with tempfile.TemporaryDirectory() as tmp:
     check("dymosa" not in off.stderr, "(O1) without the variable stderr carries no counter line")
     check(on.stdout == off.stdout and on.returncode == off.returncode, "(O2) stdout and exit code are byte-identical with the counters on")
     check(len(hits) == 1 and line.sub("", on.stderr, count=1) == off.stderr, "(O3) stderr with the counters on = stderr without them + the one counter line")
+
+    # (M) the same counters, per request, on the MCP timing line
+    call = lambda i, name, args: {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}
+    reqs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize"}, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            call(3, "find_symbol", {"path": str(fx), "symbol": typed})]
+    mcp = subprocess.run([BIN, "--mcp"], cwd=fx, input="".join(json.dumps(r) + "\n" for r in reqs), env=dict(os.environ, RIPWIRE_MCP_TIMINGS="1"),
+                         capture_output=True, text=True, timeout=300)
+    timing = [l for l in mcp.stderr.splitlines() if l.startswith("ripwire-timing ")]
+    shape = re.compile(r"^ripwire-timing verb=\S+ wall_ms=[0-9.]+ rebuilt=[01] vri=[01] hmint=\d+( [a-z_]+=\d+)+$")
+    fields = lambda l: dict(kv.split("=", 1) for kv in l.split()[1:])
+    check(len(timing) == 3 and all(shape.match(l) for l in timing), f"(M1) one timing line per request, old fields first, work keys after: {len(timing)} lines")
+    by = {fields(l)["verb"]: fields(l) for l in timing}
+    miss, idle = by.get("find_symbol", {}), by.get("tools/list", {})
+    check(winner[:40] in mcp.stdout and "did you mean" in mcp.stdout, "(M2) the MCP miss suggests the same winner")
+    check(int(miss.get("dym_passes", 0)) >= K and int(miss.get("dym_cells", 0)) > 0,
+          f"(M3) the miss's timing line reports its edit-distance work: dym_passes={miss.get('dym_passes')} dym_cells={miss.get('dym_cells')}")
+    check(idle.get("dym_passes") == "0" and idle.get("dym_cells") == "0",
+          f"(M4) tools/list does no edit distance and says 0: dym_passes={idle.get('dym_passes')} dym_cells={idle.get('dym_cells')}")
+    check(list(miss) == list(idle), "(M5) the same keys in the same order on every line (0 printed, never omitted)")
 
 print("ALL PASS" if not fails else f"{len(fails)} FAIL(S)")
 sys.exit(1 if fails else 0)
