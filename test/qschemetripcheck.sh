@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-31, #1182 (Swift flag after an order comparison): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 480 -> 482 (placeholder, rich 483): the Swift steering walk reads what follows `a < b &&`.
+#   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 925d32d688…537e379895.
 # 2026-12-31, train/community-1230 (#1168 landed after #1166 on main 597bca6ca): RE-PINNED with UPDATE_GOLDEN=1. Watched text:
 #   kParserVer and kIngestParserVerMirror 478 -> 480 (rich 481), the landing number above #1166's 478; the PR's 474 placeholder
 #   (entry below) sat above 464. kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 00f4e97ce3…33071cd4f1.

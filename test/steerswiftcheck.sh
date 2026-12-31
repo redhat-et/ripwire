@@ -90,5 +90,17 @@ check s22 steerinitguard 1 "guard let seen = Optional(seen) reads the outer flag
 check s22b steerinitif 1 "if let seen = Optional(seen) reads the outer flag"
 check s22c steerinittuple 1 "if case let (seen, n) = (seen, 1) reads the outer flag"
 check s22d steerinitnext "" "a later clause's value reads the bound name"
+# #1182: red before the fix on s23, s23b, s23c, s23d, s23e, s23f, s23h.
+check s23 steerafterless 1 "a flag after an order comparison and && is a read"
+check s23b steerafterlesswhile 1 "the same in a while condition"
+check s23c steerafterlessrepeat 1 "the same in a repeat-while condition"
+check s23d steerafterlessor 1 "a flag after an order comparison and || is a read"
+check s23e steerafterlesschain 1 "a flag after two comparisons and another flag is a read"
+check s23f steerafterlessdefault 1 "a flag after a comparison with a ?? bound is a read"
+check s23g steerbeforeless 1 "the same flag before the comparison"
+check s23h steerafterlessguard 1 "the same in a guard condition"
+check s24 steerboundleft "" "the left operand of a comparison before && stays a bound"
+check s24b steerboundright "" "the right operand of a comparison before && stays a bound"
+check s24c steerboundlater "" "a bound in a later comparison stays a bound"
 if [ "$fail" = 0 ]; then echo "steerswiftcheck: PASS"; else echo "steerswiftcheck: FAIL"; fi
 exit "$fail"

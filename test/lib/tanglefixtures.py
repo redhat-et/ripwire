@@ -429,6 +429,19 @@ def write_swift(d):
     fixture("steerclausebound", maybe, "flag, let seen = maybe, seen")
     fixture("steerclausetuple", maybe + "    let pair = (flag, 1)\n", "case let (seen, n) = pair, seen, n > 0")
     write_swift_branches(fixture, flag, maybe)
+    # #1182. The grammar hands an order comparison the rest of the condition: the flag there is a read, a bound still is not.
+    fixture("steerafterless", flag, "total < 9 && !seen")
+    fixture("steerbeforeless", flag, "!seen && total < 9")
+    fixture("steerafterlessor", flag, "total < 9 || seen")
+    fixture("steerafterlesschain", flag, "total < 9 && total > 3 && flag && seen")
+    fixture("steerafterlessdefault", flag + "    let most: Int? = nil\n", "total < most ?? 9 && !seen")
+    fixture("steerafterlesswhile", flag, "", test="    while total < 9 && !seen {\n        total += 1\n    }\n")
+    fixture("steerafterlessrepeat", flag, "", test="    repeat {\n        total += 1\n    } while total < 9 && !seen\n")
+    fixture("steerafterlessguard", flag, "", test="    guard total < 9 && !seen else { return total }\n")
+    cursor = "    var pos = 0\n    pos += 1\n"
+    fixture("steerboundleft", cursor, "pos < 9 && flag")
+    fixture("steerboundright", cursor, "total < pos && flag")
+    fixture("steerboundlater", cursor, "total < 9 && flag && total < pos")
 
 
 def write_kotlin(d):
