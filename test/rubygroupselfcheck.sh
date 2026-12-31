@@ -36,7 +36,8 @@
 #   (e) a method of a reopened Class or Module, or of a module one includes, is kept anywhere in a group, though only the group's own body is a class
 #       object (inside `it` self is an example, which answers neither).
 #   (f) a module is known as far as the include writes its path: `include Admin::Helpers` keeps Admin::Helpers (and an
-#       Outer::Admin::Helpers) and not Other::Helpers, but a bare `include Tools` keeps Shed::Tools' methods too.
+#       Outer::Admin::Helpers) and not Other::Helpers, but a bare `include Tools` keeps Shed::Tools' methods too, and
+#       `include Suite::Helper::Crate` keeps a top-level Crate's: either path may be the other's tail.
 #   (g) `[ A, B ].each { |m| config.include m }` names no constant at the include: A's and B's methods are refused.
 #   (h) `RSpec.configuration.include M`, written outside a configure block, is not read: M's methods are refused.
 #   (i) an include in a reopened Minitest::Spec is that class's, not a group's: its methods are refused in `describe … do`.
@@ -277,12 +278,17 @@ RUBY
 cat > "$FIX/spec/support/other_helpers.rb" <<'RUBY'
 module Other
   module Helpers
+    include GadgetKit
     def other_only
       true
     end
   end
 end
 RUBY
+printf 'module GadgetKit\n  def gadget_call\n    true\n  end\nend\n' > "$FIX/lib/gadget_kit.rb"
+# a module written by its full path, and a top-level one named like that path's tail (floor f)
+printf 'module Suite\n  module Helper\n    module Crate\n      def crate_named\n        true\n      end\n    end\n  end\nend\n' > "$FIX/spec/support/suite_crate.rb"
+printf 'module Crate\n  def crate_loose\n    true\n  end\nend\n' > "$FIX/lib/crate.rb"
 
 # a helper spec whose path names `helpers/` twice: the location rule is the spec/helpers/ DIRECTORY, wherever it sits
 cat > "$FIX/app/helpers/crumb_helper.rb" <<'RUBY'
@@ -315,6 +321,7 @@ RSpec.describe "review" do
     include CaseHelper
   end
   include Admin::Helpers
+  include Suite::Helper::Crate
   include Tools
 
   FactoryBot.define do
@@ -330,6 +337,9 @@ RSpec.describe "review" do
     global_tick # @main_include
     admin_only # @qualified_include
     other_only # @other_qualified
+    gadget_call # @other_ancestor
+    crate_named # @full_path
+    crate_loose # @path_tail
     use_top # @bare_include
     use_shed # @bare_namesake
     stamp_group :example # @class_in_example
@@ -894,6 +904,8 @@ reaches case_on        "CaseHelper::case_on#"             $REV cond_body_include
 reaches global_tick    "GlobalHelper::global_tick#"       $REV main_include        "a top-level include mixes the module into Object"
 reaches admin_only     "admin_helpers.rb::Helpers::admin_only#" $REV qualified_include "include Admin::Helpers: the module of that path"
 refused other_only     $REV other_qualified      "and not Other::Helpers, whose last segment is the same"
+refused gadget_call    $REV other_ancestor       "nor what Other::Helpers includes: the ancestor walk starts at Admin::Helpers"
+reaches crate_named    "Crate::crate_named#"              $REV full_path           "include Suite::Helper::Crate"
 reaches use_top        "Tools::use_top#"                 $REV bare_include         "include Tools"
 reaches stamp_group    "Class::stamp_group#"              $REV class_body          "at the group's own body self is the group class: Class's method"
 reaches spin           "Widget::spin#"                    $REV abs_class_new       "::Class.new's block is the new class's: left as before"
@@ -958,6 +970,7 @@ pinned spin_count    $REV   nested_factory "Widget::spin_count#"     "b: so is a
 pinned cents         $MODEL other_group_include "MoneyHelper::cents#" "d: a group's include counts for every group"
 pinned stamp_group   $REV   class_in_example "Class::stamp_group#"   "e: Class's method is kept inside an example too"
 pinned use_shed      $REV   bare_namesake "shed_tools.rb::Tools::use_shed#" "f: a module included by its bare name keeps every module's of that name"
+pinned crate_loose   $REV   path_tail     "lib/crate.rb::Crate::crate_loose#" "f: and a top-level module named like the written path's tail"
 pinned table_each    $DSL   extend_in_example "TableHelper::table_each#" "e: an extended module's method is kept inside an example too"
 pinned sig           $ANC   module_include_in_example "Sig::sig#"    "e: what a reopened Module includes is kept inside an example too"
 # lost NAME MARK FLOOR — a helper Ruby does run, refused because the spelling that mixes it in is not read

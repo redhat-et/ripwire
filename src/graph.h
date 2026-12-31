@@ -5,6 +5,7 @@
 
 #include "model.h"
 #include "elixir_resolve.h"      // lexical module/name/arity resolution; reuses cached Binding records
+#include "ruby_frameworks.h"     // the Rails rows of the builtin-method gate: which framework tables a tree joins
 #include "ruby_groupself.h"      // an RSpec example group's self: its blocks and the modules it mixes in (RubyTopSelf reads it)
 #include "filter.h"              // isTestPath — for the Q2 tested= post-pass
 #include "pageview.h"            // LB-H: kImportReachRowCap — the import tier's display cap lives with the rest of the truncation vocabulary
@@ -4760,6 +4761,21 @@ inline JsImportTables buildJsImportTables( const IngestResult& ing, const WsIncl
 //       Ruby — a bare call is an implicit-self send and reaches a top-level def: Admit. A call with an explicit
 //         receiver cannot reach one (top-level defs are private methods of Object): Impossible.
 //
+// FRAMEWORK ROWS (test/rubyframeworknamescheck.sh; ruby_frameworks.h). A framework that gives every object, record or
+// relation its methods is a builtin type's twin in a tree that uses it: `scope.where( … )`, `rows.pluck( :id )`,
+// `params[ :q ].present?` and `Time.zone.now` on a receiver no rule typed bound the ONE application method of the name — a
+// test double's `where`, a value class's `present?` — 20 of 20 sampled sites wrong on one Rails application, 18 of 20 on
+// another. Such a framework's table (externalnames.h kRubyActiveSupportMethodNames, kRubyActiveRecordMethodNames) joins
+// Ruby's builtin table (Tables::rubyFrameworks) when the tree writes a constant under one of the framework's
+// namespaces and does not open its home constant (so the Rails gems' own trees keep their maps), and appliesTo reads
+// both. judge() asks the same evidence, except of a method the tree itself gives the framework's objects — one it adds to a
+// reopened framework class (`class ActiveRecord::Relation`) or to a module it hands to one (`ActiveRecord::Base.prepend( M )`)
+// — or every object, in a reopened Object, Kernel or BasicObject, or the objects of one of Ruby's own classes (`class Array;
+// def second`; ruby_frameworks.h kRubyCoreClasses): RubyFrameworks::ownDefs. A split with an evidenced arm stays whole (FE-B's
+// name-only narrowing is the builtin table's alone: builtinNamed). Floor (4) below is the price, and it is wider here: the 893 ActiveRecord names include ones an
+// application defines on its own classes (`update`, `save`, `name`), and a call on an object whose class the file never
+// names loses that edge to declined_calls= until a receiver rule types it.
+//
 // STATED FLOORS, each measured or probed:
 //   (1) the evidence is a class NAME, as CHA-lite's is: two same-named classes share it;
 //   (2) the grain is the FILE: a builtin call in a file that also works with the in-repo class keeps its edge (the
@@ -4939,6 +4955,7 @@ struct BuiltinMethodGate
                                                                          // binding or import names the class (sameFileReceiverEvidence)
         SymbolsByFile                                  containersByFile; // fileId → class-like and function-like symbol ids (ownerOf)
         bool                                           active = false;
+        RubyFrameworks                                 rubyFrameworks;   // the framework rows in use in THIS tree (FRAMEWORK ROWS above)
     };
     Tables&                                        tbl;
     HashMap<std::string, std::uint32_t>&           classId        = tbl.classId;
@@ -4979,6 +4996,13 @@ struct BuiltinMethodGate
         {
             return false;
         }
+        return builtinNamed( r ) || tbl.rubyFrameworks.names( r.lang, r.calleeName );
+    }
+
+    // Is the call's name in its language's OWN builtin table? A name only a framework row holds asks the same evidence but
+    // never narrows a name-only split (resolveworker.h's FE-B block).
+    static bool builtinNamed( const Reference& r )
+    {
         const std::span<const std::string_view> table = tableFor( r.lang );   // strictly sorted: externalnames.h's static_asserts
         return rw::sortutil::binarySearch( table.begin(), table.end(), std::string_view( r.calleeName ), rw::sortutil::svLess );
     }
@@ -5139,6 +5163,10 @@ struct BuiltinMethodGate
         }
         if( owner != kNoClass )
         {
+            if( !tbl.rubyFrameworks.ownDefs.empty() && tbl.rubyFrameworks.ownDefs.contains( c ) && !builtinNamed( r ) )
+            {
+                return Verdict::Admit;   // the tree itself gives this method to the framework's own objects, or to every one
+            }
             // Python, a receiver other than self/cls: the class being DEFINED in the caller's file is no evidence that
             // this receiver is an instance of it. registry.py defines ConnectionPool and calls `data.get( "repos" )` on
             // a json dict and `entry.get( "alias" )` on a dict row; the file-grain rule bound all four such calls to
@@ -7308,7 +7336,8 @@ inline RubyClassObjects::Tables buildRubyClassObjects( const IngestResult& ing, 
     return tables;   // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
-// The Ruby constant index as an example group's self reads it (ruby_groupself.h RubyGroupSelf::noteAncestors).
+// The Ruby constant index as an example group's self (ruby_groupself.h RubyGroupSelf::noteAncestors) and the framework rows
+// (ruby_frameworks.h rubyHandedModules) read it.
 struct RubyConstantAncestry
 {
     const RubyBaseScope&                                       bases;
@@ -7330,6 +7359,28 @@ struct RubyConstantAncestry
     // its includer's class object? What a module extends itself with stays its own, and only a
     // root has a superclass, itself a root (Class < Module < Object).
     static bool handsOn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass && e.how != RubyAncestry::Extend; }
+
+    // Every ancestor the constants in `open` hand on, theirs too, into `reached`; `visit` sees each new one once.
+    template<class Visit>
+    void handOn( std::vector<std::string> open, HashSet<std::string>& reached, const Visit& visit ) const
+    {
+        while( !open.empty() )
+        {
+            const std::string from = std::move( open.back() );
+            open.pop_back();
+            for( const RubyAncestorEdge& e : edgesOf( from ) )
+            {
+                if( handsOn( e ) && reached.insert( e.fqn ).second )
+                {
+                    visit( e.fqn );
+                    open.push_back( e.fqn );
+                }
+            }
+        }
+    }
+
+    // Every module `from`'s own objects or its class object answer: what it mixes in, on either side.
+    static bool mixesIn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass; }
 };
 
 // RubyTopSelf's example groups over one graph. RESOLVE-WORKERS: built once, on the caller's thread — reach.ancestorsOf is the
@@ -12582,6 +12633,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     const RubyTypedReceivers       rubyTypes{ .reach = rubyReach, .up = rubyUp, .narrower = narrower, .tbl = rubyTypesTables };
     RubyClassObjects::Tables       rubyClassTables = buildRubyClassObjects( ing, rubyTypes, rubyBases );   // a receiver that is a class
     const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
+    const auto rubySingletonDef = [ &rubyClassTables ]( NodeId id ) { return id < rubyClassTables.defSides.size() && ( rubyClassTables.defSides[ id ] & kRubyDefSingleton ) != 0; };
+    builtinGateTables.rubyFrameworks = rubyFrameworksInUse( ing, rubyBases, RubyConstantAncestry { .bases = rubyBases, .sides = rubyClassTables.fqnSides }, kRubyInstanceRoots,
+                                                            rubySingletonDef );   // before any call is judged
     RubyTopSelf::Tables            rubyTopTables = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
     rubyTopTables.groups = buildRubyExampleGroups( ing, rubyReach, rubyBases, rubyClasses );
     const RubyTopSelf              rubyTop{ .ing = ing, .reach = rubyReach, .tbl = rubyTopTables };

@@ -3540,11 +3540,14 @@ struct ResolveWorker : ResolveRefs
                         gateRefused.push_back( c );
                     }
                 }
-                if( anyReal && anyAdmitted && nameOnly )
+                if( anyReal && anyAdmitted && nameOnly && BuiltinMethodGate::builtinNamed( r ) )
                 {
                     // FE-B: a name-only call's tier is WIDER than the ladder's pick (every same-file and same-directory candidate),
                     // so "the decision stands" would hand a builtin-named call every class's method in reach. A CLASS-owned
                     // target still needs the gate's evidence; a module or object-literal member (no class to look for) stays.
+                    // Not for a name only a framework row holds (FRAMEWORK ROWS): its evidenced arm is as often the file's own
+                    // class beside a receiver of the framework's type (`column.name` in a file naming Migration bound
+                    // Migration#name, 4 of 5 sampled on ActiveRecord's own tree), so that split stays a split, as floor (3) keeps one.
                     std::erase_if( tier, [ & ]( NodeId c )
                     {
                         if( c == r.fromSymbol )

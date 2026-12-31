@@ -4014,16 +4014,11 @@ inline void rubyScopeBaseReferences( RubyBaseScope& sc, const IngestResult& ing 
     }
 }
 
-inline RubyBaseScope buildRubyBaseScope( const IngestResult& ing )
+// The constants a tree opens, with no base scoped yet: the index, every open's constant, and each constant's symbols.
+// ruby_frameworks.h reads this alone in a tree that writes no Ruby base.
+inline RubyBaseScope rubyConstantScope( const IngestResult& ing )
 {
     RubyBaseScope sc;
-    const auto isRubyBase = []( const Reference& r ) noexcept { return r.isInherit && r.lang == Lang::Ruby; };
-    const auto isMainMixin = []( const Binding& b ) noexcept { return b.kind == LocalBindKind::RubyMainMixin; };   // graph.h rubyMainObjectMixins reads classesByFqn too
-    if( std::none_of( ing.references.begin(), ing.references.end(), isRubyBase ) && std::none_of( ing.bindings.begin(), ing.bindings.end(), isMainMixin ) )
-    {
-        return sc;
-    }
-    PROFILE_SCOPE_DESCRIBE( "buildGraph/ruby: base scoping" );
     sc.ix = buildRubyConstantIndex( ing );
     for( const std::vector<RubyOpenRec>& opens : sc.ix.opensByFile )
     {
@@ -4040,6 +4035,19 @@ inline RubyBaseScope buildRubyBaseScope( const IngestResult& ing )
             sc.classesByFqn[ *fqn ].push_back( s.id );   // ids ascending → each list is in id order
         }
     }
+    return sc;
+}
+
+inline RubyBaseScope buildRubyBaseScope( const IngestResult& ing )
+{
+    const auto isRubyBase = []( const Reference& r ) noexcept { return r.isInherit && r.lang == Lang::Ruby; };
+    const auto isMainMixin = []( const Binding& b ) noexcept { return b.kind == LocalBindKind::RubyMainMixin; };   // graph.h rubyMainObjectMixins reads classesByFqn too
+    if( std::none_of( ing.references.begin(), ing.references.end(), isRubyBase ) && std::none_of( ing.bindings.begin(), ing.bindings.end(), isMainMixin ) )
+    {
+        return {};
+    }
+    PROFILE_SCOPE_DESCRIBE( "buildGraph/ruby: base scoping" );
+    RubyBaseScope sc = rubyConstantScope( ing );
     rubyScopeMixinReferences( sc, ing );   // parser version 131: mixins first, then the superclass half skips them
     rubyScopeBaseReferences( sc, ing );
     return sc;

@@ -58,8 +58,7 @@ inline constexpr std::size_t kBackHopWidth = 16;
 // candidate the resolver declined between: the acceptance hand-check rejected every such declined site as a way in or a crossing.
 inline bool builtinSpelledCall( const Reference& call ) noexcept
 {
-    const std::span<const std::string_view> table = BuiltinMethodGate::tableFor( call.lang );
-    return call.qualifier.empty() && rw::sortutil::binarySearch( table.begin(), table.end(), std::string_view( call.calleeName ), sortutil::svLess );
+    return call.qualifier.empty() && BuiltinMethodGate::builtinNamed( call );
 }
 
 // #11 (HOP1 Stage 0, hono `this.router.match( method, path )`): builtinSpelledCall reads the NAME alone, so a declined call on a
