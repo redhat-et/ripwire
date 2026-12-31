@@ -197,10 +197,10 @@ bool checkLongFoldedTie()
     return true;
 }
 
-// The raw pass under a folded-equal tie starts its band at the separators the fold removed, not at 4:
-// 100 folded-equal names with a long shared body and few separators stay cheap (CodeRabbit on #1104,
-// the ~0.5 s case), and the widening loop is never entered when the separator count already covers the
-// true distance.
+// The raw pass under a folded-equal tie tries a narrow band first and only widens to the separator
+// count: a long shared body with few separators stays cheap (CodeRabbit on #1104), and a dense but
+// close pair is not made to pay the full matrix (CodeRabbit on #1187: "_a_a_..." against "-a_a_..."
+// has distance 2, not the 2,004 separators).
 bool checkFoldedRawBandStartsAtSeparators()
 {
     const std::string body( 1900, 'a' );
@@ -212,7 +212,14 @@ bool checkFoldedRawBandStartsAtSeparators()
     const auto score = query.score( cand, 3 );
     if( score.tier != rw::NameMatchTier::FoldedExact || score.rawDist != 8 ) { return false; }
     for( int i = 0; i < 100; ++i ) { if( query.score( cand, 3 ).rawDist != 8 ) { return false; } }
-    return true;
+
+    // Dense separators, small true distance: a wide first band would make this a full-matrix pass.
+    std::string dense;
+    for( int i = 0; i < 1000; ++i ) { dense += "a_"; }
+    const std::string denseTyped = "_" + dense + "_", denseCand = "-" + dense + "-";
+    rw::NameQuery denseQuery( denseTyped );
+    const auto denseScore = denseQuery.score( denseCand, 3 );
+    return denseScore.tier == rw::NameMatchTier::FoldedExact && denseScore.rawDist == 2;
 }
 
 bool checkNearestNamesDuplicates()

@@ -263,9 +263,10 @@ struct NameQuery
 
     // A folded match can be many separators away, and the true raw distance is bounded by the
     // separators the fold removed on both sides: every other edit would change the folded key and
-    // take the candidate out of this tier. That count caps the band, so the DP is linear in the
-    // name length even when the tie-break cap is unlimited (CodeRabbit on #1104: 100 folded-equal
-    // 2,000-character names cost ~0.5 s when the band widened to the full length).
+    // take the candidate out of this tier. A narrow pass first, then one jump to that bound: the
+    // doubling loop alone paid several passes over the full length when the tie-break cap was
+    // unlimited (CodeRabbit on #1104), while a wide band first made a dense-but-close pair pay the
+    // full matrix (CodeRabbit on #1187: "_a_a_..." against "-a_a_..." has distance 2, not 2,004).
     int rawDistance( std::string_view cand, std::size_t prefix, int cap ) const
     {
         std::string_view target = typed.lower;
@@ -279,12 +280,14 @@ struct NameQuery
         const auto delta = dym_detail::lengthDelta( cand, target );
         if( delta > std::size_t( cap ) ) { return dym_detail::tooFar( cap ); }
         const auto separators = ( cand.size() - dym_detail::foldedKeySize( cand ) ) + ( target.size() - dym_detail::foldedKeySize( target ) );
-        int band = std::min( cap, std::max( { 4, int( delta ), int( std::min<std::size_t>( separators, std::numeric_limits<int>::max() ) ) } ) );
+        const int  narrow = std::max( 4, int( delta ) );
+        const int  wide   = std::min( cap, std::max( narrow, int( std::min<std::size_t>( separators, std::numeric_limits<int>::max() ) ) ) );
+        int        band   = std::min( cap, narrow );
         for( ;; )
         {
             const int dist = dym_detail::boundedOsa( cand, target, band );
             if( dist <= band || band == cap ) { return dist; }
-            band = band > cap / 2 ? cap : band * 2;
+            band = band < wide ? wide : band > cap / 2 ? cap : band * 2;
         }
     }
 
