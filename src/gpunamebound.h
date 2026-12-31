@@ -352,14 +352,34 @@ inline bool nameLoadArgumentAt( const NameLoadCallShape& shape, std::string_view
     return open != std::string_view::npos && text[ open ] == '(' && callParenAt( shape, text, spans, open );
 }
 
+// What one answer knows: whether the selector names a GPU entry point, and (for the verbs that count uses) its string sites. It is the
+// DISCLOSE sink of the check's degrade paths: each sets `unread`, which the answer prints as name_bound_unread="1".
+struct GpuNameBound
+{
+    enum class DisclosureWhy : std::uint8_t
+    {
+        DefinitionUnread,   // a candidate definition's file could not be read back: whether it is an entry point is unknown
+        ScanCut,            // the literal scan did not read every file (unreadable, a degraded worker, its budget) or a hit file of a
+                            // load language could not be read back or classified: a load there is neither counted nor ruled out
+    };
+    bool                        entry  = false;
+    bool                        unread = false;
+    std::vector<NameStringSite> strings;
+    void                        disclose( DisclosureWhy ) noexcept { unread = true; }
+};
+
 // The indexed files that hold `"name"` or `'name'` anywhere: the literal grep's own collection (its trigram sieve on a cached
-// run), sorted unique.
-inline std::vector<std::uint32_t> quotedNameFiles( const IngestResult& ing, std::string_view name )
+// run), sorted unique. A scan that did not read every file is disclosed to `nb`.
+inline std::vector<std::uint32_t> quotedNameFiles( const IngestResult& ing, std::string_view name, GpuNameBound& nb )
 {
     const std::array<std::string, 2> quoted { "\"" + std::string( name ) + "\"", "'" + std::string( name ) + "'" };
     std::vector<std::uint32_t>       files;
     for( const GrepCollection& c : grepCollectEach( ing, quoted, /*regex=*/false, /*noPrefilter=*/false ) )
     {
+        if( !c.cleanScan() )
+        {
+            DISCLOSE( nb, GpuNameBound::DisclosureWhy::ScanCut, "uses: the by-name literal scan did not read every file — string uses are a floor (name_bound_unread=1)" );
+        }
         for( const GrepRawHit& r : c.raw )
         {
             files.push_back( r.fileId );
@@ -398,13 +418,13 @@ inline std::vector<GrepRawHit> nameLoadLiterals( std::uint32_t fileId, std::stri
 }
 
 // The by-name loads of `name` in indexed files (WHAT rules 1-3), in the use-site rows' tier-then-path, line order. A test file or a
-// file of a language with no load shape is not read at all.
-inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std::string_view name, bool useMemo )
+// file of a language with no load shape is not read at all; one that is but cannot be read back or classified is disclosed to `nb`.
+inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std::string_view name, bool useMemo, GpuNameBound& nb )
 {
     std::vector<std::uint32_t>            files;
     std::vector<const NameLoadCallShape*> shapes;
     std::vector<std::string>              paths;
-    for( const std::uint32_t f : name.empty() ? std::vector<std::uint32_t>{} : quotedNameFiles( ing, name ) )
+    for( const std::uint32_t f : name.empty() ? std::vector<std::uint32_t>{} : quotedNameFiles( ing, name, nb ) )
     {
         const auto shape = std::ranges::find( kNameLoadCallShapes, langOfPath( ing.files[ f ] ), &NameLoadCallShape::lang );
         if( shape != std::ranges::end( kNameLoadCallShapes ) && !isTestPath( rootRelPath( ing, f ) ) )
@@ -418,10 +438,14 @@ inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std
     std::vector<GrepRawHit> raw;
     for( std::size_t i = 0; i < files.size(); ++i )
     {
-        // unreadable, binary or a failed parse: the tier is unknown, so nothing is counted from that file
+        // unreadable, binary or a failed parse: the tier is unknown, so nothing is counted from that file, and the count is a floor
         if( const std::optional<std::string> text = batch.perFile[ i ].isParsed ? docparse::detail::readWholeFile( paths[ i ] ) : std::nullopt )
         {
             std::ranges::copy( nameLoadLiterals( files[ i ], *text, batch.perFile[ i ], name, *shapes[ i ] ), std::back_inserter( raw ) );
+        }
+        else
+        {
+            DISCLOSE( nb, GpuNameBound::DisclosureWhy::ScanCut, "uses: a host file holding the quoted name could not be read back or classified — string uses are a floor (name_bound_unread=1)" );
         }
     }
     std::vector<NameStringSite> out;
@@ -437,20 +461,6 @@ inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std
                       } );
     return out;
 }
-
-// What one answer knows: whether the selector names a GPU entry point, and (for the verbs that count uses) its string sites. It is the
-// DISCLOSE sink of the check's degrade paths: each sets `unread`, which the answer prints as name_bound_unread="1".
-struct GpuNameBound
-{
-    enum class DisclosureWhy : std::uint8_t
-    {
-        DefinitionUnread,   // a candidate definition's file could not be read back: whether it is an entry point is unknown
-    };
-    bool                        entry  = false;
-    bool                        unread = false;
-    std::vector<NameStringSite> strings;
-    void                        disclose( DisclosureWhy ) noexcept { unread = true; }
-};
 
 // The facts for a selector whose definitions are `defs` and whose use sites are matched by `name`; `wantStrings` false = the
 // callers verb, which counts no use. Every selector that names no entry point, and whose candidates were all read, gets {} and pays
@@ -469,7 +479,7 @@ inline GpuNameBound gpuNameBound( const IngestResult& ing, std::span<const NodeI
     }
     if( ( nb.entry || nb.unread ) && wantStrings )
     {
-        nb.strings = nameStringSites( ing, name, useMemo );
+        nb.strings = nameStringSites( ing, name, useMemo, nb );
         // a literal inside one of the definitions' own bodies (`kda_unsupported_arch( "kda_chunk_fused" )` in kda_chunk_fused) is
         // the function naming itself, never a host binding it
         std::erase_if( nb.strings, [ & ]( const NameStringSite& s ) { return std::ranges::contains( defs, s.from ); } );

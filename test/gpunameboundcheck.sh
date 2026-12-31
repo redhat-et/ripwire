@@ -323,6 +323,39 @@ else
     chmod 644 "$U/gone.cu"
 fi
 
+# ── M) the string scan could not read a host file (PR #1193 review): the count it gives is a floor, so --uses and --safe-delete
+#       say name_bound_unread="1" and --safe-delete reads unmodelled (next= the literal grep), never none-found ───────────────
+# unread/kernels.cu holds scanKernel; unread/load_scan.cpp:6, its only load, is made unreadable after a COPY was indexed.
+if [ "$( id -u )" = 0 ]; then
+    ok "M: SKIP — running as root, which reads a mode-000 file, so nothing can be made unreadable here"
+else
+    U="$TMP/unread-m"; mkdir -p "$TMP/cache-m"; cp -R "$FIX/unread" "$U"
+    rwc "$TMP/cache-m" "$U" --safe-delete=scanKernel >"$TMP/m0"
+    u="$( attr safe-delete uses <"$TMP/m0" )"; risk="$( attr safe-delete risk <"$TMP/m0" )"
+    check "M: control (readable) --safe-delete=scanKernel uses=$u risk=$risk, no name_bound_unread" \
+          "M: control (readable) --safe-delete=scanKernel uses=${u:-?} risk=${risk:-?} or name_bound_unread rode" \
+          eval '[ "$u" = "1" ] && [ "$risk" = "uses-exist" ] && lacks name_bound_unread "$TMP/m0"'
+    chmod 000 "$U/load_scan.cpp"
+    mseen=0; [ -r "$U/load_scan.cpp" ] || mseen=1
+    check "M: premise — load_scan.cpp is unreadable ($mseen)" "M: premise — load_scan.cpp still reads: the arm saw nothing" [ "$mseen" = 1 ]
+    rwc "$TMP/cache-m" "$U" --safe-delete=scanKernel --legend=full >"$TMP/m1"
+    u="$( attr safe-delete uses <"$TMP/m1" )"; risk="$( attr safe-delete risk <"$TMP/m1" )"; nb="$( attr safe-delete name_bound <"$TMP/m1" )"
+    nbu="$( attr safe-delete name_bound_unread <"$TMP/m1" )"; nx="$( attr safe-delete next <"$TMP/m1" )"
+    check "M: --safe-delete=scanKernel uses=$u risk=$risk name_bound=$nb name_bound_unread=$nbu next=$nx" \
+          "M: --safe-delete=scanKernel uses=${u:-?} risk=${risk:-?} name_bound=${nb:-absent} name_bound_unread=${nbu:-absent} next=${nx:-absent}, want 0 unmodelled 1 1 --grep=scanKernel" \
+          eval '[ "$u" = "0" ] && [ "$risk" = "unmodelled" ] && [ "$nb" = "1" ] && [ "$nbu" = "1" ] && [ "$nx" = "--grep=scanKernel" ]'
+    check "M: --safe-delete=scanKernel legend defines name_bound_unread= and its risk reading" "M: --safe-delete=scanKernel legend lacks a clause" \
+          eval 'has "name_bound_unread=1:" "$TMP/m1" && has "risk= then reads unmodelled" "$TMP/m1"'
+    rwc "$TMP/cache-m" "$U" --uses=scanKernel >"$TMP/m2"
+    nbu="$( attr uses name_bound_unread <"$TMP/m2" )"
+    check "M: --uses=scanKernel name_bound_unread=$nbu" "M: --uses=scanKernel name_bound_unread=${nbu:-absent}, want 1" [ "$nbu" = "1" ]
+    rwc "$TMP/cache-m" "$U" --callers=scanKernel >"$TMP/m3"
+    nb="$( attr callers name_bound <"$TMP/m3" )"
+    check "M: --callers=scanKernel name_bound=$nb, no name_bound_unread (it scans no string)" "M: --callers=scanKernel name_bound=${nb:-absent} or name_bound_unread rode" \
+          eval '[ "$nb" = "1" ] && lacks name_bound_unread "$TMP/m3"'
+    chmod 644 "$U/load_scan.cpp"
+fi
+
 # ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
 for s in blurKernel addKernel; do
     mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$FIX"'","symbol":"'"$s"'","legend":"full"}}}' >"$TMP/m"
