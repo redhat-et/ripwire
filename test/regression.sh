@@ -536,6 +536,7 @@ for _g in \
     dumpgraphcheck \
     duprowcheck \
     dupshortcheck \
+    dymworkcheck \
     dynmapsimdcheck \
     edgemarkcheck \
     editcheckanswercheck \
