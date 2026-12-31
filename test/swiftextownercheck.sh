@@ -705,6 +705,41 @@ func afterTuple() {
 func closing() { print(tick()); let (tick, other) = (tick(), 0) }
 EOF
 callers_are "$TMP/n1" tick tupleDecl ifCase forIn closing -- afterTuple
+# N2 (5111752752): an if's `else` and a guard's own `else` body read the outer name; the then-branch and the code after a guard do not
+mkdir -p "$TMP/n2"
+cat > "$TMP/n2/a.swift" <<'EOF'
+func tick() {}
+func ifElse(callback: (() -> Void)?) {
+    if let tick = callback {
+        tick()
+    } else {
+        tick()
+    }
+}
+func guardElse(cb: (() -> Void)?) {
+    guard let tick = cb else {
+        tick()
+        return
+    }
+    tick()
+}
+func caseElse(o: (() -> Void)?) {
+    if case let .some(tick) = o {
+        tick()
+    } else {
+        tick()
+    }
+}
+func ifThenOnly(callback: (() -> Void)?) {
+    if let tick = callback {
+        tick()
+    }
+}
+EOF
+sites_are "$TMP/n2" tick ifElse 6
+sites_are "$TMP/n2" tick guardElse 11
+sites_are "$TMP/n2" tick caseElse 20
+callers_are "$TMP/n2" tick ifElse guardElse caseElse -- ifThenOnly
 # N3 (5111752762): a local is visible from the end of its OWN declarator (a later declarator reads it typed), and a declaration that
 # ends its block records nothing (an empty span read as the whole function)
 mkdir -p "$TMP/n3"
