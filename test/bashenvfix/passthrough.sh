@@ -40,3 +40,13 @@ PT_ELEM[1]="${PT_ELEM[1]:-}"
 : "${PT_ELEM:?}"
 PT_ESC="${PT_ESC:-\$}"
 : "${PT_ESC:?}"
+# #1098 review (joyful, CodeRabbit): or_literal="1" only where the default SUPPLIES the value and is fully read.
+PT_INNER="${PT_INNER:+${PT_INNER:-fallback}}"
+: "${PT_INNER:?}"
+PT_OPEN="${PT_OPEN:-\
+}"
+: "${PT_OPEN:?}"
+PT_GONE="${PT_GONE:-x}"; unset PT_GONE; : "${PT_GONE:?}"
+pt_body() { PT_BODY="${PT_BODY:-x}"; }; : "${PT_BODY:?}"
+PT_TRANS="$( pick "${PT_TRANS:-g++}" )"
+: "${PT_TRANS:?}"

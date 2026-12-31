@@ -52,6 +52,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -402,7 +403,10 @@ struct FileHarvest
         std::uint32_t scopeCol = UINT32_MAX;
         bool          isElement = false;
         std::uint32_t effLine = 0;
-        std::uint32_t wordEnd = 0;     // a braced read: the column of its `}` (its default word is [wordEnd - def.size(), wordEnd))
+        std::uint32_t wordEnd = 0;     // a braced read: the column of its `}` (its default word is [wordEnd - def.size(), wordEnd));
+                                       // 0 when that `}` is not on the read's line (the word was not read whole)
+        std::uint8_t  braceDepth = 0;  // a read: the braced words around it (`${X:+${X:-d}}`: the inner read is 1)
+        std::uint8_t  codeDepth = 0;   // the child shells and lists around it (`X="$( f "${X:-d}" )"`: the read is 1, the write 0)
     };
 
     // The DISCLOSE sink for the shell lane's one degrade: a braced expansion nested deeper than kMaxShellNesting
@@ -1242,7 +1246,8 @@ inline std::size_t shellExpansionAt( std::string_view line, std::size_t at, std:
             fh.writes.push_back( std::move( write ) );
         }
         FileHarvest::Read read{ std::string( name ), lineNo, std::move( sh ), std::uint32_t( at ), 0, UINT32_MAX, UINT32_MAX, isSubscript };
-        read.wordEnd = std::uint32_t( end );
+        read.wordEnd    = close == std::string_view::npos ? 0 : std::uint32_t( end );   // #1098: a default cut at the line's end is no word
+        read.braceDepth = std::uint8_t( std::min<std::uint32_t>( depth, UINT8_MAX ) );
         fh.reads.push_back( std::move( read ) );
     }
     shellNestedReads( line, wordFrom, end, lineNo, fh, depth, isUnquoted );
@@ -2087,14 +2092,31 @@ inline void shellNoteSubshellWrites( ShellScan& st, const FileHarvest& fh, std::
 
 // The frame's command ENDED at (lineNo, col) — a `;` `&` `|`, a paren, the start of the next command line, the end of
 // `$( … )` or of the file: each held write takes effect there.
+// #1098: the child shells and element lists open in frames [0, frames): what a pass-through's self-read must share with
+// its write for the default it holds to be the value written (`X="$( f "${X:-d}" )"` writes f's output, not the default).
+inline std::uint8_t shellCodeDepth( const ShellScan& st, std::size_t frames ) noexcept
+{
+    std::uint32_t depth = 0;
+    for( std::size_t k = 0; k < frames && k < st.frames.size(); ++k )
+    {
+        const ShellScan::Frame& f = st.frames[k];
+        depth += f.isSubshell || f.isArith || f.isList ? 1u : 0u;
+    }
+    return std::uint8_t( std::min<std::uint32_t>( depth, UINT8_MAX ) );
+}
+
 inline void shellCommitPending( ShellScan& st, ShellScan::Frame& f, FileHarvest& fh, std::uint32_t lineNo, std::size_t col )
 {
     const std::size_t   from      = fh.writes.size();
     const std::uint32_t enclosing = st.function();
+    std::size_t frameAt = 0;   // f's place in st.frames (every caller passes one of them; past the end if not)
+    while( frameAt < st.frames.size() && &st.frames[ frameAt ] != &f ) { ++frameAt; }
+    const std::uint8_t  codeDepth = shellCodeDepth( st, frameAt + 1 );
     for( ShellScan::Pending& p : f.pending )
     {
-        p.write.effLine = lineNo;
-        p.write.col     = std::uint32_t( col );
+        p.write.effLine   = lineNo;
+        p.write.col       = std::uint32_t( col );
+        p.write.codeDepth = codeDepth;
         if( p.function != ShellScan::kNoFunction )
         {
             st.scopedWrites.emplace_back( fh.writes.size(), p.function );
@@ -2318,8 +2340,12 @@ inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, std::ui
 // A `$` expansion at `i` from the scan of a code line; a `${X:=d}` write it records belongs to any enclosing subshell.
 inline std::size_t shellCodeExpansion( std::string_view line, std::size_t i, std::uint32_t lineNo, FileHarvest& fh, ShellScan& st, bool isTestCtx )
 {
-    const std::size_t from = fh.writes.size();
-    const std::size_t last = shellExpansionAt( line, i, lineNo, fh, isTestCtx, 0, !st.frames.back().isDq );
+    const std::size_t from      = fh.writes.size();
+    const std::size_t fromReads = fh.reads.size();
+    const std::size_t last      = shellExpansionAt( line, i, lineNo, fh, isTestCtx, 0, !st.frames.back().isDq );
+    const std::uint8_t codeDepth = shellCodeDepth( st, st.frames.size() );
+    for( std::size_t k = fromReads; k < fh.reads.size(); ++k ) { fh.reads[k].codeDepth = codeDepth; }
+    for( std::size_t k = from; k < fh.writes.size(); ++k ) { fh.writes[k].codeDepth = codeDepth; }
     shellNoteSubshellWrites( st, fh, from );
     for( std::size_t k = from; k < fh.writes.size() && st.function() != ShellScan::kNoFunction; ++k )
     {
@@ -2654,133 +2680,6 @@ inline bool shellWordNeverEmpty( std::string_view word, std::uint32_t depth = 0 
         return false;   // `$( … )`, `$(( … ))`, `$'…'`, `$"…"`: stop
     }
     return false;
-}
-
-// #1016: mark each Bash read that a PASS-THROUGH write reaches (one that reads its own name in its own statement:
-// `X="${X:-${Y:-}}"`, `: "${X:=d}"`) with the NEAREST such write in effect there: its line, the other names its
-// default words read, and whether one of those words, under a colon spelling, can never be empty. The value the read
-// takes is then the caller's X or that default, not the caller's X alone. Earlier pass-throughs are not folded in: the
-// nearest one's own read carries the mark of the one before it, so a reader can follow the chain.
-//
-// Runs before the drops, while every read is in place; a read a drop removes takes its marks with it. One sweep per
-// name: that name's scalar pass-throughs in effect order on a stack, an ended one (a function's `}`, a subshell's `)`)
-// popped when it is on top, so the top is always the latest one joined and still in effect. Each pass-through is pushed
-// and popped once, so the sweep is linear after the sorts. A subscripted read and an element pass-through are left
-// out: `X[i]=` sets one element, not the scalar.
-inline void shellMarkPassThroughReads( FileHarvest& fh )
-{
-    using Pos = std::pair<std::uint32_t, std::uint32_t>;
-    std::vector<std::uint32_t> byName;
-    for( std::uint32_t readIndex = 0; readIndex < fh.reads.size(); ++readIndex )
-    {
-        if( fh.reads[ readIndex ].sh.form != ShellForm::None ) { byName.push_back( readIndex ); }
-    }
-    std::vector<std::uint32_t> byPos = byName;
-    const auto nameOrder = [ & ]( std::uint32_t a, std::uint32_t b )
-    {
-        return std::tie( fh.reads[a].name, fh.reads[a].line, fh.reads[a].col, a ) < std::tie( fh.reads[b].name, fh.reads[b].line, fh.reads[b].col, b );
-    };
-    std::sort( byName.begin(), byName.end(), nameOrder );
-    std::sort( byPos.begin(), byPos.end(), [ & ]( std::uint32_t a, std::uint32_t b )
-    {
-        return std::tie( fh.reads[a].line, fh.reads[a].col, a ) < std::tie( fh.reads[b].line, fh.reads[b].col, b );
-    } );
-
-    struct PassThrough
-    {
-        std::uint32_t                                   write = 0;
-        bool                                            orLiteral = false;
-        std::shared_ptr<const std::vector<std::string>> orNames;
-    };
-    std::vector<std::uint32_t> writes;
-    for( std::uint32_t writeIndex = 0; writeIndex < fh.writes.size(); ++writeIndex )
-    {
-        if( !fh.writes[ writeIndex ].isElement ) { writes.push_back( writeIndex ); }
-    }
-    std::sort( writes.begin(), writes.end(), [ & ]( std::uint32_t a, std::uint32_t b )
-    {
-        const FileHarvest::Read& x = fh.writes[a];
-        const FileHarvest::Read& y = fh.writes[b];
-        return std::tie( x.name, x.effLine, x.col, x.line, x.stmtCol, a ) < std::tie( y.name, y.effLine, y.col, y.line, y.stmtCol, b );
-    } );
-    std::vector<PassThrough> passes;
-    for( const std::uint32_t writeIndex : writes )
-    {
-        const FileHarvest::Read& w = fh.writes[ writeIndex ];
-        // Writes of one name in one statement share its range (`X=$X X=$X`): the previous one's answer is this one's.
-        if( !passes.empty() )
-        {
-            const FileHarvest::Read& last = fh.writes[ passes.back().write ];
-            if( std::tie( last.name, last.line, last.stmtCol, last.effLine, last.col ) == std::tie( w.name, w.line, w.stmtCol, w.effLine, w.col ) )
-            {
-                passes.push_back( PassThrough{ writeIndex, passes.back().orLiteral, passes.back().orNames } );
-                continue;
-            }
-        }
-        auto self = rw::sortutil::lowerBound( byName.begin(), byName.end(), w, [ & ]( std::uint32_t r, const FileHarvest::Read& x )
-        {
-            return std::tie( fh.reads[r].name, fh.reads[r].line, fh.reads[r].col ) < std::tie( x.name, x.line, x.stmtCol );
-        } );
-        bool                     isPassThrough = false;
-        bool                     orLiteral     = false;
-        std::vector<std::string> orNames;
-        for( ; self != byName.end() && fh.reads[ *self ].name == w.name && Pos{ fh.reads[ *self ].line, fh.reads[ *self ].col } < Pos{ w.effLine, w.col }; ++self )
-        {
-            isPassThrough = true;
-            const FileHarvest::Read& s = fh.reads[ *self ];
-            if( !s.sh.hasDefault || s.wordEnd < s.sh.def.size() )
-            {
-                continue;
-            }
-            orLiteral = orLiteral || ( s.sh.isColon && ( s.sh.form == ShellForm::Default || s.sh.form == ShellForm::Assign ) && shellWordNeverEmpty( s.sh.def ) );
-            const Pos wordFrom{ s.line, s.wordEnd - std::uint32_t( s.sh.def.size() ) };
-            auto      inWord = rw::sortutil::lowerBound( byPos.begin(), byPos.end(), wordFrom, [ & ]( std::uint32_t r, const Pos& at )
-            {
-                return Pos{ fh.reads[r].line, fh.reads[r].col } < at;
-            } );
-            for( ; inWord != byPos.end() && Pos{ fh.reads[ *inWord ].line, fh.reads[ *inWord ].col } < Pos{ s.line, s.wordEnd }; ++inWord )
-            {
-                if( fh.reads[ *inWord ].name != w.name ) { orNames.push_back( fh.reads[ *inWord ].name ); }
-            }
-        }
-        if( !isPassThrough )
-        {
-            continue;
-        }
-        std::sort( orNames.begin(), orNames.end() );
-        orNames.erase( std::unique( orNames.begin(), orNames.end() ), orNames.end() );
-        passes.push_back( PassThrough{ writeIndex, orLiteral, orNames.empty() ? nullptr : std::make_shared<const std::vector<std::string>>( std::move( orNames ) ) } );
-    }
-
-    std::vector<std::size_t> live;   // indices into passes: the stack of one name's sweep
-    std::size_t              next = 0;
-    for( std::size_t k = 0; k < byName.size(); )
-    {
-        const std::string& name = fh.reads[ byName[k] ].name;
-        while( next < passes.size() && fh.writes[ passes[ next ].write ].name < name ) { ++next; }
-        live.clear();
-        for( ; k < byName.size() && fh.reads[ byName[k] ].name == name; ++k )
-        {
-            FileHarvest::Read& r = fh.reads[ byName[k] ];
-            const Pos          at{ r.line, r.col };
-            for( ; next < passes.size() && fh.writes[ passes[ next ].write ].name == name && Pos{ fh.writes[ passes[ next ].write ].effLine, fh.writes[ passes[ next ].write ].col } <= at; ++next )
-            {
-                live.push_back( next );
-            }
-            while( !live.empty() && Pos{ fh.writes[ passes[ live.back() ].write ].scopeLine, fh.writes[ passes[ live.back() ].write ].scopeCol } <= at )
-            {
-                live.pop_back();
-            }
-            if( live.empty() || r.isElement )
-            {
-                continue;
-            }
-            const PassThrough& p = passes[ live.back() ];
-            r.sh.after     = fh.writes[ p.write ].line;
-            r.sh.orLiteral = p.orLiteral;
-            r.sh.orNames   = p.orNames;
-        }
-    }
 }
 
 // One (function, name) group of shellCloseScopes, in effect order: [from, to) of `inFunction`. A `local` binds the name
@@ -3587,6 +3486,195 @@ inline void shellRestoreCallAwareTopReads( const ShellScan& shell, const ShellCa
     fh.reads = std::move( out );
 }
 
+// #1016: the reads one pass-through write's own statement holds, and what they say about the value it writes. A write is a
+// PASS-THROUGH when that statement reads its own name (`X="${X:-${Y:-}}"`, `: "${X:=d}"`, `X="$PWD/$X"`): the value is
+// then the caller's X or what the statement made of it. orNames: the other names its defaults read. orLiteral: a default
+// that SUPPLIES the value can never be empty (#1098 review), so a later `${X:?}` cannot fail. That holds only for a
+// colon-spelled `:-` / `:=` read whole on its line (its `}` there: wordEnd), at no brace depth (an inner `${X:-d}` under
+// `${X:+…}` never supplies it) and in the write's own shell (a default inside `$( … )` feeds a command, whose output
+// is the value). Each test only ever drops the guarantee: a false leaves or_literal= off, a true is a promise.
+struct ShellPassThrough
+{
+    std::uint32_t                                   write = 0;
+    bool                                            isPassThrough = false;
+    bool                                            orLiteral = false;
+    std::shared_ptr<const std::vector<std::string>> orNames;
+};
+struct ShellPassReads
+{
+    std::vector<std::uint32_t> byName;   // every Bash read, by (name, line, col)
+    std::vector<std::uint32_t> byPos;    // the same, by (line, col)
+};
+inline bool shellDefaultSupplies( const FileHarvest::Read& self, const FileHarvest::Read& w )
+{
+    return self.sh.isColon && ( self.sh.form == ShellForm::Default || self.sh.form == ShellForm::Assign ) && self.wordEnd > 0
+        && self.braceDepth == 0 && self.codeDepth == w.codeDepth && shellWordNeverEmpty( self.sh.def );
+}
+inline ShellPassThrough shellClassifyPassThrough( const FileHarvest& fh, const ShellPassReads& by, std::uint32_t writeIndex )
+{
+    using Pos = std::pair<std::uint32_t, std::uint32_t>;
+    const FileHarvest::Read& w = fh.writes[ writeIndex ];
+    ShellPassThrough         out{ writeIndex };
+    std::vector<std::string> orNames;
+    auto self = rw::sortutil::lowerBound( by.byName.begin(), by.byName.end(), w, [ & ]( std::uint32_t r, const FileHarvest::Read& x )
+    {
+        return std::tie( fh.reads[r].name, fh.reads[r].line, fh.reads[r].col ) < std::tie( x.name, x.line, x.stmtCol );
+    } );
+    for( ; self != by.byName.end() && fh.reads[ *self ].name == w.name && Pos{ fh.reads[ *self ].line, fh.reads[ *self ].col } < Pos{ w.effLine, w.col }; ++self )
+    {
+        out.isPassThrough = true;
+        const FileHarvest::Read& s = fh.reads[ *self ];
+        if( !s.sh.hasDefault || s.wordEnd == 0 || s.wordEnd < s.sh.def.size() )
+        {
+            continue;   // no default word, or one not read whole: no names, no guarantee
+        }
+        out.orLiteral = out.orLiteral || shellDefaultSupplies( s, w );
+        const Pos wordFrom{ s.line, s.wordEnd - std::uint32_t( s.sh.def.size() ) };
+        auto      inWord = rw::sortutil::lowerBound( by.byPos.begin(), by.byPos.end(), wordFrom, [ & ]( std::uint32_t r, const Pos& at )
+        {
+            return Pos{ fh.reads[r].line, fh.reads[r].col } < at;
+        } );
+        for( ; inWord != by.byPos.end() && Pos{ fh.reads[ *inWord ].line, fh.reads[ *inWord ].col } < Pos{ s.line, s.wordEnd }; ++inWord )
+        {
+            if( fh.reads[ *inWord ].name != w.name ) { orNames.push_back( fh.reads[ *inWord ].name ); }
+        }
+    }
+    std::sort( orNames.begin(), orNames.end() );
+    orNames.erase( std::unique( orNames.begin(), orNames.end() ), orNames.end() );
+    out.orNames = orNames.empty() ? nullptr : std::make_shared<const std::vector<std::string>>( std::move( orNames ) );
+    return out;
+}
+// Every scalar pass-through write, in (name, effect) order. Writes of one name in one statement share its range
+// (`X=$X X=$X`): the previous one's answer is the next one's. An element write `X[i]=` sets one element, not the scalar.
+inline std::vector<ShellPassThrough> shellPassThroughWrites( const FileHarvest& fh, const ShellPassReads& by )
+{
+    std::vector<std::uint32_t> writes;
+    for( std::uint32_t writeIndex = 0; writeIndex < fh.writes.size(); ++writeIndex )
+    {
+        if( !fh.writes[ writeIndex ].isElement ) { writes.push_back( writeIndex ); }
+    }
+    std::sort( writes.begin(), writes.end(), [ & ]( std::uint32_t a, std::uint32_t b )
+    {
+        const FileHarvest::Read& x = fh.writes[a];
+        const FileHarvest::Read& y = fh.writes[b];
+        return std::tie( x.name, x.effLine, x.col, x.line, x.stmtCol, a ) < std::tie( y.name, y.effLine, y.col, y.line, y.stmtCol, b );
+    } );
+    std::vector<ShellPassThrough> passes;
+    for( const std::uint32_t writeIndex : writes )
+    {
+        const FileHarvest::Read& w = fh.writes[ writeIndex ];
+        if( !passes.empty() )
+        {
+            const FileHarvest::Read& last = fh.writes[ passes.back().write ];
+            if( std::tie( last.name, last.line, last.stmtCol, last.effLine, last.col ) == std::tie( w.name, w.line, w.stmtCol, w.effLine, w.col ) )
+            {
+                passes.push_back( ShellPassThrough{ writeIndex, true, passes.back().orLiteral, passes.back().orNames } );
+                continue;
+            }
+        }
+        ShellPassThrough p = shellClassifyPassThrough( fh, by, writeIndex );
+        if( p.isPassThrough )
+        {
+            passes.push_back( std::move( p ) );
+        }
+    }
+    return passes;
+}
+// The innermost function body each position sits in, for positions in any order (shellInnermostFunctions wants them
+// sorted); all kNoFunction in a file that defines none.
+inline std::vector<std::uint32_t> shellFunctionsAt( const ShellScan& shell, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& at )
+{
+    if( shell.callGraph.defs.empty() )
+    {
+        return std::vector<std::uint32_t>( at.size(), ShellScan::kNoFunction );
+    }
+    std::vector<std::uint32_t> order( at.size() );
+    std::iota( order.begin(), order.end(), 0u );
+    std::sort( order.begin(), order.end(), [ & ]( std::uint32_t a, std::uint32_t b ) { return std::tie( at[a], a ) < std::tie( at[b], b ); } );
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> sorted( at.size() );
+    for( std::size_t k = 0; k < order.size(); ++k ) { sorted[k] = at[ order[k] ]; }
+    const std::vector<std::uint32_t> in = shellInnermostFunctions( shell, sorted );
+    std::vector<std::uint32_t>       out( at.size() );
+    for( std::size_t k = 0; k < order.size(); ++k ) { out[ order[k] ] = in[k]; }
+    return out;
+}
+
+// #1016: mark each Bash read that a pass-through write reaches with the NEAREST such write in effect there: its line,
+// the names its defaults read, and whether one that supplies the value can never be empty. The value read is then the
+// caller's X or what that write made of it, not the caller's X alone. Earlier pass-throughs are not folded in: the
+// nearest one's own read carries the mark of the one before it, so a reader can follow the chain.
+//
+// Runs before the drops, while every read is in place; a read a drop removes takes its marks with it. One sweep per
+// name: that name's pass-throughs in effect order on a stack, an ended one (a function's `}`, a subshell's `)`) popped
+// when it is on top, so the top is always the latest one joined and still in effect. #1098 review: a clear of the name
+// between that write and the read (`unset X`, `X=`, or one inside any function body: ShellClears) reaches no further,
+// and a write inside a function body reaches only reads in that same body (`f() { X="${X:-d}"; }; : "${X:?}"`: f has
+// not run). A subscripted read is left out.
+inline void shellMarkPassThroughReads( std::string_view bytes, const ShellScan& shell, FileHarvest& fh )
+{
+    using Pos = std::pair<std::uint32_t, std::uint32_t>;
+    ShellPassReads by;
+    for( std::uint32_t readIndex = 0; readIndex < fh.reads.size(); ++readIndex )
+    {
+        if( fh.reads[ readIndex ].sh.form != ShellForm::None ) { by.byName.push_back( readIndex ); }
+    }
+    by.byPos = by.byName;
+    std::sort( by.byName.begin(), by.byName.end(), [ & ]( std::uint32_t a, std::uint32_t b )
+    {
+        return std::tie( fh.reads[a].name, fh.reads[a].line, fh.reads[a].col, a ) < std::tie( fh.reads[b].name, fh.reads[b].line, fh.reads[b].col, b );
+    } );
+    std::sort( by.byPos.begin(), by.byPos.end(), [ & ]( std::uint32_t a, std::uint32_t b )
+    {
+        return std::tie( fh.reads[a].line, fh.reads[a].col, a ) < std::tie( fh.reads[b].line, fh.reads[b].col, b );
+    } );
+    const std::vector<ShellPassThrough> passes = shellPassThroughWrites( fh, by );
+    if( passes.empty() )
+    {
+        return;
+    }
+    const ShellClears clears = shellClearsOf( bytes, shell );
+    std::vector<Pos>  passAt( passes.size() ), readAt( by.byName.size() );
+    for( std::size_t k = 0; k < passes.size(); ++k ) { passAt[k] = Pos{ fh.writes[ passes[k].write ].line, fh.writes[ passes[k].write ].stmtCol }; }
+    for( std::size_t k = 0; k < by.byName.size(); ++k ) { readAt[k] = Pos{ fh.reads[ by.byName[k] ].line, fh.reads[ by.byName[k] ].col }; }
+    const std::vector<std::uint32_t> passIn = shellFunctionsAt( shell, passAt );
+    const std::vector<std::uint32_t> readIn = shellFunctionsAt( shell, readAt );
+
+    std::vector<std::size_t> live;   // indices into passes: the stack of one name's sweep
+    std::size_t              next = 0;
+    for( std::size_t k = 0; k < by.byName.size(); )
+    {
+        const std::string& name = fh.reads[ by.byName[k] ].name;
+        while( next < passes.size() && fh.writes[ passes[ next ].write ].name < name ) { ++next; }
+        live.clear();
+        for( ; k < by.byName.size() && fh.reads[ by.byName[k] ].name == name; ++k )
+        {
+            FileHarvest::Read& r = fh.reads[ by.byName[k] ];
+            const Pos          at{ r.line, r.col };
+            for( ; next < passes.size() && fh.writes[ passes[ next ].write ].name == name && Pos{ fh.writes[ passes[ next ].write ].effLine, fh.writes[ passes[ next ].write ].col } <= at; ++next )
+            {
+                live.push_back( next );
+            }
+            while( !live.empty() && Pos{ fh.writes[ passes[ live.back() ].write ].scopeLine, fh.writes[ passes[ live.back() ].write ].scopeCol } <= at )
+            {
+                live.pop_back();
+            }
+            if( live.empty() || r.isElement )
+            {
+                continue;
+            }
+            const std::size_t        top = live.back();
+            const FileHarvest::Read& w   = fh.writes[ passes[ top ].write ];
+            if( ( passIn[ top ] != ShellScan::kNoFunction && passIn[ top ] != readIn[k] ) || clears.endsBefore( name, Pos{ w.effLine, w.col }, at ) )
+            {
+                continue;   // that write never ran before this read, or a clear since undid it
+            }
+            r.sh.after     = w.line;
+            r.sh.orLiteral = passes[ top ].orLiteral;
+            r.sh.orNames   = passes[ top ].orNames;
+        }
+    }
+}
+
 // The Bash env lane over one shell file, as its own pass: its quote, command and heredoc state is its own (a `<<` it
 // meets in CODE, never one inside a string), so the lanes harvestFile runs line by line keep exactly the
 // whole-line heredoc rule they always had.
@@ -3620,7 +3708,7 @@ inline void harvestShellEnv( std::string_view bytes, FileHarvest& fh )
     };
     std::sort( fh.writes.begin(), fh.writes.end(), byPosition );
     const std::vector<FileHarvest::Read> shadowing = shellShadowingWrites( fh );
-    shellMarkPassThroughReads( fh );
+    shellMarkPassThroughReads( bytes, shell, fh );
     std::vector<FileHarvest::Read>       beforeReads;   // #1082 restores a top-level read the lexical pass dropped
     if( !shell.callGraph.defs.empty() ) { beforeReads = fh.reads; }
     shellDropShadowedReads( shadowing, fh );
@@ -4424,11 +4512,12 @@ inline void writeShellLegend( std::FILE* out, const FlagsResult& res )
                        "+ and :+ and a -n/-z operand of [, [[ or test, assign for := and =, plain for $X and ${X}); colon=\"1\" when the colon "
                        "spelling makes an EMPTY value count as unset (colon=\"0\" when not, absent when the expansion has no "
                        "operator); default= the literal default word, possibly empty; test=\"n\" or \"z\" when the read is "
-                       "the operand of that test. after=N when a pass-through write (one that reads its own name in its own "
-                       "statement, X=\"${X:-d}\" or : \"${X:=d}\") on line N of the same file is the nearest one in effect at "
-                       "the read, so the value read is the caller's X or that write's default, not the caller's X alone; or= "
-                       "the other names that default reads, space-separated (absent when none); or_literal=\"1\" when that "
-                       "default, under a colon spelling, can never be empty, so a required read there cannot fail. A "
+                       "the operand of that test. after=N when the nearest write in effect at the read that reads its own name in its "
+                       "own statement (a pass-through default, X=\"${X:-d}\" or : \"${X:=d}\", or a transform of X such as "
+                       "X=\"$PWD/$X\") sits on line N of the same file, so the value read is not the caller's X alone; or= the "
+                       "other names its default reads, space-separated (absent when none), and that expression decides which of "
+                       "them a required read needs; or_literal=\"1\" when a default that supplies the value, under a colon "
+                       "spelling, can never be empty, so a required read there cannot fail. A "
                        "subscripted read and an element write X[i]= take no after=. writes= on a gate counts, and write rows list, every Bash assignment of the "
                        "name anywhere in the repo (X=, export X=, local, declare, readonly, read, for, mapfile, getopts, printf -v, := "
                        "expansions, and the REPLY, OPTARG or MAPFILE that read, select, getopts and mapfile set themselves; not a "

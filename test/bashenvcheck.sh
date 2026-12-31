@@ -370,6 +370,16 @@ pt PT_ARG     'l="35" form="required" colon="1" after="34"'
 pt PT_SAME    'l="36" form="required" colon="1" after="36" or_literal="1"'
 pt PT_SUFFIX  'l="38" form="required" colon="1" after="37"'
 pt PT_ESC     'l="42" form="required" colon="1" after="41" or_literal="1"'
+# #1098 review: or_literal="1" says a ${X:?} there CANNOT fail, so it rides only where the default supplies the value and
+# was read whole. Each of these fails under Bash; none may carry it. An inner default under ${X:+…} never supplies the
+# value (INNER); a default whose `}` is on a later line was not read whole (OPEN); an unset ends the pass-through, so the
+# read takes no after= at all (GONE); a function body's pass-through does not reach a read outside it (BODY); a default
+# inside $( … ) feeds a command, whose output is the value (TRANS: a transform, after= but no guarantee).
+pt PT_INNER   'l="45" form="required" colon="1" after="44"'
+pt PT_OPEN    'l="48" form="required" colon="1" after="46"'
+pt PT_GONE    'l="49" form="required" colon="1"'
+pt PT_BODY    'l="50" form="required" colon="1"'
+pt PT_TRANS   'l="52" form="required" colon="1" after="51"'
 # Not reached: the pass-through's own read, one before it, one past its subshell or its function's end, an element
 # pass-through (it sets X[1], never the scalar), and a real write in between (that read is the script's own: absent).
 pt PT_NESTED  'l="4" form="default" colon="1" default="${PT_NESTED_ALT:-}"'
@@ -503,10 +513,11 @@ wantAt = {
     ( "PT_NESTED", 5 ):  { "form": "required", "colon": True, "after": 4, "or": [ "PT_NESTED_ALT" ] },
     ( "PT_EMPTY", 10 ):  { "form": "required", "colon": True, "after": 9 },
     ( "PT_BEFORE", 24 ): { "form": "required", "colon": True },
+    ( "PT_INNER", 45 ):  { "form": "required", "colon": True, "after": 44 },
 }
 for ( n, l ), w in wantAt.items():
     rows = [ { k: v for k, v in r.items() if k not in ( "p", "l" ) } for r in by[n]["read"] if r["l"] == l and r["form"] == w["form"] ]
-    if rows != [ w ]: bad.append( f"{n}@{l}: {rows} != {w}" )
+    if json.dumps( rows, sort_keys=True ) != json.dumps( [ w ], sort_keys=True ): bad.append( f"{n}@{l}: {rows} != {w}" )   # 1 is not true
 for n, w in want.items():
     got = { k: v for k, v in read0( n ).items() if k not in ( "p", "l" ) }
     if got != w: bad.append( f"{n}: {got} != {w}" )
