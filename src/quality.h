@@ -283,6 +283,13 @@ inline constexpr MaterialityBar kMaterialityBars[] = {
     { "nesting",    kNestBar,  0,                false, 0 },
     { "params",     kParamBar, kMinorParamDelta, false, 0 },
 };
+// Does the function LOC bar (the verbosity row) judge `s`? Every symbol with an extent, except in a language whose
+// LangFacts::locBarCallablesOnly says its containers are no functions (SystemVerilog: a module, interface, program, package or
+// class) — there only a function or method is judged. The baseline still records every extent; only the judgment skips.
+inline bool locBarJudges( const Symbol& s ) noexcept
+{
+    return !langFacts( s.lang ).locBarCallablesOnly || s.kind == SymKind::Function || s.kind == SymKind::Method;
+}
 // computeDelta calls perSymbolKind with these rows by index; the order is the contract.
 static_assert( kMaterialityBars[0].kind == "complexity" && kMaterialityBars[1].kind == "verbosity" && kMaterialityBars[2].kind == "nesting"
                && kMaterialityBars[3].kind == "params", "computeDelta's perSymbolKind calls index kMaterialityBars by kind order" );
@@ -15846,9 +15853,10 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
         std::vector<Improvement>* const credit = kindSelected( scope.kinds, mb.kind ) ? &notes.improved : nullptr;   // QD-CREDIT-ROW (creditMetricFall)
         ScratchMap<MetricMaxAt>       nowBySym = metricMaxByKey( ing, g, keyByNode, metricOf );
         ScratchMap<std::uint8_t> reported( ing.symbols.size() );
+        const bool               locBar = mb.kind == kMaterialityBars[1].kind;   // verbosity: containers may be exempt (locBarJudges)
         for( NodeId i = 0; i < ing.symbols.size(); ++i )
         {
-            if( i >= g.canonId.size() || g.canonId[i].empty() )
+            if( i >= g.canonId.size() || g.canonId[i].empty() || ( locBar && !locBarJudges( ing.symbols[i] ) ) )
             {
                 continue;
             }
