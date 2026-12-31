@@ -353,6 +353,11 @@ struct LangFacts
     /// would read as bodyless (decl_only).
     bool itemsAfterHeader = false;
 
+    /// SystemVerilog: the if node holds its else-if arms and `case_statement` is the WHOLE case, so the shared decision and
+    /// nesting predicates (ingest_metrics.h isDecisionType, cc_isNestingControl) name none of the language's kinds: its whole
+    /// control vocabulary is its row of the keyword channel (cc_svControlFacts).
+    bool controlViaKeywordFacts = false;
+
     /// Zig: `@"name"` and `name` are one identifier when `name` needs no quoting (a plain identifier that is no keyword and no
     /// primitive type), so a definition and a reference written either way are keyed by the bare spelling (ingest_crawl.h
     /// bareIdentifierKey). A name that needs the quotes (`@"a.b"`, `@"x<y"`, `@"type"`, `@"u8"`) stays verbatim.
@@ -1056,7 +1061,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     // Optional grammar. `pkg::f` and `Cls::m` are the language's own member spelling. Package imports and `include are not
     // read as file edges (DepDialect::None), so fileEdges stays Unmeasured and coupling verbs disclose no_file_edges=.
     // A class's `extends` base is a tags.scm @reference.base capture.
-    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .itemsAfterHeader = true, .memberSeparator = "::" },
+    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .itemsAfterHeader = true, .controlViaKeywordFacts = true, .memberSeparator = "::" },
 #endif
 } };
 
