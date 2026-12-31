@@ -1339,6 +1339,7 @@ for _g in \
     svcheck \
     svectorcheck \
     svhostilecheck \
+    svsupercheck \
     swiftcheck \
     swiftextownercheck \
     swiftmemberscheck \

@@ -3649,6 +3649,12 @@ inline void readReceiverFacts( const TagsFile& file, const TagsMatch& m, RawRef&
     RecvShape rs = javaMethodRef
                  ? javaMethodReferenceReceiver( m.roleNode, file.src )
                  : receiverOf( m.name.node, lang, file.src );              // P2-D: `this`/`self`/`x`/`base.field` shape
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( langFacts( lang ).superClassHandle && svSuperMethodCall( m.name.node, file.src ) )
+    {
+        rs = { RecvKind::SuperObj, {}, {} };                                //   `super.m()` / `this.super.m()`: the bases only
+    }
+#endif
     r.recv = rs.kind;  r.recvVar = rs.var;                                  //   → one-hop narrowing in resolve.h
     r.setFieldName( std::move( rs.field ) );                                //   depth-2 intermediate field; "" otherwise
     r.viaArrow  = rs.viaArrow;                                              //   `p->m()`: Rule 2b's smart-pointer pointee needs it
