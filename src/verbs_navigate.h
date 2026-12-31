@@ -3029,10 +3029,10 @@ accumulateExternalSurface( const rw::IngestResult& ing, const rw::HashMap<std::s
     rw::HashMap<std::string, std::array<ExtSurfaceAcc, kExtSurfaceLangSlots>> ext;
     for( const Reference& r : ing.references )
     {
-        if( r.isCompose || r.isDocLink || r.role == RefRole::Subscript || r.role == RefRole::Pattern )
+        if( r.isCompose || r.isDocLink || r.role == RefRole::Subscript || r.role == RefRole::Pattern || r.role == RefRole::Channel )
         {
             continue; // type edge / doc mention / an element access (its operator is a builtin's unless graph.h proves the class) / a name
-                      // template (`watch_*`: a glob, never a name) — not a code reference
+                      // template (`watch_*`: a glob, never a name) / a channel operation (`<-`) — not a code reference
         }
         if( r.lang == Lang::Markdown || isSlotJoinRecord( r ) )
         {

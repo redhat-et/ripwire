@@ -27,6 +27,7 @@
 #include "resolve.h"            // includerDir — the ring order's same-directory key
 #include "receiverevidence.h"   // ReceiverEvidence::chainOf / classLike — the receiver chain and the class kinds, one test each
 #include "serialize.h"          // escapeXml / jsonStr
+#include "channelsites.h"       // ChannelOwners — the struct a Go channel operation's receiver holds
 #include "valuerefindex.h"      // ValueRefIndex, slotCallers — the slot join and its tier rule
 #include "valuerefs.h"          // VrRender / vrPath — p= spelled as every other row
 #include "infra/Diagnostics.h"  // EXPECTS
@@ -282,11 +283,14 @@ inline std::uint32_t declinedCrossingCands( const Graph& g, const DeclinedCrossR
 //   queue      (QUEUE-HOP) a hand-off, not a call: the producer puts onto a queue field of its own object (`self.q.put( v )`) that
 //              the sink reads (`self.q.get()`) in the same class or a base/subclass of it (QueueHops below); width = the producing
 //              functions. It has no <vr> row of its own, so the --impact ring LISTS it at d=1 (`atOne`).
+//   channel    (#547) the same hand-off over a Go channel field: the producer sends on it (`p.queue <- w`), the sink receives from it
+//              (`<-p.queue`, a select case, `range p.queue`), and both name the same struct (QueueHops below, channelsites.h);
+//              width = the sending functions; listed at d=1 like a queue hop.
 //   name-key   (STRING-KEYED, issue #375 slice 7a) a NAME-KEYED lookup, not a call: the function looks a method up by a name
 //              built from a template with a literal side (valuerefindex.h PatternIndex, the IX-3 <pd> rows: `getattr( self,
 //              'do_' + cmd )`, `X.__dict__.get( f"on_{n}" )`, `o[ `on${e}` ]`) and the sink's name fits it (NameKeyHops below);
 //              width = the definitions that template can name. Its d=1 hops are the --callers / --impact <pd> rows.
-enum class BackHopVia : std::uint8_t { Slot, SlotName, Declined, Container, Queue, NameKey };
+enum class BackHopVia : std::uint8_t { Slot, SlotName, Declined, Container, Queue, NameKey, Channel };
 
 struct HopKindInfo
 {
@@ -297,11 +301,15 @@ struct HopKindInfo
 };
 inline constexpr std::array kHopKinds = { HopKindInfo{ "slot", true, true, false }, HopKindInfo{ "slot-name", true, true, false },
                                           HopKindInfo{ "declined", false, false, false }, HopKindInfo{ "container", false, true, false },
-                                          HopKindInfo{ "queue", false, true, true }, HopKindInfo{ "name-key", false, true, false } };   // indexed by BackHopVia
-inline constexpr std::size_t kBackHopViaCount = 6;
+                                          HopKindInfo{ "queue", false, true, true }, HopKindInfo{ "name-key", false, true, false },
+                                          HopKindInfo{ "channel", false, true, true } };   // indexed by BackHopVia
+inline constexpr std::size_t kBackHopViaCount = 7;
 static_assert( enumCountIsExact<BackHopVia, kBackHopViaCount>(), "kBackHopViaCount must equal the BackHopVia count — raise it with the append" );
 static_assert( kHopKinds.size() == kBackHopViaCount, "one kHopKinds row per BackHopVia value (the extent is deduced from the rows)" );
 inline constexpr const HopKindInfo& hopKind( BackHopVia v ) noexcept { return kHopKinds[ std::size_t( v ) ]; }
+// The two kinds QueueHops yields: a hand-off through an object's own queue (Python) or channel (Go) field.
+inline constexpr bool isHandOff( BackHopVia v ) noexcept { return v == BackHopVia::Queue || v == BackHopVia::Channel; }
+inline BackHopVia handOffKind( const Reference& site ) noexcept { return site.role == RefRole::Channel ? BackHopVia::Channel : BackHopVia::Queue; }
 
 struct BackHop
 {
@@ -391,13 +399,20 @@ inline void containerBackHops( const IngestResult& ing, const ValueRefIndex& val
 // proven callers in that same family (`message = await self._get_message()`: the loop that dispatches the message reads it).
 // What it does NOT mean: no call edge; a reader is not proven to receive any given item. A queue the class hands out (a worker's
 // parameter, a local alias `q = self.q`) has readers this rule does not see: the readers listed are a floor, every hop a hedge.
+//
+// CHANNEL-HOP (#547) is the same hand-off in Go, on the same table: a PUT site is a send `x.f <- v`, a GET site a receive `<-x.f` (alone,
+// assigned, in a select case) or `for v := range x.f` (RefRole::Channel, ingest_binds.h channelFieldRef). They PAIR when they name the
+// same field and both receivers hold the same struct, which a declaration has to state (channelsites.h ChannelOwners); a namesake
+// field of another struct never pairs. A pair needs no look at the field's declared type: only a channel can be sent on. The reader is
+// the receiving function alone, no caller of it. Same floor: a channel passed on, returned, copied to a local or reached through an
+// embedding struct has ends this rule does not see.
 class QueueHops
 {
 public:
     QueueHops( const IngestResult& ing, const Graph& g, const DeclinedCrossRule& rule ) : m_ing( ing ), m_g( g ), m_rule( rule ) {}
 
-    // The sink's QUEUE hops: one per producing function of every queue the sink reads (the sink itself excluded: a reader that
-    // re-puts onto its own queue is no way in); width = those producers.
+    // The sink's QUEUE and CHANNEL hops: one per producing function of every queue or channel the sink reads (the sink itself
+    // excluded: a reader that re-puts onto its own queue is no way in); width = those producers.
     void backHops( NodeId sink, std::vector<BackHop>& out ) const
     {
         build();
@@ -406,7 +421,7 @@ public:
         {
             if( p.reader == sink && m_sites[ p.put ].fn != sink )
             {
-                rows.push_back( BackHop{ m_sites[ p.put ].fn, BackHopVia::Queue, 0, m_sites[ p.put ].ref } );
+                rows.push_back( BackHop{ m_sites[ p.put ].fn, m_sites[ p.put ].via, 0, m_sites[ p.put ].ref } );
             }
         }
         keepOneHopPerCaller( rows );
@@ -456,9 +471,10 @@ private:
     {
         std::string_view field;
         NodeId           fn  = kNoNode;
-        NodeId           cls = kNoNode;
+        NodeId           cls = kNoNode;   // the class (Python) or the struct (Go) whose field it is
         std::uint32_t    ref = 0;
         bool             put = false;
+        BackHopVia       via = BackHopVia::Queue;
     };
     struct Pair
     {
@@ -545,14 +561,12 @@ private:
         m_built = true;
         for( std::uint32_t i = 0; i < m_ing.references.size(); ++i )
         {
-            const Reference& r   = m_ing.references[ i ];
-            bool             put = false;
-            if( r.fromSymbol < m_ing.symbols.size() && queueOp( r, put ) )
+            if( const std::optional<Site> s = siteAt( i ) )
             {
-                m_sites.push_back( Site{ r.fieldName(), r.fromSymbol, m_rule.classOf( r.fromSymbol ), i, put } );
-                if( put )
+                m_sites.push_back( *s );
+                if( s->put )
                 {
-                    m_putsByFn.emplace_back( r.fromSymbol, i );
+                    m_putsByFn.emplace_back( s->fn, i );
                 }
             }
         }
@@ -561,12 +575,16 @@ private:
             collectProvenBases();
             std::ranges::sort( m_bases );
             std::ranges::sort( m_putsByFn );
-            pairSites();   // a tree with no queue operation pays one scan
+            pairSites();   // a tree with no queue and no channel operation pays one scan
+            placeChannelSites();
+            pairChannelSites();
+            std::ranges::sort( m_pairs, [ ]( const Pair& a, const Pair& b ) { return a.put != b.put ? a.put < b.put : a.reader < b.reader; } );
+            m_pairs.erase( std::ranges::unique( m_pairs, [ ]( const Pair& a, const Pair& b ) { return a.put == b.put && a.reader == b.reader; } ).begin(), m_pairs.end() );
         }
     }
 
-    // Each get site's readers (its function + one level of same-family proven callers) paired with every same-attribute,
-    // same-family put site; sorted and distinct.
+    // Each queue get site's readers (its function + one level of same-family proven callers) paired with every same-attribute,
+    // same-family queue put site.
     void pairSites() const
     {
         const std::size_t N  = m_g.inEdges.rows();
@@ -574,7 +592,7 @@ private:
         const auto*       ci = m_g.inEdges.colIndices();
         for( const Site& get : m_sites )
         {
-            if( get.put || get.cls == kNoNode )
+            if( get.put || get.cls == kNoNode || get.via != BackHopVia::Queue )
             {
                 continue;
             }
@@ -589,7 +607,7 @@ private:
             }
             for( std::uint32_t p = 0; p < m_sites.size(); ++p )
             {
-                if( m_sites[ p ].put && m_sites[ p ].field == get.field && oneFamily( m_sites[ p ].cls, get.cls ) )
+                if( m_sites[ p ].put && m_sites[ p ].via == get.via && m_sites[ p ].field == get.field && oneFamily( m_sites[ p ].cls, get.cls ) )
                 {
                     for( const NodeId rd : readers )
                     {
@@ -598,8 +616,75 @@ private:
                 }
             }
         }
-        std::ranges::sort( m_pairs, [ ]( const Pair& a, const Pair& b ) { return a.put != b.put ? a.put < b.put : a.reader < b.reader; } );
-        m_pairs.erase( std::ranges::unique( m_pairs, [ ]( const Pair& a, const Pair& b ) { return a.put == b.put && a.reader == b.reader; } ).begin(), m_pairs.end() );
+    }
+
+    // Reference `i` as a queue or channel operation, if it is one. A channel site's struct is still open (placeChannelSites).
+    std::optional<Site> siteAt( std::uint32_t i ) const
+    {
+        const Reference& r   = m_ing.references[ i ];
+        bool             put = r.argCount == 1;
+        if( r.fromSymbol >= m_ing.symbols.size() )
+        {
+            return std::nullopt;
+        }
+        if( r.role == RefRole::Channel )
+        {
+            return Site{ r.fieldName(), r.fromSymbol, kNoNode, i, put, BackHopVia::Channel };
+        }
+        if( !queueOp( r, put ) )
+        {
+            return std::nullopt;
+        }
+        return Site{ r.fieldName(), r.fromSymbol, m_rule.classOf( r.fromSymbol ), i, put, BackHopVia::Queue };
+    }
+
+    // #547: the struct behind every channel site; the tree is scanned for declarations only when it has one.
+    void placeChannelSites() const
+    {
+        std::vector<std::uint32_t> refs;
+        for( const Site& s : m_sites )
+        {
+            if( s.via == BackHopVia::Channel )
+            {
+                refs.push_back( s.ref );
+            }
+        }
+        if( refs.empty() )
+        {
+            return;
+        }
+        const ChannelOwners owners( m_ing, refs );
+        for( Site& s : m_sites )
+        {
+            s.cls = s.via == BackHopVia::Channel ? owners.structOf( m_ing.references[ s.ref ] ) : s.cls;
+        }
+    }
+
+    // #547: each function that receives on a channel field paired with every send on that field of the same struct, found by struct
+    // and field instead of comparing every two sites: a Go tree holds thousands of receives.
+    void pairChannelSites() const
+    {
+        HashMap<std::string, std::vector<std::uint32_t>> sends;   // "<struct>#<field>" → its send sites
+        for( std::uint32_t i = 0; i < m_sites.size(); ++i )
+        {
+            const Site& s = m_sites[ i ];
+            if( s.via == BackHopVia::Channel && s.put && s.cls != kNoNode )
+            {
+                sends[ jsImportKey( s.cls, s.field ) ].push_back( i );
+            }
+        }
+        for( const Site& get : m_sites )
+        {
+            const auto it = get.via == BackHopVia::Channel && !get.put ? sends.find( jsImportKey( get.cls, get.field ) ) : sends.end();
+            if( it == sends.end() )
+            {
+                continue;
+            }
+            for( const std::uint32_t put : it->second )
+            {
+                m_pairs.push_back( Pair{ put, get.fn } );
+            }
+        }
     }
 
     const IngestResult&                           m_ing;
@@ -789,14 +874,14 @@ private:
 };
 
 // The forward width of a backward hop's call: the functions that field (slot) or container may hold, the readers of a queue
-// put, the definitions a name-key template can name; 0 for a declined hop.
+// put or a channel send, the definitions a name-key template can name; 0 for a declined hop.
 inline std::uint32_t backHopStoredWidth( const IngestResult& ing, const BackwardHops& hops, const BackHop& h )
 {
     if( hopKind( h.via ).fieldCall )
     {
         return std::uint32_t( slotSiteOf( ing, hops.values(), h.ref ).targets.size() );
     }
-    if( h.via == BackHopVia::Queue )
+    if( isHandOff( h.via ) )
     {
         return std::uint32_t( hops.queue().readersOf( h.ref ).size() );
     }
@@ -839,7 +924,7 @@ public:
         }
         for( const std::uint32_t put : m_back.queue().putsIn( u ) )
         {
-            confirm( u, m_back.queue().readersOf( put ), put, BackHopVia::Queue, out );   // QUEUE-HOP: after every older kind
+            confirm( u, m_back.queue().readersOf( put ), put, handOffKind( m_ing.references[ put ] ), out );   // QUEUE-HOP, CHANNEL-HOP: after every older kind
         }
         const std::vector<std::uint32_t> lookups = m_back.names().sitesIn( u );   // named first (hazardpatterncheck #7)
         for( const std::uint32_t site : lookups )
@@ -917,7 +1002,9 @@ inline bool anyFollowedBackHop( const BackwardHops& hops, std::span<const NodeId
 //
 // THE CONTRACT (HOP1 + composed hops). The ring follows the hop kinds whose kHopKinds row says `ring` (slot, slot-name,
 // container; never declined: declined_calls= / <dc> speak for those):
-//   d=1  each answered definition's ring hops (the <vr> rows' called_by=);
+//   d=1  each answered definition's ring hops (the <vr> rows' called_by=), and the CHANNEL hops into its direct proven callers (#547:
+//        `for j := range p.jobs { process( j ) }`, so a send on p.jobs is a way in to process, whose own body receives nothing);
+//        no other kind takes that step, and none goes a second call up;
 //   d=2  each d=1 function's ring hops;
 //   d=3  each d=2 function's FIELD hops, only on a chain whose every hop is a field call (slot / slot-name) within
 //        kBackHopWidth calling functions — the bridge's own allowance (pathgaps.h kBridgeSlotCrossings);
@@ -944,6 +1031,7 @@ struct ImpactRingRow
     std::uint32_t depth  = 2;
     std::uint32_t stored = 0;         // the call's forward width (every row: the ordering reads it)
     std::uint32_t width  = 0;         // the hop's backward width (BackHop.width): the ordering's crossing width
+    std::uint32_t reach  = 0;         // 1: `calls` is a direct proven caller of an answered definition (a channel row), 0: a ring member or that definition
 };
 
 // HUB FOLD (hub-fold lane). A ring member (d=1..3) whose chain stayed narrow and whose own proven tail (the counted functions
@@ -968,7 +1056,7 @@ struct ImpactRing
 {
     std::size_t                hedged = 0;    // reaches_hedged=
     bool                       nameKey = false;   // reaches_hedged_via="name-key": some counted function joined through a NAME-KEY hop (it has a <rh> row only at d>=2)
-    std::vector<ImpactRingRow> rows;          // ring order (impactRingLess): certainty tier, width narrow first, then the node lens
+    std::vector<ImpactRingRow> rows;          // ring order (ImpactRingOrder): certainty tier, nearest reader, width narrow first, then the node lens
     std::vector<ImpactHubRow>  hubs;          // widest first
     std::size_t                hubbed    = 0; // reaches_hedged_hubs=: distinct functions behind some hub
     std::size_t                rowsShown = 0; // <rh> rows printed (kImpactRingRowCap, or less under an explicit --limit)
@@ -977,7 +1065,7 @@ struct ImpactRing
     std::string                cutNext;       // the replay that shows them (the root next= while cut > 0)
 };
 
-// The ring order's node lens (rule (b) after the certainty tier and the width): tested (isTestedByReach, the radius_tested=
+// The ring order's node lens (rule (b) after the certainty tier, the reader's distance and the width): tested (isTestedByReach, the radius_tested=
 // lens) > an entry point (no proven caller: the top of its chain) > same directory as one of of='s definitions > rank r=.
 // A null testReach / empty rank skips that key (every row ties on it).
 struct ImpactRingLens
@@ -1011,15 +1099,11 @@ public:
             {
                 if( hopKind( h.via ).ring && h.from < m_S )
                 {
-                    if( hopKind( h.via ).atOne && m_known[ h.from ] == 0 && m_level[ h.from ] == 0 )
-                    {
-                        m_atOne.push_back( ImpactRingRow{ h.from, s, h.via, h.ref, 1, 0, h.width } );
-                    }
-                    join( h.from, 1, m_d1, h.via );
-                    carry( h.from, h, true, true );
+                    joinAtOne( s, h, 0 );
                 }
             }
         }
+        channelsIntoCallers( seeds );
         for( const NodeId f : m_d1 )
         {
             count( f );
@@ -1133,6 +1217,40 @@ public:
     }
 
 private:
+    // d=1 member h.from, by its hop into `into`: an answered definition (reach 0), or a direct proven caller of one (reach 1)
+    void joinAtOne( NodeId into, const BackHop& h, std::uint32_t reach )
+    {
+        if( hopKind( h.via ).atOne && m_known[ h.from ] == 0 && m_level[ h.from ] == 0 )
+        {
+            m_atOne.push_back( ImpactRingRow{ h.from, into, h.via, h.ref, 1, 0, h.width, reach } );
+        }
+        join( h.from, 1, m_d1, h.via );
+        carry( h.from, h, true, true );
+    }
+    // #547: the functions that send to a direct proven caller of an answered definition; one that reaches= holds speaks for itself.
+    // One call up and no further: a test or a server's main loop stands above most of a tree, and its channels would join every answer.
+    void channelsIntoCallers( std::span<const NodeId> seeds )
+    {
+        std::vector<NodeId>        callers;
+        std::vector<char>          seen( m_S, 0 );
+        std::vector<std::uint32_t> depth( m_S, 0 );
+        enqueueUnseen( seeds, 0, seen, depth, callers );
+        const std::size_t nSeed = callers.size();
+        expandCallers( m_hops.graph(), callers, 0, nSeed, seen, depth );
+        std::vector<BackHop> sends;
+        for( const NodeId reader : std::span<const NodeId>( callers ).subspan( nSeed ) )
+        {
+            sends.clear();
+            m_hops.queue().backHops( reader, sends );
+            for( const BackHop& h : sends )
+            {
+                if( h.via == BackHopVia::Channel && h.from < m_S && m_known[ h.from ] == 0 )
+                {
+                    joinAtOne( reader, h, 1 );
+                }
+            }
+        }
+    }
     void count( NodeId n )
     {
         if( n < m_S && m_known[ n ] == 0 && m_counted[ n ] == 0 )
@@ -1188,10 +1306,11 @@ public:
         const auto ka = key( a ), kb = key( b );
         return ka != kb ? ka < kb : a < b;
     }
-    // certainty tier, then the backward and forward widths (narrow first), then the node lens
+    // certainty tier, then the nearest reader (a sender to of= itself is never cut for one to a caller of it), then the backward
+    // and forward widths (narrow first), then the node lens
     bool rowLess( const ImpactRingRow& a, const ImpactRingRow& b ) const
     {
-        const auto ta = std::tie( a.depth, a.width, a.stored ), tb = std::tie( b.depth, b.width, b.stored );
+        const auto ta = std::tie( a.depth, a.reach, a.width, a.stored ), tb = std::tie( b.depth, b.reach, b.width, b.stored );
         return ta != tb ? ta < tb : ( a.fn != b.fn ? nodeLess( a.fn, b.fn ) : a.ref < b.ref );
     }
     bool tested( NodeId n ) const noexcept { return isTestedByReach( m_ing, m_testReach, n ); }
@@ -1429,6 +1548,13 @@ inline constexpr std::string_view kQueueHopLegend =
     "such a function (one level); cands=K the readers of that put, a floor (a queue handed out of the class has readers not seen). Python only. "
     "In a path bridge, s via=queue is the same crossing: the previous row puts, this row takes. "
     "<ring d=1 total= shown=> lists only such hand-offs: the root d= is the deepest row, and 1 means only queue hand-offs. ";
+// CHANNEL-HOP (#547), present-only: the queue clause's twin, when a row is a channel hop (the --path bridge reads it too).
+inline constexpr std::string_view kChannelHopLegend =
+    "rh via=channel d=1: a HAND-OFF, not a call: called_by= sends on a channel field (x.f <- v) and calls=, which is of= or a proven caller of it, receives from it "
+    "(<-x.f, a select case, for range x.f), and in both x is a variable whose declaration names the same struct of the tree (a method receiver, a parameter, var x T, x := T{} or &T{}); cands=K the functions "
+    "that receive on that field, a floor (a channel passed on, copied to a local or reached through an embedding struct has ends not seen). Go only. "
+    "In a path bridge, s via=channel is the same crossing: the previous row sends, this row receives. "
+    "<ring d=1 total= shown=> lists only such hand-offs: the root d= is the deepest row, and 1 means only hand-offs. ";
 // STRING-KEYED, present-only: rides beside the rows legend when a row is a name-key hop (the --path bridge reads it too).
 inline constexpr std::string_view kNameKeyHopLegend =
     "name-key (reaches_hedged_via=name-key: reaches_hedged= counts it; rh via=name-key: a row lists it): a NAME-KEYED lookup, not a call: called_by= (a function "
@@ -1440,10 +1566,10 @@ inline constexpr std::string_view kNameKeyHopLegend =
     "that reads the handler-name attribute, and calls= is a method named by the repo's own __init_subclass__ rule for that class (on_button_pressed); "
     "cands=K the methods of that name. "
     "Python, JavaScript, TypeScript. In a path bridge, s via=name-key is the same crossing: the previous row looks this row up by name. ";
-// Whether any ring row is a queue hop: the queue clause rides.
-inline bool impactRingHasQueue( const ImpactRing& ring ) noexcept
+// Whether any ring row is a hop of this kind: the queue or the channel clause rides.
+inline bool impactRingHas( const ImpactRing& ring, BackHopVia via ) noexcept
 {
-    return std::ranges::contains( ring.rows, BackHopVia::Queue, &ImpactRingRow::via );
+    return std::ranges::contains( ring.rows, via, &ImpactRingRow::via );
 }
 // `ring.hedged`: reaches_hedged= rides; `rowsForm`: the answer prints rows (XML/JSON; the columnar form carries the counts alone),
 // so the <ring> clause rides with a shown <rh> row; the hub clause rides with reaches_hedged_hubs= / ring_cut= in every form.
@@ -1455,7 +1581,8 @@ inline std::string impactRingLegend( const ImpactRing& ring, bool rowsForm )
         out.append( kImpactRingLegend );
         out.append( rowsForm && ring.rowsShown > 0 ? kImpactRingRowsLegend : std::string_view() );
         out.append( ring.hubbed > 0 || ring.cut > 0 ? kImpactHubLegend : std::string_view() );
-        out.append( rowsForm && ring.rowsShown > 0 && impactRingHasQueue( ring ) ? kQueueHopLegend : std::string_view() );
+        out.append( rowsForm && ring.rowsShown > 0 && impactRingHas( ring, BackHopVia::Queue ) ? kQueueHopLegend : std::string_view() );
+        out.append( rowsForm && ring.rowsShown > 0 && impactRingHas( ring, BackHopVia::Channel ) ? kChannelHopLegend : std::string_view() );
         out.append( ring.nameKey ? kNameKeyHopLegend : std::string_view() );   // exactly when reaches_hedged_via= rides, in every form (a d=1 hop has no row)
     }
     return out;

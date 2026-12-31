@@ -301,9 +301,9 @@ inline Facts collectFacts( const IngestResult& ing, const NameDefs& byName,
 
     for( const Reference& r : ing.references )
     {
-        if( r.isDocLink || r.lang == Lang::Markdown || r.role == RefRole::Subscript )
+        if( r.isDocLink || r.lang == Lang::Markdown || r.role == RefRole::Subscript || r.role == RefRole::Channel )
         {
-            continue;   // a doc→code mention is a reader's cross-reference, not a thing the code resolves; a subscript is a call only once graph.h proves it
+            continue;   // a doc→code mention is a reader's cross-reference, not a thing the code resolves; a subscript is a call only once graph.h proves it; a channel operation names nothing
         }
         if( isSlotJoinRecord( r ) )
         {

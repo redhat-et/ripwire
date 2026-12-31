@@ -1188,12 +1188,12 @@ inline constexpr std::size_t   kBridgeNarrowFan     = 4;   // composed hops: a d
 static_assert( kImpactRingSlotDepth == kBridgeSlotCrossings, "the --impact ring's field-only depth mirrors the bridge's composable allowance" );
 inline constexpr std::size_t   kBridgeMaxHops       = 8;   // a longer chain is no answer a reader would follow: none is printed
 
-enum class BridgeVia : std::uint8_t { Edge, Declined, Value, Closure, Namesake, Container, Queue, NameKey, Slot, SlotName };   // Container, Queue, NameKey before the slot pair
-inline constexpr std::size_t kBridgeViaCount = 10;
+enum class BridgeVia : std::uint8_t { Edge, Declined, Value, Closure, Namesake, Container, Queue, NameKey, Channel, Slot, SlotName };   // Container, Queue, NameKey, Channel before the slot pair
+inline constexpr std::size_t kBridgeViaCount = 11;
 static_assert( enumCountIsExact<BridgeVia, kBridgeViaCount>(), "kBridgeViaCount must equal the BridgeVia count — raise it with the append" );
 inline constexpr std::array      kBridgeViaNames = { std::string_view( "" ), std::string_view( "declined" ), std::string_view( "value" ), std::string_view( "closure" ),
-                                                     std::string_view( "namesake" ), std::string_view( "container" ), std::string_view( "queue" ), std::string_view( "name-key" ), std::string_view( "slot" ),
-                                                     std::string_view( "slot-name" ) };   // indexed by BridgeVia
+                                                     std::string_view( "namesake" ), std::string_view( "container" ), std::string_view( "queue" ), std::string_view( "name-key" ), std::string_view( "channel" ),
+                                                     std::string_view( "slot" ), std::string_view( "slot-name" ) };   // indexed by BridgeVia
 static_assert( kBridgeViaNames.size() == kBridgeViaCount, "one name per BridgeVia value (the extent is deduced from the names)" );
 static_assert( std::size_t( BridgeVia::SlotName ) + 1 == kBridgeViaCount && std::size_t( BridgeVia::Slot ) + 2 == kBridgeViaCount, "the two slot crossings close the enum" );
 inline bool bridgeViaIsSlot( BridgeVia v ) noexcept
@@ -1204,7 +1204,8 @@ inline bool bridgeViaIsSlot( BridgeVia v ) noexcept
 // container one fanning out to at most kBridgeNarrowFan.
 inline bool bridgeCrossingComposes( BridgeVia v, std::size_t fan ) noexcept
 {
-    return bridgeViaIsSlot( v ) || ( ( v == BridgeVia::Declined || v == BridgeVia::Container || v == BridgeVia::Queue || v == BridgeVia::NameKey ) && fan <= kBridgeNarrowFan );
+    return bridgeViaIsSlot( v ) || ( ( v == BridgeVia::Declined || v == BridgeVia::Container || v == BridgeVia::Queue || v == BridgeVia::NameKey
+                                      || v == BridgeVia::Channel ) && fan <= kBridgeNarrowFan );
 }
 
 struct PathBridge
@@ -1219,7 +1220,8 @@ struct PathBridge
 };
 
 // The bridge crossing a forward hop of each kind takes, indexed by BackHopVia (a declined hop has no forward twin).
-inline constexpr std::array kBridgeViaOfHop = { BridgeVia::Slot, BridgeVia::SlotName, BridgeVia::Declined, BridgeVia::Container, BridgeVia::Queue, BridgeVia::NameKey };
+inline constexpr std::array kBridgeViaOfHop = { BridgeVia::Slot, BridgeVia::SlotName, BridgeVia::Declined, BridgeVia::Container, BridgeVia::Queue, BridgeVia::NameKey,
+                                                BridgeVia::Channel };
 static_assert( kBridgeViaOfHop.size() == kBackHopViaCount, "one bridge crossing per hop kind" );
 
 // SLOT and CONTAINER crossings out of `u`: the provider's forward hops (backhops.h forwardHops, each confirmed by the target's own
@@ -1510,8 +1512,8 @@ inline constexpr std::string_view kPathBridgeLegend =
     "(a wide table is still crossed: K says how wide), container = the previous row calls through a container element (or a parameter's default) "
     "this row may be held in (cands= the functions it may hold) (via=name rows are proven edges bound by name). Fewest crossings first. It is NOT a path: reachable= and "
     "hops= on the root stay 0, no count includes it, and every crossing is a hedge. ";
-// The bridge clause rides with a bridge; the queue clause (present-only) when it crosses a queue hand-off, the name-key clause
-// (present-only) when it crosses a name-keyed lookup.
+// The bridge clause rides with a bridge; the queue or channel clause (present-only) when it crosses such a hand-off, the name-key
+// clause (present-only) when it crosses a name-keyed lookup.
 inline std::string pathBridgeLegend( const PathBridge& br )
 {
     if( !br.found() )
@@ -1519,6 +1521,7 @@ inline std::string pathBridgeLegend( const PathBridge& br )
         return {};
     }
     return std::string( kPathBridgeLegend ) + std::string( std::ranges::contains( br.via, BridgeVia::Queue ) ? kQueueHopLegend : std::string_view() )
+           + std::string( std::ranges::contains( br.via, BridgeVia::Channel ) ? kChannelHopLegend : std::string_view() )
            + std::string( std::ranges::contains( br.via, BridgeVia::NameKey ) ? kNameKeyHopLegend : std::string_view() );
 }
 

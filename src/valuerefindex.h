@@ -3394,7 +3394,7 @@ public:
     // True when reference `refIndex` is NOT a use-site row of this answer.
     bool skip( std::uint32_t refIndex, const Reference& r ) const
     {
-        if( r.role == RefRole::Through || r.role == RefRole::Subscript || r.role == RefRole::Pattern )   // a subscript is a use only as the call it may resolve to; a name template never is one
+        if( r.role == RefRole::Through || r.role == RefRole::Subscript || r.role == RefRole::Pattern || r.role == RefRole::Channel )   // a subscript is a use only as the call it may resolve to; a name template or a channel operation never is one
         {
             return true;
         }

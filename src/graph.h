@@ -834,6 +834,7 @@ inline bool namespaceCompatible( RefRole role, SymKind kind ) noexcept
         case RefRole::Subscript:                      // the call loop's own receiver proof decides it (subscriptOperatorProven)
         case RefRole::Inert:                          // Inert exits before the name ladder
         case RefRole::Pattern:                        // a name-template clue, never in the call loop (valuerefindex.h joins it)
+        case RefRole::Channel:                        // a channel operation, never in the call loop (backhops.h QueueHops pairs it)
         {
             return true;   // un-narrowed — see the doctrine above; a NEW role is a -Werror=switch decision here
         }
@@ -7450,7 +7451,8 @@ inline void collectFileClassEvidence( const IngestResult& ing, const std::vector
         // a backtick mention in prose is not code evidence; a read/write USE-site is recorded only by the rich ingest (--uses,
         // MCP), so reading it here made the same call bind on MCP and decline on the CLI map — evidence must not depend on
         // which ingest ran (FE-B found it through mcpclidiffcheck's stanza on a Python `set().update()` beside a method)
-        if( !r.isDocLink && !isDottedStringFact( r ) && !isRegistrarFact( r ) && r.role != RefRole::Read && r.role != RefRole::Write && r.role != RefRole::Subscript )   // a subscript names an operator, and is a call only once proven
+        if( !r.isDocLink && !isDottedStringFact( r ) && !isRegistrarFact( r ) && r.role != RefRole::Read && r.role != RefRole::Write && r.role != RefRole::Subscript
+            && r.role != RefRole::Channel )   // a subscript names an operator, and is a call only once proven; a channel operation is none
         {
             note( r.fileId, r.calleeName );
             note( r.fileId, r.recvVar );

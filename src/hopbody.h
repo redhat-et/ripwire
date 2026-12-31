@@ -305,7 +305,7 @@ inline void insertOpenTagAttrs( std::string& xml, std::string_view openPrefix, s
 
 // ONE BODY ON A ROUTE and the hedge its hop carries, spelled as the attributes its <b> prints ("" = reached by a proven call edge).
 // THE HONESTY RULE (review F1 + BODY-ON-ROUTE): a body whose hop is not a proven call — by name, a link, a split arm, a bridge
-// crossing (declined / value / queue / name-key / slot …), a handler_rule reader — prints that hop's hedge ON the <b> row, so one
+// crossing (declined / value / queue / channel / name-key / slot …), a handler_rule reader — prints that hop's hedge ON the <b> row, so one
 // candidate's body never reads as the proven callee; nothing here enters reachable=, hops= or any proven count.
 struct RouteBody
 {
