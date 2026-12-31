@@ -2230,6 +2230,11 @@ struct ResolveWorker : ResolveRefs
                     disposition = CallDisposition::Undefined;
                     continue;
                 }
+                if( multiRoot && std::ranges::none_of( it->second, [ & ]( NodeId c ) { return sameRoot( c, r.fileId ); } ) )
+                {
+                    disposition = CallDisposition::OtherRoot;   // only another root defines the name: a solo run of this root counts no unresolved=
+                    continue;
+                }
                 ++out.unresolvedOut[ r.fromSymbol ];
                 disposition = CallDisposition::Unresolved;
                 continue;

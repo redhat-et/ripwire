@@ -796,6 +796,21 @@ elif printf '%s' "$out" | grep -q '<s [^>]*p="a.swift:10"'; then
 else
     ok "--callers=send lists no row for plain's inner (the parameter is nearer than any send definition)"
 fi
+# N6 (5111752780): a multi-root run counts a hidden bare call as the solo run of its root does
+mkdir -p "$TMP/n6a" "$TMP/n6b"
+cat > "$TMP/n6a/a.swift" <<'EOF'
+func run(send: () -> Void) { send() }
+EOF
+cat > "$TMP/n6b/b.swift" <<'EOF'
+func send() {}
+EOF
+solo="$( rw "$TMP/n6a" --callees=run | grep -oE 'graph_unresolved="[0-9]+"' | head -1 )"
+both="$( rw "$TMP/n6a" "$TMP/n6b" --callees=run | grep -oE 'graph_unresolved="[0-9]+"' | head -1 )"
+if [ -n "$solo" ] && [ "$solo" = "$both" ]; then
+    ok "multi-root: --callees=run reports $both, as the solo run of its root"
+else
+    no "multi-root: solo ${solo:-none} vs with the other root ${both:-none}"
+fi
 
 echo
 echo "$pass passed"
