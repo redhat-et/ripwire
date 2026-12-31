@@ -155,6 +155,40 @@ func useFree() -> Int {
     return freeNextToExt()
 }
 EOF
+# J: one member name in T's body AND in an extension of T (overloads). A P2-D answer keyed `T::m` holds the extension member alone;
+# the body one must stay a target of `self.init(…)` in the extension, of a typed receiver and of a class-name receiver (SDK
+# RegexBuilder: `self.init(factory.capture(…))` in `extension Capture` calls the body's `init(_ regex:)`).
+mkdir -p "$TMP/ov"
+cat > "$TMP/ov/Cap.swift" <<'EOF'
+struct Cap {
+    var raw: Int
+    init(_ raw: Int) { self.raw = raw }
+    func run(a: Int) -> Int { a }
+    static func mk(a: Int) -> Cap { Cap(a) }
+}
+
+extension Cap {
+    init(text: String) {
+        self.init(text.count)
+    }
+    init(flag: Bool) {
+        self.init(flag ? 1 : 0)
+    }
+    func run(b: String) -> Int { 0 }
+    static func mk(b: String) -> Cap { Cap(0) }
+    func selfRun() -> Int {
+        return self.run(a: 3)
+    }
+}
+EOF
+cat > "$TMP/ov/UseCap.swift" <<'EOF'
+func typedRun(c: Cap) -> Int {
+    return c.run(a: 1)
+}
+func staticMk() -> Cap {
+    return Cap.mk(a: 2)
+}
+EOF
 # S2: a protocol-extension default (`contains`) is the only path from a conformer's `lookup` up to probe → submit → buy
 cat > "$TMP/s2/Cache.swift" <<'EOF'
 protocol Cache {
@@ -234,6 +268,27 @@ callers_are(){
     fi
 }
 
+# callers_of_def ROOT NAME FILE:LINE WANT... — in `--callers=NAME`, every WANT caller's row names the definition at FILE:LINE in of_def=
+callers_of_def(){
+    local root="$1" name="$2" at="$3"; shift 3
+    local out ix seen=0 missing="" c row
+    out="$( rw "$root" --callers="$name" )"
+    ix="$( printf '%s' "$out" | grep -oE "<def ix=\"[0-9]+\"[^>]* p=\"$at\"" | grep -oE 'ix="[0-9]+"' | grep -oE '[0-9]+' )"
+    if [ -z "$ix" ]; then
+        no "--callers=$name: no <def> at $at (premise)"
+        return
+    fi
+    for c in "$@"; do
+        row="$( printf '%s' "$out" | grep -oE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$c\"[^>]*>" | head -1 )"
+        if printf '%s' "$row" | grep -qE "of_def=\"([^\"]* )?$ix(~[a-z])?( [^\"]*)?\""; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
+    done
+    if [ "$seen" -gt 0 ] && [ -z "$missing" ]; then
+        ok "--callers=$name: the definition at $at (ix=$ix) is a target of $* ($seen seen)"
+    else
+        no "--callers=$name: the definition at $at (ix=$ix) misses:$missing; rows: $( printf '%s' "$out" | grep -o '<s [^>]*>' | tr '\n' ' ' )"
+    fi
+}
+
 echo "=== A. a member of \`extension T { }\` is selected as T.member (func, static func, property, init, subscript) ==="
 def_at Widget.inExt     Widget.swift:6
 def_at Widget.makeExt   Widget.swift:7
@@ -299,6 +354,14 @@ if printf '%s' "$out" | grep -q '<d [^>]*n="freeNextToExt"' && ! printf '%s' "$o
 else
     no "--defs=freeNextToExt: want an unqualified row, got: $( printf '%s' "$out" | grep -o '<d [^>]*>' | head -2 )"
 fi
+
+echo "=== J. a body member keeps its callers beside a same-named extension member ==="
+# The body member is read by its <def ix=> (p="Cap.swift:LINE") and each caller row's of_def= (a split arm counts: the call may mean
+# it). The shared-scope locality credit once ranked the extension overload above it, so `self.run(a:)` and `self.init(_:)` in the
+# extension lost the body member (pin-census mech=locality, one wrong target).
+callers_of_def "$TMP/ov" init Cap.swift:3 init
+callers_of_def "$TMP/ov" run  Cap.swift:4 typedRun selfRun
+callers_of_def "$TMP/ov" mk   Cap.swift:5 staticMk
 
 echo "=== S2. --impact through a protocol-extension default reaches the callers, and never claims coverage while missing them ==="
 out="$( rw "$TMP/s2" --impact=MemoryCache.lookup )"
