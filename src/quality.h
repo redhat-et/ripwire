@@ -3062,7 +3062,7 @@ inline bool registersItself( const Symbol& s, std::string_view file, std::string
     return langFacts( s.lang ).attributeRegistersTests && rustTestAttributed( file, s.sigStartByte );
 }
 
-// issue #499 — whether the --quality-delta legend owes its Rust sentence (verbs_quality.h kQdRustTestLegend): some def sits in a
+// issue #499 — whether the --quality-delta legend owes its Rust sentence (deadcode_kind::kRustTestLegend): some def sits in a
 // Rust in-file test scope (`#[test] fn`, `#[cfg(test)] mod`; model.h testScope) of a language whose test attribute registers it.
 // Read with register-macro-excluded= > 0, that is the run whose excluded set holds the harness's functions. No exemption reads it.
 inline bool anyRustTestScopeDef( const IngestResult& ing ) noexcept
@@ -5725,7 +5725,7 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 //   fileScopeCalleeKey         (quality.h) — that evidence's (language family, name) key, built and looked up (#939)
 //   serializeSnapshot          (quality.h) — the on-disk blob shape
 //   deserializeSnapshot        (quality.h) — the on-disk blob shape, read side
-//   computeSnapshot            (quality.h) — the dead-set BUILDER (baseline side)
+//   computeSnapshot            (quality.h) — calls the dead-set BUILDER (baseline side: deadcode_kind::record, qdkind_deadcode.h, unwatched)
 //   bodyHashesBySym            (quality.h) — the bodyHashBySym KEY semantics (the v6 keying change landed
 //                                             without this line watching it — the exact drift this guards)
 //   bodyHashSetsBySym          (quality.h) — v47: the per-definition body hashes bodySetBySym stores and bodyHashBySym folds
@@ -8869,27 +8869,6 @@ struct DeadEvidence
     }
 };
 
-// The dead set of a snapshot: every dead-code candidate the --dead-code verb's rule leaves dead, keyed like every per-symbol
-// record. Its own pass so a snapshot computed for kinds without dead-code skips it.
-// `macroIds`: registeredMacroSymbolIds against registeredMacroNames( root ) (P2.2: built-ins + .ripwire_config), Facts::macroIds.
-inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline,
-                        const std::vector<NodeId>& macroIds, const DeadEvidence& evidence )
-{
-    PROFILE_SCOPE_DESCRIBE( "qd: addDeadSet (dead-code set of the snapshot side)" );
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i >= g.canonId.size() || g.canonId[i].empty() || !fileIsInBaseline( fileInBaseline, ing.symbols[i].fileId ) )
-        {
-            continue;
-        }
-        if( isDeadCandidate( ing, g, i, evidence.topLevelCallees, macroIds, evidence.pythonDispatch, evidence.dropIds ) && !declinedCallMayReach( g, i )
-            && !evidence.valueRefs.isValueReferenced( i ) )
-        {
-            snap.dead.push_back( qualityKey( ing, i, root ) );
-        }
-    }
-}
-
 // ─── QD-PASS-ONCE: the whole-tree passes the snapshot side and the delta side both run, run once ───────────────────
 // Under the identity basis (computeHeadBasis) the baseline snapshot, the delta and the stale-ack snapshot all read ONE
 // ingest, and each derived the same six values from it again: the quality keys, the code-line counts with the move
@@ -9513,6 +9492,11 @@ namespace superlinear_kind
 {
 inline void record( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, Snapshot& part );   // defined in qdkind_superlinear.h (a section below Origin)
 }
+namespace deadcode_kind
+{
+inline void record( const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline, Facts& facts,
+                    Snapshot& part );   // defined in qdkind_deadcode.h (a section below Origin)
+}
 
 // The snapshot's whole-file passes, each only for the kinds it feeds (see computeSnapshot): clone groups, construct
 // counts, defect sites, body hashes. `facts`: the caller's, shared when the delta side reads the same ingest.
@@ -9634,8 +9618,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     recordMoveSketches( snap, moveIds, keyOf );   // MOVES: the sketch beside each recorded move identity
     if( kindSelected( scope.kinds, "dead-code" ) )
     {
-        const std::vector<NodeId>& macroIds = facts.macroIds( ing );
-        addDeadSet( snap, ing, g, root, fileInBaseline, macroIds, facts.deadEvidence( ing ) );   // sorted below with the rest; its order of insertion never reaches a reader
+        deadcode_kind::record( ing, g, root, fileInBaseline, facts, snap );   // qdkind_deadcode.h; sorted below with the rest
     }
     addKindPasses( snap, ing, root, fileInBaseline, scope, facts );
     if( kindSelected( scope.kinds, "coupling" ) )
@@ -13049,20 +13032,6 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     return moved;
 }
 
-// QD-GIT-RENAME-HEAL — dead-code rows from `from` on whose symbol the git rename record re-filed: non-gating, origin="moved", as a
-// ContentMoves match reads (a move does not decide reachability; a caller the move left pointing at the old path, or one the
-// resolver cannot follow to the new one, would otherwise gate as a live function that died).
-inline void markRenamedDeadRows( std::vector<Regression>& regs, std::size_t from, const std::vector<std::uint64_t>& renamedKeys )
-{
-    for( std::size_t k = from; k < regs.size() && !renamedKeys.empty(); ++k )
-    {
-        if( !regs[k].isNewSymbol && rw::sortutil::binarySearch( renamedKeys.begin(), renamedKeys.end(), regs[k].key ) )
-        {
-            regs[k].isNewSymbol = regs[k].isMoved = true;
-        }
-    }
-}
-
 // QD-RENAME-IDENTITY (2026-11-14) — A RENAME OR A MOVE KEEPS ITS IDENTITY. The quality key is path::scope::name, so renaming a
 // function (callers renamed with it) or moving it to a sibling file gave it a new key: every kind read it as new code. Measured on
 // the QD-CATCH-HONEST neutrals (reports/qd-catch-fresh-2026-11-13.md, ADDENDUM 2026-11-14): 13/45 renames and 5/30 moves left a
@@ -14810,56 +14779,12 @@ inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts&
 #include "qdkind_perfshape.h"     // the perf-shape kind: record, judge, its legend
 #include "qdkind_defectshape.h"   // the defect-shape kind: record, judge, its row legends
 #include "qdkind_superlinear.h"   // the super-linear kind: its loop reader, record, judge, its legend
+#include "qdkind_deadcode.h"      // the dead-code kind: record, judge with its moved/renamed marks, its root-attribute legends
 
 namespace rw
 {
 namespace quality
 {
-
-// The dead-code kind's delta pass: a dead candidate the --dead-code verb's rule leaves dead, not dead at the baseline. Its
-// own function (qd-memory-degrade) so computeDelta runs it, and builds its four evidence structures, only when the kind is
-// asked for. The exclusion counts (`excluded`) are the disclosed floors computeDelta's caller prints.
-// `macroIds`, `evidence`: the register-macro exemption's set and the dead-kind evidence, as addDeadSet reads them (Facts::macroIds,
-// Facts::deadEvidence: each built once for both sides).
-inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, const std::vector<NodeId>& macroIds,
-                                const DeadEvidence& evidence, DeltaNotes::Dead& excluded )
-{
-    PROFILE_SCOPE_DESCRIBE( "qd delta: appendDeadCodeRows (dead-code candidates of the current tree)" );
-    const std::vector<std::uint64_t>& topLevelCallees = evidence.topLevelCallees;
-    const std::vector<NodeId>&        dropIds         = evidence.dropIds;
-    const std::vector<NodeId>&        pythonDispatch  = evidence.pythonDispatch;
-    const ValueRefIndex&              valueRefs       = evidence.valueRefs;
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i >= g.canonId.size() || g.canonId[i].empty() )
-        {
-            continue;
-        }
-        bool macroExempt = false;
-        if( !isDeadCandidate( ing, g, i, topLevelCallees, macroIds, pythonDispatch, dropIds, &macroExempt ) )
-        {
-            excluded.registerMacroExcluded += macroExempt ? 1u : 0u;   // P2.2: would be dead-code but for the macro exemption — disclosed count
-            continue;
-        }
-        if( declinedCallMayReach( g, i ) )
-        {
-            ++excluded.declinedCallExcluded;   // would be dead-code but for a declined call that may reach it — disclosed count
-            continue;
-        }
-        if( valueRefs.isValueReferenced( i ) )   // checked LAST: one entity, one reason (the --dead-code verb's order)
-        {
-            ++excluded.valueRefExcluded;       // a table, field or argument holds it as a value — disclosed count
-            continue;
-        }
-        if( !rw::sortutil::binarySearch( origin.base().dead.begin(), origin.base().dead.end(), origin.keys()[i] ) )
-        {
-            regs.push_back( { "dead-code", g.canonId[i], 0, 0, origin.keys()[i], false, {},
-                              !origin.existed( origin.keys()[i] ) } );          // origin: born uncalled (new) vs lost its last caller (preexisting)
-            origin.stamp( regs, i );
-        }
-    }
-    excluded.rustTestExcluded = excluded.registerMacroExcluded > 0 && anyRustTestScopeDef( ing );   // issue #499 (the legend reads it)
-}
 
 // current state vs baseline → only what got worse.
 //   complexity/verbosity/nesting/params: a symbol the change pushed/kept OVER the bar (now > baseline AND
@@ -16166,12 +16091,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
         reportNewClones( blockClones, std::vector<CloneIdiomVerdict>( blockClones.size() ) );
     }
 
-    if( kindSelected( scope.kinds, "dead-code" ) )   // qd-memory-degrade: the pass and its four evidence structures, only for its kind
+    if( kindSelected( scope.kinds, deadcode_kind::kName ) )   // qd-memory-degrade: the pass and its four evidence structures, only for its kind
     {
-        const std::size_t deadFrom = regs.size();
-        appendDeadCodeRows( regs, ing, g, origin, facts.macroIds( ing ), facts.deadEvidence( ing ), notes.dead );
-        contentMoves.markMovedDeadRows( regs, deadFrom );   // QD-RENAME-IDENTITY
-        markRenamedDeadRows( regs, deadFrom, base.renamedKeys );   // QD-GIT-RENAME-HEAL: the same reading for a file rename git recorded
+        deadcode_kind::judge( ing, g, origin, facts, notes.dead, regs );   // qdkind_deadcode.h: the rows, then the moved/renamed marks on them
     }
 
     // api-surface (contract drift) — B10.2e TIERED into two shapes on the PUBLIC/exported surface:

@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-31, lane/qd-kinds-7, rebased on main ef90f654e (QD-KINDS step 7, refactor only): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
+#   dead-code call, addDeadSet( snap, ..., macroIds, facts.deadEvidence( ing ) ) -> deadcode_kind::record( ..., facts, snap ). The builder's
+#   body moved word for word into src/qdkind_deadcode.h (the same predicate, keys and order; it reads Facts::macroIds and
+#   Facts::deadEvidence itself). The dead set means what it meant: kQSnapCacheScheme, kCacheVersion and kParserVer unchanged.
+#   addDeadSet was never in the manifest, and the record body still is not (it lives outside quality.h). Hash 1ecfe463dd…34a590e564.
 # 2026-12-31, #552 PHP `use .. as`: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror
 #   496 -> 498 (placeholder above main's 496, whose rich tag is 497; rich 499) with their history comments: a PHP file now records its aliased
 #   class imports, its namespaces and the class a static call names. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 5ea4d8caa1…cd405e8f73.
