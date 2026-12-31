@@ -491,6 +491,26 @@ struct ResolveWorker : ResolveRefs
     // copy of its base walk.
     const Narrower javaNarrower;
     const ElixirResolver elixirResolver;
+    // PY-PROTOCOL (#386): `cand` is the one method a receiver rule bound `r` to. When the receiver is typed as an interface whose
+    // method-set rule (IfaceDispatch::methodSetAnswer) lists that method beside its implementors', `cand` becomes the whole list: true.
+    bool widenToMethodSet( const Reference& r, std::vector<NodeId>& cand ) const
+    {
+        if( langFacts( r.lang ).methodSetDispatch == MethodSetRule::None || cand.size() != 1 )
+        {
+            return false;
+        }
+        const NodeId        type = recvEv.dispatchReceiverOf( r ).type;
+        const NodeId        stub = cand.front();
+        IfaceDispatchAnswer ans;
+        if( type == kNoNode || !ifaceTier.methodSetAnswer( type, r.calleeName, r, ans ) || !std::ranges::contains( ans.cand, stub ) )
+        {
+            return false;
+        }
+        std::erase_if( ans.cand, [ & ]( NodeId c ) { return !langCompatible( ing.symbols[ c ].lang, r.lang ) || !sameRoot( c, r.fileId ); } );
+        cand = std::move( ans.cand );
+        return true;
+    }
+
     // ONE apply step for every receiver rule (1 / 2 / 2c / 2b): keep the rule's definition ids that are
     // language-compatible with the call and inside the same root, and say whether anything survived. The
     // four rules used to carry four copies of this loop; the filter is stated once so it cannot drift.
@@ -2461,15 +2481,17 @@ struct ResolveWorker : ResolveRefs
             // reached through proven edges only, is the edge (via="impl"); otherwise the call declines with exactly that list
             // (gate="iface"). A Rust standard-member name (`clone`, `iter`) on a trait object stays with the std gate below.
             bool ifaceImpl   = false;
-            bool methodSetAll = false;   // GO-DISPATCH: Go's method-set rule listed the targets, every one an edge (no split, no ladder)
-            if( !scipPinned && !canonical && ( !narrowed || narrower.identityDispatchClaimFor( r ) ) )
+            // GO-DISPATCH: Go's method-set rule listed the targets, every one an edge (no split, no ladder). PY-PROTOCOL: a Python Protocol's
+            // methods have bodies (`...`), so the receiver rules above bound the call to the Protocol's own one: the rule widens that answer
+            bool methodSetAll = !scipPinned && narrowed && widenToMethodSet( r, cand );
+            if( !scipPinned && !canonical && !methodSetAll && ( !narrowed || narrower.identityDispatchClaimFor( r ) ) )
             {
                 ifaceCand.clear();
                 bool                   proven = true;
                 bool                   statedField = false;   // TS-FIELD-SELF: the receiver is `this.f` with f stated as another type
                 bool                   openList    = false;   // RUST-DYN-NAMESAKE: the candidates are the open trait's visible impl bodies
                 bool                   fieldSplit  = false;   // CPP-PTR-ALIAS: a C++ member's dispatch split (Rule 2b) that must decline
-                bool                   methodSet   = false;   // GO-DISPATCH: the answer is Go's method-set rule's (IfaceDispatchAnswer::methodSet)
+                bool                   methodSet   = false;   // GO-DISPATCH, PY-PROTOCOL: the answer is a method-set rule's (IfaceDispatchAnswer::methodSet)
                 std::string_view       bound;
                 const bool             cppSplit = narrowed;
                 if( cppSplit )
@@ -2504,7 +2526,7 @@ struct ResolveWorker : ResolveRefs
                 {
                     std::erase_if( ifaceCand, [ & ]( NodeId c ) { return arityCannotTake( r, c ); } );   // an arity the call cannot pass is no candidate
                 }
-                if( methodSet )   // GO-DISPATCH: the interface's method and every implementor's, each proven by Go's own rule
+                if( methodSet )   // GO-DISPATCH, PY-PROTOCOL: the interface's method and every implementor's, each proven by the language's own rule
                 {
                     cand.assign( ifaceCand.begin(), ifaceCand.end() );
                     narrowed     = true;

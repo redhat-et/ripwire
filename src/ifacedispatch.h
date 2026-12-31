@@ -32,6 +32,7 @@
 #include "langfacts.h"
 #include "receiverevidence.h"
 #include "gomethodset.h"   // GO-DISPATCH: Go's method-set rule, the dispatch tier's Go list
+#include "pymethodset.h"   // PY-PROTOCOL: a typing.Protocol's method set, the tier's Python list
 #include "smallvec.h"
 
 #include <algorithm>
@@ -52,6 +53,7 @@ namespace rw
 //   Other  — the evidence names a DIFFERENT same-named type: this edge is the name collision, not a subtype.
 // The values order the merge of two references drawing the same edge: the smaller wins (a proven site proves the edge).
 enum class BaseBound : std::uint8_t { Proven = 0, ByName = 1, Other = 2 };
+static_assert( std::uint8_t( BaseBound::Proven ) == PyProtocolSets::kBaseBoundProven, "pymethodset.h walks the proven edges alone" );
 
 // One tier answer: the candidates (ascending ids) and whether a single one is PROVEN (every implements edge to its owner proven).
 struct IfaceDispatchAnswer
@@ -59,7 +61,7 @@ struct IfaceDispatchAnswer
     bool                fired  = false;
     bool                proven = false;
     bool                open   = false;   // the list is what the tree shows of an implementors list it cannot close (openTraitAnswer): never a proof
-    bool                methodSet = false;   // GO-DISPATCH: Go's method-set rule decided the list, every member an edge (gomethodset.h)
+    bool                methodSet = false;   // GO-DISPATCH, PY-PROTOCOL: a method-set rule decided the list, every member an edge (gomethodset.h, pymethodset.h)
     std::vector<NodeId> cand;
 };
 
@@ -281,7 +283,7 @@ class IfaceDispatch
 public:
     IfaceDispatch( const IngestResult& ing, const ReceiverEvidence& recvEv, const std::vector<std::vector<NodeId>>& implementors,
                    const std::vector<std::vector<std::uint8_t>>& bound, const std::vector<char>& open )
-        : ing_( ing ), recvEv_( recvEv ), implementors_( implementors ), bound_( bound ), open_( open ), sam_( ing, recvEv ), goSets_( ing, recvEv )
+        : ing_( ing ), recvEv_( recvEv ), implementors_( implementors ), bound_( bound ), open_( open ), sam_( ing, recvEv ), goSets_( ing, recvEv ), pySets_( ing, recvEv, implementors, bound )
     {
         EXPECTS( bound.empty() || bound.size() == implementors.size(), "buildGraph sizes the bound map with the implementors map" );
         for( const Symbol& s : ing.symbols )
@@ -347,12 +349,19 @@ public:
         return out;
     }
 
-private:
-    // GO-DISPATCH: Go's method-set rule (gomethodset.h) lists the interface's method and every in-tree implementor's, each one
-    // an edge: true with `out` answered; false with `out` untouched when the language has no such rule or no closed set answers
+    // GO-DISPATCH, PY-PROTOCOL: the language's method-set rule (gomethodset.h, pymethodset.h) lists the interface's method and every
+    // in-tree implementor's, each one an edge: true with `out` answered; false with `out` untouched when the language has no such
+    // rule or no closed set answers
     bool methodSetAnswer( NodeId type, std::string_view callee, const Reference& call, IfaceDispatchAnswer& out ) const
     {
-        if( !langFacts( ing_.symbols[ type ].lang ).methodSetDispatch || !goSets_.dispatch( type, callee, call, out.cand ) )
+        bool answered = false;
+        switch( langFacts( ing_.symbols[ type ].lang ).methodSetDispatch )
+        {
+            case MethodSetRule::GoInterface:    answered = goSets_.dispatch( type, callee, call, out.cand ); break;
+            case MethodSetRule::PythonProtocol: answered = pySets_.dispatch( type, callee, out.cand ); break;
+            case MethodSetRule::None:           break;
+        }
+        if( !answered )
         {
             out.cand.clear();
             return false;
@@ -363,6 +372,7 @@ private:
         return true;
     }
 
+private:
     // the candidates once, ascending, then the non-test ones first (filter.h isTestSymbol; each part keeps id order): the list a
     // <dc gate="iface"> row names leads with what production code runs (RUST-DYN-NAMESAKE: mdbook's renderers before the
     // testsuite's Spy). Order only: the set, its count and the one-candidate proof are unchanged.
@@ -578,6 +588,7 @@ private:
     HashMap<std::string, char>                    contract_;   // "Owner::name" of every bodyless member
     SamCounter                                          sam_;   // the SAM count: abstract members per class identity
     GoMethodSets                                        goSets_;   // GO-DISPATCH: Go's method sets, read on a Go interface-typed receiver's first call
+    PyProtocolSets                                      pySets_;   // PY-PROTOCOL: a Protocol's method set and the classes covering it, read on its first call
     bool                                                javaInTree_ = false;   // a samLambdas-language symbol exists (a Kotlin SAM can take its lambda)
     HashMap<std::string, std::vector<const Binding*>>   implBlocks_;      // "T\x1fX" → the `impl T for X` blocks (ImplBlock)
     mutable HashMap<NodeId, std::vector<Row>>     memo_;       // T → its closure

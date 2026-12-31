@@ -3191,6 +3191,26 @@ inline HashMap<std::string, char> pythonBaseClauseNames( const IngestResult& ing
     return names;
 }
 
+// one base of a Python class statement
+inline bool isPythonBaseClause( const IngestResult& ing, const Reference& r )
+{
+    return r.isInherit && r.fileId < ing.files.size() && isPythonSourcePath( rootRelPath( ing, r.fileId ) );
+}
+
+// the name of every Python class with `Protocol` among its direct bases: typing's, by that name alone (pymethodset.h checks the import)
+inline HashSet<std::string> pythonProtocolClassNames( const IngestResult& ing )
+{
+    HashSet<std::string> names;
+    for( const Reference& r : ing.references )
+    {
+        if( ( r.calleeName == "Protocol" || r.calleeName.str().ends_with( ".Protocol" ) ) && isPythonBaseClause( ing, r ) && r.fromSymbol < ing.symbols.size() )
+        {
+            names.insert( ing.symbols[ r.fromSymbol ].name );
+        }
+    }
+    return names;
+}
+
 // Issue #935: the called name of every `x.f()` whose receiver x a Python file binds by `import x` (a module), added to `names`
 inline void addPythonModuleCalleeNames( const IngestResult& ing, HashMap<std::string, char>& names )
 {
@@ -3223,12 +3243,13 @@ inline void addPythonModuleCalleeNames( const IngestResult& ing, HashMap<std::st
 // that binds the submodule's name). PY-IMPORT-ALIAS-CALL adds the member of EVERY renamed
 // member import (`from m import f as g`: f), whose bindings in m pythonRenamedImportPin reads (pythonEndpointBindsOnlyByClass).
 // Issue #935 adds the called name of every `x.f()` whose receiver x a Python file binds by `import x` (a module): pythonModuleReexports asks
-// the package's own bindings of f, pythonFileBindsOnlyByImport, at every hop of a re-export.
+// the package's own bindings of f, pythonFileBindsOnlyByImport, at every hop of a re-export. PY-PROTOCOL adds every class that names Protocol
+// as a base: buildPythonProtocolNames reads what the name `x: T` is written with binds.
 inline void addPythonLookupNames( const IngestResult& ing, HashMap<std::string, char>& names )
 {
     for( const Reference& r : ing.references )
     {
-        if( r.isInherit && !r.memberRoot.empty() && r.fileId < ing.files.size() && isPythonSourcePath( rootRelPath( ing, r.fileId ) ) )
+        if( !r.memberRoot.empty() && isPythonBaseClause( ing, r ) )
         {
             names.try_emplace( r.calleeName, '\0' );
         }
@@ -3246,6 +3267,10 @@ inline void addPythonLookupNames( const IngestResult& ing, HashMap<std::string, 
         }
     }
     addPythonModuleCalleeNames( ing, names );
+    for( const std::string& name : pythonProtocolClassNames( ing ) )
+    {
+        names.try_emplace( name, '\0' );
+    }
 }
 
 // IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: the name of every plain `from m import C` in a Python file whose C names Python classes or functions in two or more files
@@ -10143,13 +10168,31 @@ inline bool isPythonBareReturnType( const IngestResult& ing, const Binding& b )
         && isPythonSourcePath( rootRelPath( ing, b.fileId ) );
 }
 
+// the ONE class of `cand`, the module-scope Python classes named `name`, that a bare annotation `name` means in file `f`, as a class
+// statement's base name is proven (pythonImportedBases, pythonReexportChain): the file's own module-scope class when it is the name's
+// only module-scope binding there (pythonEndpointBindsOnlyByClass), else a plain `from m import name` that is its only binding, followed
+// through m's re-exports to the file defining the class. kNoNode for a name that resolves to none or to two.
+inline NodeId pythonClassNamedIn( const IngestResult& ing, const ExternalVetoTables& v, const std::vector<NodeId>& cand, std::uint32_t f, std::string_view name )
+{
+    std::string         key;
+    std::vector<NodeId> found;
+    appendCandidatesIn( ing, cand, f, found );
+    if( found.empty() && pythonFileBindsOnlyByImport( v, f, name ) )
+    {
+        pythonReexportChain( ing, v, cand, pythonImportFileOf( v.memberImportFile, f, name, key ), name, found );
+    }
+    else if( found.size() == 1 && !pythonEndpointBindsOnlyByClass( v, f, name ) )
+    {
+        found.clear();   // the file's own class is not the name's one binding there: a later rebind, an import or a star may mean another
+    }
+    return found.size() == 1 ? found.front() : kNoNode;
+}
+
 // PY-RETURN-RECEIVERS: "<fileId>#T" → the ONE module-scope Python class a bare return annotation `-> T` (or `-> Self`, recorded as the
-// def's own class name) means in that file, as a class statement's base name is proven (pythonImportedBases, pythonReexportChain): the
-// file's own module-scope class T when it is T's only module-scope binding there (pythonEndpointBindsOnlyByClass), else a plain
-// `from m import T` that is T's only binding, followed through m's re-exports to the file defining T. A class with `Protocol` among its
-// direct bases types nothing (a structural contract, never what the call returns); a name that resolves to none or to two, nothing.
+// def's own class name) means in that file (pythonClassNamedIn). A class with `Protocol` among its direct bases types nothing (a
+// structural contract, never what the call returns).
 inline HashMap<std::string, NodeId> buildPythonReturnClasses( const IngestResult& ing, const ExternalVetoTables& v,
-                                                              const HashMap<std::string, std::vector<std::string>>& chaUp )
+                                                              const HashSet<std::string>& protocols )
 {
     HashMap<std::string, std::vector<NodeId>> classes;   // T → the module-scope Python classes named T
     for( const Binding& b : ing.bindings )
@@ -10175,34 +10218,58 @@ inline HashMap<std::string, NodeId> buildPythonReturnClasses( const IngestResult
             it->second.push_back( s.id );
         }
     }
-    const auto structural = [ & ]( NodeId c )
-    {
-        const auto up = chaUp.find( ing.symbols[ c ].name );
-        return up != chaUp.end() && std::ranges::any_of( up->second, []( std::string_view base ) { return base == "Protocol" || base.ends_with( ".Protocol" ); } );
-    };
-    std::string         key;
-    std::string         fileKey;
-    std::vector<NodeId> found;
+    std::string key;
     for( const Binding& b : ing.bindings )
     {
         if( !isPythonBareReturnType( ing, b ) || out.contains( fileNameKey( key, b.fileId, b.typeName ) ) )
         {
             continue;
         }
-        const std::vector<NodeId>& cand = classes.find( std::string( b.typeName ) )->second;
-        found.clear();
-        appendCandidatesIn( ing, cand, b.fileId, found );
-        if( found.empty() && pythonFileBindsOnlyByImport( v, b.fileId, b.typeName ) )
-        {
-            pythonReexportChain( ing, v, cand, pythonImportFileOf( v.memberImportFile, b.fileId, b.typeName, fileKey ), b.typeName, found );
-        }
-        else if( found.size() == 1 && !pythonEndpointBindsOnlyByClass( v, b.fileId, b.typeName ) )
-        {
-            found.clear();   // the file's own class is not the name's one binding there: a later rebind, an import or a star may mean another
-        }
-        out.emplace( key, found.size() == 1 && !structural( found.front() ) ? found.front() : kNoNode );
+        const NodeId cls = pythonClassNamedIn( ing, v, classes.find( std::string( b.typeName ) )->second, b.fileId, b.typeName );
+        out.emplace( key, cls != kNoNode && !protocols.contains( ing.symbols[ cls ].name ) ? cls : kNoNode );
     }
     std::erase_if( out, []( const auto& kv ) { return kv.second == kNoNode; } );
+    return out;
+}
+
+// PY-PROTOCOL: "<fileId>#T" → the class a bare annotation `x: T` means in that file (pythonClassNamedIn), for every T some in-tree class
+// of that name declares with a `Protocol` base, in every Python file that defines or imports a T
+inline HashMap<std::string, NodeId> buildPythonProtocolNames( const IngestResult& ing, const ExternalVetoTables& v,
+                                                              const HashSet<std::string>& protocols )
+{
+    HashMap<std::string, std::vector<NodeId>> classes;   // T → the module-scope Python classes named T
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.kind == SymKind::Class && protocols.contains( s.name ) && isPythonSourcePath( rootRelPath( ing, s.fileId ) ) && pythonClassScopeChain( ing, v, s.id ).empty() )
+        {
+            classes[ s.name ].push_back( s.id );
+        }
+    }
+    HashMap<std::string, NodeId> out;
+    std::string                  key;
+    const auto                   note = [ & ]( std::uint32_t f, const std::string& name, const std::vector<NodeId>& cand )
+    {
+        const NodeId cls = pythonClassNamedIn( ing, v, cand, f, name );
+        if( cls != kNoNode )
+        {
+            out.emplace( fileNameKey( key, f, name ), cls );
+        }
+    };
+    for( const auto& [ name, cand ] : classes )
+    {
+        for( const NodeId c : cand )
+        {
+            note( ing.symbols[ c ].fileId, name, cand );
+        }
+    }
+    for( const Binding& b : ing.bindings )
+    {
+        const auto it = b.kind == LocalBindKind::Import ? classes.find( std::string( b.var ) ) : classes.end();
+        if( it != classes.end() && b.fileId < ing.files.size() && isPythonSourcePath( rootRelPath( ing, b.fileId ) ) )
+        {
+            note( b.fileId, it->first, it->second );
+        }
+    }
     return out;
 }
 
@@ -12584,7 +12651,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             jsImportModules.try_emplace( key, target.moduleFile );
         }
     }
-    const HashMap<std::string, NodeId> pyReturnClasses = buildPythonReturnClasses( ing, extVeto, chaUp );   // PY-RETURN-RECEIVERS: `-> T` in its own file
+    const HashSet<std::string>         pyProtocols     = pythonProtocolClassNames( ing );
+    const HashMap<std::string, NodeId> pyReturnClasses = buildPythonReturnClasses( ing, extVeto, pyProtocols );   // PY-RETURN-RECEIVERS: `-> T` in its own file
+    const HashMap<std::string, NodeId> pyProtocolNames = buildPythonProtocolNames( ing, extVeto, pyProtocols );   // PY-PROTOCOL: `x: T` in its own file
     ReceiverEvidence::Tables recvTables;                  // RESOLVE-WORKERS: built once, shared by every worker's shell
     ReceiverEvidence         recvEv( ing, chaUp, classNames, recvTables );
     HashMap<std::string, char> qualifierVerdicts = buildQualifierVerdicts( ing, extVeto, falseEdges );   // h1-annot
@@ -12600,6 +12669,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         recvEv.types.jsImportModules = &jsImportModules;   // lane L6: a TS import's module, for an interface type it names
         recvEv.overloadStubs         = &pyOverloadStubs;   // PY-OVERLOAD-COLLAPSE: a stub beside its implementation is no class member target
         recvEv.types.pyReturnClasses = &pyReturnClasses;   // PY-RETURN-RECEIVERS: a Python call result's class
+        recvEv.types.pyProtocolNames = &pyProtocolNames;   // PY-PROTOCOL: the Protocol a Python receiver is typed as
         recvEv.types.subclasses      = &g.implementors;    // PY-RETURN-RECEIVERS: `-> Self` types only a class the tree never subclasses (filled below, read in the resolve loop)
         recvEv.build();
         // h1-annot: a Python `x op= v` that drops x's class (ReceiverEvidence::augDropsClass) drops Rule 2's constructed type too

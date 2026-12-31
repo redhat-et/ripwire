@@ -63,6 +63,15 @@ enum class WrittenModuleRule : std::uint8_t
     DirsOnly,
 };
 
+/// LangFacts::methodSetDispatch: the rule that lists the types satisfying a receiver's type by their methods alone. GoInterface:
+/// gomethodset.h GoMethodSets. PythonProtocol: pymethodset.h PyProtocolSets. None: the language has no such rule.
+enum class MethodSetRule : std::uint8_t
+{
+    None,
+    GoInterface,
+    PythonProtocol,
+};
+
 /// Lane std-namesake (STD-RECEIVER-NAMESAKE): how a receiver WRITTEN as a standard type is proven, so a member call on it binds
 /// no in-tree namesake (graph.h stdWrittenReceiverOf). None: the language records no such proof and its calls keep the name tier.
 enum class WrittenStdReceiver : std::uint8_t
@@ -403,7 +412,9 @@ struct LangFacts
     /// reaches the interface's method and the same-named method of every in-tree type whose method set holds the interface's
     /// methods by name and signature (gomethodset.h GoMethodSets): each one an edge. TypeScript types structurally too, but an
     /// object literal conforms unnamed, so its list stays a floor and declines.
-    bool methodSetDispatch = false;
+    /// Python: the same for a receiver typed as an in-tree typing.Protocol of two methods or more and nothing but methods
+    /// (pymethodset.h PyProtocolSets). No other Python class is satisfied by its members alone, so structuralTyping stays false.
+    MethodSetRule methodSetDispatch = MethodSetRule::None;
 
     /// Go: an embedded type promotes its methods into the embedder by NAME, and a name other packages share is settled to the
     /// classes the embeds name (receiverevidence.h settleGoEmbeds, embedHome), so a base walk from a class of this language
@@ -977,13 +988,13 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .qualifierNamesScope = true,
       .typedInstanceRows = true, .xMacroRows = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .defectScan = DefectScan::Cpp, .assertionCalls = kCFamilyAssertionCalls,
       .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .metalMask = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kCppSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .words = kApiMetalEntryWords, .headers = kApiHeaderExts, .wordFiles = kApiMetalFiles, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
-    { .lang = Lang::Python, .defScopeWalker = DefScopeWalker::Shared, .basesAsCaptures = true, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport, .renamedImport = RenamedImport::Python,
+    { .lang = Lang::Python, .defScopeWalker = DefScopeWalker::Shared, .basesAsCaptures = true, .methodSetDispatch = MethodSetRule::PythonProtocol, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport, .renamedImport = RenamedImport::Python,
       .instanceReceiver = "self", .underscorePrivacy = true, .leadingDocstring = true,
       .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true, .subjectDeclKeywords = kPythonSubjectKeywords, .subjectImportForm = SubjectImportForm::PythonFrom, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::PythonAnnotation, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_", .nameList = "__all__" }, .deprecationWarnInBody = true, .decoratorForm = DecoratorForm::AtSigil, .propertyGetterDecorators = kPythonPropertyGetterDecorators, .returnAnnotatedReceivers = true, .torchOpCalls = true, .protocolDunderNames = true, .assertStatement = true },
     { .lang = Lang::TypeScript, .overloadSignatures = true, .basesAsCaptures = true, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .namespaceBodies = true, .objectLiteralMembers = true, .containmentOwners = true,
       .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kTsSubjectKeywords, .subjectImportForm = SubjectImportForm::EsNamed, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiExportWords, .privateWords = kApiPrivateWords, .privateNamePrefix = "#", .membersByOwner = true, .declarationFiles = ".d.ts", .rowsGate = true }, .decoratorForm = DecoratorForm::AtSigil, .attributesAboveDef = true },
-    { .lang = Lang::Go, .defScopeWalker = DefScopeWalker::Shared, .structuralTyping = true, .methodSetDispatch = true, .embedPromotion = true, .writtenModule = WrittenModuleRule::PackageDir,
+    { .lang = Lang::Go, .defScopeWalker = DefScopeWalker::Shared, .structuralTyping = true, .methodSetDispatch = MethodSetRule::GoInterface, .embedPromotion = true, .writtenModule = WrittenModuleRule::PackageDir,
       .memberNeverReachesFreeFunction = true, .moduleCallReachesFunctionsOnly = true, .signatureRows = true, .outOfLineMembers = true,
       .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go, .evCounted = true, .legoContract = LegoContract::InterfacesOnly, .subjectDeclKeywords = kGoSubjectKeywords, .parenReceiverSpelling = true, .declTypeSpelling = DeclTypeSpelling::NameThenType, .api = { .mark = ApiMark::CapitalName, .packageDirs = kApiInternalDirs, .packageLine = "package main" } },
     { .lang = Lang::Rust, .defScopeWalker = DefScopeWalker::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,

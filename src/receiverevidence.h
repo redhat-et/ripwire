@@ -230,6 +230,7 @@ struct CallResultTypes
         const HashMap<std::string, NodeId>*                   jsPinnedClasses = nullptr;  // graph.h: "<fileId>#<local>" → the class a TS import pins
         const HashMap<std::string, std::uint32_t>*            jsImportModules = nullptr;  // graph.h (lane L6): "<fileId>#<local>" → the file a TS import's module resolved to
         const HashMap<std::string, NodeId>*                   pyReturnClasses = nullptr;  // graph.h buildPythonReturnClasses: "<fileId>#T" → the class `-> T` means there
+        const HashMap<std::string, NodeId>*                   pyProtocolNames = nullptr;  // graph.h buildPythonProtocolNames: "<fileId>#T" → the class `x: T` means there, a Protocol's name
         const std::vector<std::vector<NodeId>>*               subclasses      = nullptr;  // graph.h: class id → its in-tree subclasses (Graph::implementors)
         const ClassIdentity*                                  classIds        = nullptr;  // graph.h: C-family class identity (resolve.h)
         const rw::FileSetStore*                               fileIncludes    = nullptr;  // graph.h: C-family transitive include set per file (sorted)
@@ -258,6 +259,7 @@ struct CallResultTypes
     const HashMap<std::string, NodeId>*&                  jsPinnedClasses = tbl.jsPinnedClasses;
     const HashMap<std::string, std::uint32_t>*&           jsImportModules = tbl.jsImportModules;
     const HashMap<std::string, NodeId>*&                  pyReturnClasses = tbl.pyReturnClasses;
+    const HashMap<std::string, NodeId>*&                  pyProtocolNames = tbl.pyProtocolNames;
     const std::vector<std::vector<NodeId>>*&              subclasses      = tbl.subclasses;
     const ClassIdentity*&                                 classIds        = tbl.classIds;
     const rw::FileSetStore*&                              fileIncludes    = tbl.fileIncludes;
@@ -410,13 +412,20 @@ struct CallResultTypes
     // the import path the file-scope name `name` binds in file `fileId` ("" when none, or rebound)
     std::string_view importPathOf( std::uint32_t fileId, std::string_view name ) const
     {
-        if( moduleAlias == nullptr )
+        const std::string* path = heldFor( moduleAlias, fileId, name );
+        return path == nullptr ? std::string_view{} : std::string_view( *path );
+    }
+    // what `table` ("<fileId>#name" → V) holds for `name` in file `fileId`: nullptr for nothing, or for no table
+    template <class V>
+    const V* heldFor( const HashMap<std::string, V>* table, std::uint32_t fileId, std::string_view name ) const
+    {
+        if( table == nullptr )
         {
-            return {};
+            return nullptr;
         }
         aliasKey.assign( std::to_string( fileId ) ).append( 1, '#' ).append( name );
-        const auto it = moduleAlias->find( aliasKey );
-        return it == moduleAlias->end() ? std::string_view{} : std::string_view( it->second );
+        const auto it = table->find( aliasKey );
+        return it == table->end() ? nullptr : &it->second;
     }
     std::string_view dirOf( std::uint32_t fileId ) const { return includerDir( rootRelPath( ing, fileId ) ); }
     // is `dir` the directory `tail` names, read from its end and segment-aligned (`a/b/model` ends `b/model`, not `del`):
@@ -2632,8 +2641,16 @@ struct CallResultTypes
             case CallResultFamily::Jvm:        return jvmResultClass( fileId, at, {}, cls );
             case CallResultFamily::TypeScript: return tsResultClass( fileId, at, {}, cls );
             case CallResultFamily::Rust:       return rustResultClass( fileId, at, {}, cls );
+            case CallResultFamily::None:       return pythonProtocolNamed( fileId, cls );
             default:                           return kNoNode;
         }
+    }
+    // PY-PROTOCOL: the class the bare name `cls` means in file `fileId`, when a Python class of that name is a typing.Protocol: the one
+    // Python type a call dispatches through by its methods alone (pymethodset.h); any other name, or a file of another language, answers kNoNode
+    NodeId pythonProtocolNamed( std::uint32_t fileId, std::string_view cls ) const
+    {
+        const NodeId* type = heldFor( pyProtocolNames, fileId, cls );
+        return type == nullptr ? kNoNode : *type;
     }
 
     // the in-tree class-likes of `cls`'s language sharing its name (cls included)
