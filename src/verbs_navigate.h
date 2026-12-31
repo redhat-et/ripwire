@@ -426,7 +426,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // BODILESS-SEED: impls= beside it — the contract seed's implementor bodies defs= now counts (callers only; contractseed.h)
         // METAL-NAMEBOUND (gpunamebound.h): name_bound="1" first when a matched definition is a GPU entry point (callers only; count= unchanged)
         const rw::GpuNameBound chNameBound = wantCallers ? rw::gpuNameBound( ing, matches, sym, /*wantStrings=*/false, !cfg.noCache ) : rw::GpuNameBound{};
-        const std::string chUnprovenAttr = std::string( rw::gpuNameBoundAttrXml( chNameBound.entry ) ) + rw::unprovenDefsAttrXml( chRows.unprovenDefs )
+        const std::string chUnprovenAttr = std::string( rw::gpuNameBoundAttrXml( chNameBound ) ) + rw::unprovenDefsAttrXml( chRows.unprovenDefs )
                                          + rw::implsAttrXml( chRows.contractSeeds, chRows.implBodies );
 
         // T2 + §P8 G1: paginate the sorted result. count= stays the un-windowed total (V3 L-4: "TRUE" is the
@@ -1614,7 +1614,7 @@ std::optional<int> runUses( const MainDispatch& d )
             const std::string attr = "of=\"" + ex( sym ) + "\" defs=\"" + std::to_string( defs.size() )
                                    + "\" external=\"" + ( external ? "1" : "0" ) + "\" count=\"" + std::to_string( sites.size() ) + "\""
                                    + rw::unindexedRolesAttrXml( usUnindexed ) + rw::memberDeclScanAttrXml( usDeclCapped )
-                                   + std::string( rw::gpuNameBoundAttrXml( usNameBound.entry ) )   // METAL-NAMEBOUND
+                                   + std::string( rw::gpuNameBoundAttrXml( usNameBound ) )   // METAL-NAMEBOUND
                                    + rw::declinedLiteralCallsAttrXml( usDeclinedLiteralCalls )
                                    + rw::unprovenDefsAttrXml( usUnprovenDefs )   // H1: where the XML root carries it
                                    + selectorAttrs + usRootAttr + upage + rw::graphCountFloorAttrXml( g )   // §H4 §3.4
@@ -1628,7 +1628,7 @@ std::optional<int> runUses( const MainDispatch& d )
         rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}>",
                      ex( sym ).c_str(), defs.size(), external ? 1 : 0, sites.size() - usHedged,
                      rw::unindexedRolesAttrXml( usUnindexed ),   // B31: beside the count it qualifies; absent when armed
-                     rw::memberDeclScanAttrXml( usDeclCapped ) + std::string( rw::gpuNameBoundAttrXml( usNameBound.entry ) ),   // USES-DECL-SCAN-CAPPED: external="1" unchecked past the budget; METAL-NAMEBOUND
+                     rw::memberDeclScanAttrXml( usDeclCapped ) + std::string( rw::gpuNameBoundAttrXml( usNameBound ) ),   // USES-DECL-SCAN-CAPPED: external="1" unchecked past the budget; METAL-NAMEBOUND
                      rw::declinedLiteralCallsAttrXml( usDeclinedLiteralCalls ).c_str(),
                      rw::unprovenDefsAttrXml( usUnprovenDefs ).c_str(),   // H1: beside the count it qualifies; absent at zero
                      selectorAttrs.c_str(), usRootAttr.c_str(), upage,
@@ -2072,7 +2072,9 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // <dc> rows, file-first, cut at the callers verb's own cap (one constant, gates review Q6).
     const auto [ sdDeclinedCalls, sdDeclinedSites ] = rw::declinedCallsAndSites( ing, g, defs, /*wantCallers=*/true );
     // TIER-FOLLOWUP: untested-radius reads the PRODUCTION rows (radiusTiers): a radius of test definitions alone is tests-only
-    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0, !sdPatterns.empty() || !sdWide.empty(),
+    // METAL-NAMEBOUND: a name check that could not read what it needed (name_bound_unread=) reads unmodelled, never none-found
+    const bool  sdNameUnread = sdNameBound.unread && !anyEvidence;
+    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor || sdNameUnread, sdDeclinedCalls > 0, !sdPatterns.empty() || !sdWide.empty(),
                                               radius.untested > 0 && radiusTested == 0, !reach.empty() && radius.tests == reach.size(),
                                               sdContract.contracts > 0 );
     const bool  sdWideRows  = std::string_view( risk ) == "hedged" && !sdWide.empty();   // the <pdw> rows: exactly when they back risk=hedged
@@ -2151,8 +2153,10 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     const char* const sdUsesFloorAttr    = usesFloor ? " uses_floor=\"1\"" : "";
     // CALLSITE-AT: a row whose sites_at= list was cut needs the call that lists the rest; when no floor already named one,
     // next= is the uses verb on the same selector (the floor's own next= is that call or the literal scan, both of which list it).
-    const std::string sdNextAttr = rw::nextAttrXml( !sdFloor.next.empty() || !sdSites.anyCut ? sdFloor.next
-                                                                                             : rw::nextFlag( "--uses=", cfg.safeDeleteSym ) );
+    // METAL-NAMEBOUND: beside an unread name check's unmodelled, the literal grep for the name (no caller, so no cut row either).
+    const std::string sdNextAttr = rw::nextAttrXml( !sdFloor.next.empty() ? sdFloor.next
+                                                    : sdNameUnread        ? rw::nextFlag( "--grep=", sel.siteMatchName )
+                                                    : sdSites.anyCut      ? rw::nextFlag( "--uses=", cfg.safeDeleteSym ) : std::string() );
     rw::emitTo( stdout, "<safe-delete sym=\"{}\" t=\"{}\" p=\"{}:{}\" defs=\"{}\" callers=\"{}\"{} ambiguous_callers=\"{}\" "
                 "impact_reaches=\"{}\" uses=\"{}\"{} tested_self=\"{}\" radius_tested=\"{}\" radius_untested=\"{}\"{} "
                 "dead_code_candidate=\"{}\" risk=\"{}\"{}{}{}{}{}{}{}{}>",
@@ -2161,7 +2165,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                 testedSelf ? 1 : 0, radiusTested, radius.untested,
                 rw::radiusTestTierFields( radius.tests, cfg.ignoreTests, /*json=*/false ),   // IMPACT-TEST-TIER: absent when inert
                 deadCodeCandidate ? 1 : 0, risk,
-                ( std::string( rw::gpuNameBoundAttrXml( sdNameBound.entry ) ) + rw::unprovenDefsAttrXml( sdUnprovenDefs )
+                ( std::string( rw::gpuNameBoundAttrXml( sdNameBound ) ) + rw::unprovenDefsAttrXml( sdUnprovenDefs )
                   + rw::implsAttrXml( sdContract.contracts, sdContract.impls ) ).c_str(),   // METAL-NAMEBOUND, H1, BODILESS-SEED: beside the verdict they qualify; absent at zero
                 ( rw::declinedCallsAttrXml( sdDeclinedCalls ) + rw::declinedSiteCutAttrXml( sdDcCut ) + rw::declinedLiteralCallsAttrXml( sdDeclinedLiteralCalls ) ).c_str(), // beside risk= too: declined calls that may reach it (+ the <dc> cut); absent at zero
                 ( rw::valueRefsCountAttrXml( sdValueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( ing, sdValueRefs.depthCut, sdVr )

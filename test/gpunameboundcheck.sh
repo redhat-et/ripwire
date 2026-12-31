@@ -283,6 +283,46 @@ for spec in "tmplKernel|cr/tmpl.cpp:5|1" "nestKernel|cr/tmpl.cpp:6|1" "turboKern
 done
 check "K: read $kseen literals after a type-argument list" "K: read none — the arm proves nothing" [ "$kseen" -ge 1 ]
 
+# ── L) a candidate definition whose file cannot be read back (PR #1193 review): whether it is an entry point is unknown, so the
+#       answer says name_bound_unread="1", the string scan still runs, and the host's load still counts ──────────────────────
+# unread/gone.cu holds unreadKernel; unread/load_unread.cpp:6 loads it by name. A COPY of unread/ is indexed while readable (the warm
+# index keeps its symbols), then gone.cu is made unreadable: the entry test can no longer read its head.
+# rwc CACHE ROOT ARGS…: a cached run (the warm index is what keeps an unreadable file's symbols)
+rwc(){ local c=$1 r=$2; shift 2; RIPWIRE_CACHE_DIR="$c" "$BIN" "$r" "$@" 2>/dev/null; }
+if [ "$( id -u )" = 0 ]; then
+    ok "L: SKIP — running as root, which reads a mode-000 file, so nothing can be made unreadable here"
+else
+    U="$TMP/unread-l"; mkdir -p "$TMP/cache-l"; cp -R "$FIX/unread" "$U"
+    rwc "$TMP/cache-l" "$U" --safe-delete=unreadKernel >"$TMP/l0"
+    u="$( attr safe-delete uses <"$TMP/l0" )"; nb="$( attr safe-delete name_bound <"$TMP/l0" )"
+    check "L: control (readable) --safe-delete=unreadKernel uses=$u name_bound=$nb, no name_bound_unread" \
+          "L: control (readable) --safe-delete=unreadKernel uses=${u:-?} name_bound=${nb:-absent} or name_bound_unread rode" \
+          eval '[ "$u" = "1" ] && [ "$nb" = "1" ] && lacks name_bound_unread "$TMP/l0"'
+    chmod 000 "$U/gone.cu"
+    lseen=0; [ -r "$U/gone.cu" ] || lseen=1
+    rwc "$TMP/cache-l" "$U" --safe-delete=unreadKernel --legend=full >"$TMP/l1"
+    d="$( attr safe-delete defs <"$TMP/l1" )"
+    check "L: premise — gone.cu unreadable ($lseen) and unreadKernel still indexed (defs=$d)" "L: premise — gone.cu readable or unreadKernel not indexed (defs=${d:-?}): the arm saw nothing" \
+          eval '[ "$lseen" = 1 ] && [ "${d:-0}" -ge 1 ]'
+    u="$( attr safe-delete uses <"$TMP/l1" )"; risk="$( attr safe-delete risk <"$TMP/l1" )"; nbu="$( attr safe-delete name_bound_unread <"$TMP/l1" )"
+    check "L: --safe-delete=unreadKernel name_bound_unread=$nbu uses=$u risk=$risk (the host load still counts)" \
+          "L: --safe-delete=unreadKernel name_bound_unread=${nbu:-absent} uses=${u:-?} risk=${risk:-?}, want 1 1 uses-exist" \
+          eval '[ "$nbu" = "1" ] && [ "$u" = "1" ] && [ "$risk" = "uses-exist" ]'
+    check "L: --safe-delete=unreadKernel legend defines name_bound_unread=" "L: --safe-delete=unreadKernel legend lacks name_bound_unread=" has "name_bound_unread=1:" "$TMP/l1"
+    rwc "$TMP/cache-l" "$U" --safe-delete=unreadKernel --legend=compact >"$TMP/l1c"
+    check "L: --safe-delete=unreadKernel compact legend defines name_bound_unread=" "L: compact legend lacks name_bound_unread=" has "name_bound_unread=1:" "$TMP/l1c"
+    rwc "$TMP/cache-l" "$U" --uses=unreadKernel --legend=full >"$TMP/l2"
+    nbu="$( attr uses name_bound_unread <"$TMP/l2" )"
+    check "L: --uses=unreadKernel name_bound_unread=$nbu, role=\"string\" at load_unread.cpp:6" "L: --uses=unreadKernel name_bound_unread=${nbu:-absent} or no string row" \
+          eval '[ "$nbu" = "1" ] && srow load_unread.cpp 6 "$TMP/l2" && has "name_bound_unread=1:" "$TMP/l2"'
+    # the callers verb already says so through its own grade (set="floor" why= holds unread), and gets nothing more
+    rwc "$TMP/cache-l" "$U" --callers=unreadKernel >"$TMP/l3"
+    why="$( attr callers why <"$TMP/l3" )"
+    check "L: --callers=unreadKernel why=$why, no name_bound_unread" "L: --callers=unreadKernel why=${why:-absent} (want unread in it) or name_bound_unread rode" \
+          eval 'case ",$why," in *,unread,*) lacks name_bound_unread "$TMP/l3" ;; *) false ;; esac'
+    chmod 644 "$U/gone.cu"
+fi
+
 # ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
 for s in blurKernel addKernel; do
     mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$FIX"'","symbol":"'"$s"'","legend":"full"}}}' >"$TMP/m"

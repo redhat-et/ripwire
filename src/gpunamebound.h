@@ -56,9 +56,15 @@ namespace rw
 {
 
 // Is any of `defs` a GPU entry point? One read per distinct definition file, and only for a definition the head test can apply to.
-// A file that cannot be read back leaves its definition unread, never counted as an entry point.
-inline bool anyGpuEntryPoint( const IngestResult& ing, std::span<const NodeId> defs )
+// A candidate whose file cannot be read back has an unknown head: `unread`, never an entry point and never a non-entry one.
+struct GpuEntryRead
 {
+    bool entry  = false;
+    bool unread = false;   // a candidate's file could not be read back and no other definition proved an entry point
+};
+inline GpuEntryRead anyGpuEntryPoint( const IngestResult& ing, std::span<const NodeId> defs )
+{
+    GpuEntryRead               out;
     std::uint32_t              textFile = rw::kNoFile;
     std::optional<std::string> text;
     for( const NodeId def : defs )
@@ -72,12 +78,16 @@ inline bool anyGpuEntryPoint( const IngestResult& ing, std::span<const NodeId> d
             textFile = ing.symbols[ def ].fileId;
             text     = docparse::detail::readWholeFile( diskPath( ing, textFile ) );
         }
-        if( text && gpuEntryPoint( ing, def, *text ) )
+        if( !text )
         {
-            return true;
+            out.unread = true;
+        }
+        else if( gpuEntryPoint( ing, def, *text ) )
+        {
+            return { true, false };
         }
     }
-    return false;
+    return out;
 }
 
 // One string literal whose whole text is the name: where it sits and the definition enclosing it (kNoNode at file scope).
@@ -428,20 +438,36 @@ inline std::vector<NameStringSite> nameStringSites( const IngestResult& ing, std
     return out;
 }
 
-// What one answer knows: whether the selector names a GPU entry point, and (for the verbs that count uses) its string sites.
+// What one answer knows: whether the selector names a GPU entry point, and (for the verbs that count uses) its string sites. It is the
+// DISCLOSE sink of the check's degrade paths: each sets `unread`, which the answer prints as name_bound_unread="1".
 struct GpuNameBound
 {
-    bool                        entry = false;
+    enum class DisclosureWhy : std::uint8_t
+    {
+        DefinitionUnread,   // a candidate definition's file could not be read back: whether it is an entry point is unknown
+    };
+    bool                        entry  = false;
+    bool                        unread = false;
     std::vector<NameStringSite> strings;
+    void                        disclose( DisclosureWhy ) noexcept { unread = true; }
 };
 
 // The facts for a selector whose definitions are `defs` and whose use sites are matched by `name`; `wantStrings` false = the
-// callers verb, which counts no use. Every selector that names no entry point gets {} and pays no scan.
+// callers verb, which counts no use. Every selector that names no entry point, and whose candidates were all read, gets {} and pays
+// no scan. On the uses and safe-delete verbs an unread candidate may be an entry point, so its answer pays the scan too and says
+// name_bound_unread="1"; the callers verb already says an unreadable definition's count is a floor (set="floor" why="unread",
+// answergrade.h definitionFacts), so it gets nothing more here.
 inline GpuNameBound gpuNameBound( const IngestResult& ing, std::span<const NodeId> defs, std::string_view name, bool wantStrings, bool useMemo )
 {
-    GpuNameBound nb;
-    nb.entry = anyGpuEntryPoint( ing, defs );
-    if( nb.entry && wantStrings )
+    GpuNameBound       nb;
+    const GpuEntryRead read = anyGpuEntryPoint( ing, defs );
+    nb.entry                = read.entry;
+    if( read.unread && wantStrings )
+    {
+        DISCLOSE( nb, GpuNameBound::DisclosureWhy::DefinitionUnread,
+                  "name_bound: a candidate definition's file could not be read back — entry point unknown (name_bound_unread=1)" );
+    }
+    if( ( nb.entry || nb.unread ) && wantStrings )
     {
         nb.strings = nameStringSites( ing, name, useMemo );
         // a literal inside one of the definitions' own bodies (`kda_unsupported_arch( "kda_chunk_fused" )` in kda_chunk_fused) is
@@ -451,10 +477,13 @@ inline GpuNameBound gpuNameBound( const IngestResult& ing, std::span<const NodeI
     return nb;
 }
 
-// name_bound="1" on the answer root, absent unless the selector names an entry point (every other answer keeps its bytes).
-inline std::string_view gpuNameBoundAttrXml( bool entry ) noexcept
+// name_bound="1" on the answer root, absent unless the selector names an entry point, and name_bound_unread="1" when the check
+// could not read what it needed (every other answer keeps its bytes).
+inline std::string_view gpuNameBoundAttrXml( const GpuNameBound& nb ) noexcept
 {
-    return entry ? std::string_view( " name_bound=\"1\"" ) : std::string_view();
+    constexpr std::string_view both = " name_bound=\"1\" name_bound_unread=\"1\"";
+    constexpr std::size_t      cut  = std::string_view( " name_bound=\"1\"" ).size();
+    return nb.entry ? both.substr( 0, nb.unread ? both.size() : cut ) : nb.unread ? both.substr( cut ) : std::string_view();
 }
 
 // The legend clauses, each exactly when the answer carries what it defines.
@@ -469,19 +498,29 @@ inline constexpr std::string_view kGpuNameStringUsesLegend =
     "uses= also counts each string literal that is exactly the name and is a whole call argument, in a non-test C, C++, ObjC, Swift, "
     "Python or Rust file, outside the entry point's own body (a by-name load such as makeFunction(name: \"k\"); the uses verb lists "
     "them as role=\"string\"). ";
+inline constexpr std::string_view kGpuNameUnreadLegend =
+    "name_bound_unread=1: a file the GPU entry-point check needed could not be read back, or its scan for the name as a string stopped "
+    "short: name_bound= may be missing, and the string literals counted are a floor. ";
+inline constexpr std::string_view kGpuNameUnreadRiskLegend =
+    "With nothing else found, risk= then reads unmodelled, never none-found, and next= is the literal grep for the name. ";
 
 enum class GpuNameBoundVerb : std::uint8_t { Callers, Uses, SafeDelete };
 
 inline std::string gpuNameBoundLegend( const GpuNameBound& nb, GpuNameBoundVerb verb )
 {
-    if( !nb.entry )
+    if( !nb.entry && !nb.unread )
     {
         return {};
     }
-    std::string clause( kGpuNameBoundLegend );
+    std::string clause( nb.entry ? kGpuNameBoundLegend : std::string_view() );
     if( !nb.strings.empty() && verb != GpuNameBoundVerb::Callers )
     {
         clause += verb == GpuNameBoundVerb::Uses ? kGpuNameStringRowLegend : kGpuNameStringUsesLegend;
+    }
+    if( nb.unread )
+    {
+        clause += kGpuNameUnreadLegend;
+        clause += verb == GpuNameBoundVerb::SafeDelete ? kGpuNameUnreadRiskLegend : std::string_view();
     }
     return clause;
 }
