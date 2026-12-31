@@ -767,6 +767,14 @@ struct ResolveWorker : ResolveRefs
     {
         return ownerClassBit[ c ] != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
     }
+    // A Swift definition with a scope that is no type is an EXTENSION member (DefScopeWalker::SwiftTypes scopes no other member,
+    // audit S1): a member of its type even where the tree defines no class of that name (`extension Array { func m() }`).
+    auto swiftExtensionMember( NodeId c ) const noexcept -> bool
+    {
+        const Symbol& s = ing.symbols[ c ];
+        return !s.scope.empty() && langFacts( s.lang ).defScopeWalker == DefScopeWalker::SwiftTypes
+            && ( s.kind == SymKind::Function || s.kind == SymKind::Method || s.kind == SymKind::Var );
+    }
     // LADDER-GROUPS: Narrower::scopeNamesClass's answer for a symbol's written scope (a string assign and a string-keyed probe
     // per ask), kept per symbol in this worker's own byte and read on the first ask: the class table it reads is final before
     // the resolve loop. Its own table, not ownerClassBit's spare bits: that byte is read as != 0 and may be shared read-only.
@@ -3112,12 +3120,8 @@ struct ResolveWorker : ResolveRefs
                     const bool goTypes      = std::ranges::find( kSelectorTypeOnlyByModule, r.lang ) != kSelectorTypeOnlyByModule.end();
                     const auto unreachable = [ & ]( NodeId c )
                     {
-                        const Symbol& candSym = ing.symbols[ c ];
-                        const SymKind k       = candSym.kind;
-                        // a Swift function with a scope is an extension member (DefScopeWalker::SwiftTypes scopes no other function):
-                        // a member of its type even when the tree defines no such class (`extension Array { func m() }`, audit S1)
-                        const bool extensionMember = !candSym.scope.empty() && langFacts( candSym.lang ).defScopeWalker == DefScopeWalker::SwiftTypes;
-                        return ownerIsClass( c ).empty() && !extensionMember
+                        const SymKind k = ing.symbols[ c ].kind;
+                        return ownerIsClass( c ).empty() && !swiftExtensionMember( c )
                             && ( k == SymKind::Function || ( goTypes && namespaceCompatible( RefRole::Type, k ) ) );
                     };
                     std::erase_if( cand, unreachable );
@@ -3440,7 +3444,11 @@ struct ResolveWorker : ResolveRefs
             // Issue #74: a proven `Type::method` receiver is excluded on the same ground — the type receiver
             // names the target outright, so the caller's own scope is anti-evidence. Two same-named classes both
             // declaring the member is a genuine split (the shape Rule 2c also keeps whole), not a locality race.
+            // A Swift extension member's scope names its type while a member of that type's body keeps none (its owner is its container),
+            // so the shared-scope credit would rank an extension overload above the body member `self.run(a:)` means: such a caller, the
+            // only Swift caller with a scope, keeps the tie as before it had one (audit S1).
             if( !scipPinned && !bindingPinned && !overloadSetPinned && r.lang != Lang::Elixir && tier.size() > 1 && !ing.symbols[ r.fromSymbol ].scope.empty()
+             && !swiftExtensionMember( r.fromSymbol )
              && r.recv != RecvKind::FieldOfThis && r.recv != RecvKind::FieldOfVar && r.recv != RecvKind::SuperObj && !identityClaim
              && !methodSetAll   // GO-DISPATCH: every implementor runs for some receiver, the caller's neighbour no likelier than another
              && !isJsTsLitRecv( r.recv ) && r.recv != RecvKind::JavaTypeCandidate && !nameOnly   // FE-B: a name-only call keeps every candidate
