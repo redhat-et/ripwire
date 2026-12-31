@@ -379,6 +379,33 @@ struct Feature {
         send(3)
     }
 }
+enum Event { case tick, stop }
+enum Wrap { case wrap(() -> Void) }
+extension Store {
+    func tick() {}
+    func handle(_ e: Event) {
+        switch e {
+        case .tick:
+            tick()
+        case .stop:
+            break
+        }
+    }
+    func pair(_ a: Event, _ b: Event) {
+        switch (a, b) {
+        case (.stop, .tick):
+            tick()
+        default:
+            break
+        }
+    }
+    func unwrap(_ w: Wrap) {
+        switch w {
+        case let .wrap(tick):
+            tick()
+        }
+    }
+}
 EOF
 
 # the answer without its legend comment (the legend spells `<d n= …>` too)
@@ -625,6 +652,8 @@ fi
 callers_are "$TMP/bare7" Store.send usesSendOk -- body viaParam viaLocal
 callers_are "$TMP/bare7" Store.value reload
 callers_are "$TMP/bare7" Store.token check
+# an enum case in a switch arm's pattern (`case .tick:`, `case (.stop, .tick):`) binds no name; `case let .wrap(tick)` does
+callers_are "$TMP/bare7" Store.tick handle pair -- unwrap
 
 echo
 echo "$pass passed"
