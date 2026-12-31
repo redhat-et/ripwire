@@ -679,6 +679,32 @@ sites_are(){
         no "$caller's call(s) of $callee: want bound at line(s) $lines, pin-census says: ${got:-none}"
     fi
 }
+# N1 (5111752741): a name a pattern binds is visible after the value it is bound from
+mkdir -p "$TMP/n1"
+cat > "$TMP/n1/a.swift" <<'EOF'
+func tick() -> [Int] { [1] }
+func tupleDecl() {
+    let (tick, other) = (tick(), 0)
+    print(tick, other)
+}
+func ifCase() {
+    if case let .some(tick) = tick().first {
+        print(tick)
+    }
+}
+func forIn() {
+    for tick in tick() {
+        print(tick)
+    }
+}
+func afterTuple() {
+    let (tick, other) = ([2], 0)
+    tick()
+    print(other)
+}
+func closing() { print(tick()); let (tick, other) = (tick(), 0) }
+EOF
+callers_are "$TMP/n1" tick tupleDecl ifCase forIn closing -- afterTuple
 # N3 (5111752762): a local is visible from the end of its OWN declarator (a later declarator reads it typed), and a declaration that
 # ends its block records nothing (an empty span read as the whole function)
 mkdir -p "$TMP/n3"

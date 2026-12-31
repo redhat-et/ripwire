@@ -6069,15 +6069,55 @@ inline std::uint32_t swiftDeclaratorEnd( TSNode decl, std::uint32_t from )
     return end;
 }
 
-// Swift: where the names a pattern (or an if/guard/while condition) binds are visible — the statement that binds them,
-// the rest of the enclosing block for `guard` and for a declaration
+// Swift: where the if / guard / while clause of `stmt` that holds byte `from` ends — its last condition child before the
+// field-less comma, the body or the `else` (`if case let .some(t) = t(), t > 0 {`: the first clause ends after `t()`)
+inline std::uint32_t swiftClauseEnd( TSNode stmt, std::uint32_t from )
+{
+    std::uint32_t end = from;
+    ChildCursor   cursor( stmt );
+    forEachChild( stmt, cursor.cur, [ & ]( TSNode c )
+    {
+        if( ts_node_start_byte( c ) < from )
+        {
+            return true;
+        }
+        const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
+        if( field == nullptr || !( kindIs( field, "condition" ) || kindIs( field, "bound_identifier" ) ) )
+        {
+            return false;   // the clause's comma, the body, the `else`
+        }
+        end = ts_node_end_byte( c );
+        return true;
+    } );
+    return end;
+}
+
+// Swift: where the names a pattern `n` binds are visible — from the end of the value they are bound from, as a plain declaration's
+// (#873's rule: the value still reads the outer name): the pattern's own declarator (`let (t, u) = (t(), 0)`), a loop's sequence
+// (`for t in t()`), an if / guard / while clause (`if case let .some(t) = t()`); over the rest of the enclosing block for a guard and
+// a declaration. A switch case, a catch or a closure: the whole statement (no value of theirs precedes the names).
 inline BindSite swiftBindingSite( TSNode n, std::uint32_t at )
 {
     const TSNode s = ancestorOfKind( n, { "for_statement", "if_statement", "while_statement", "repeat_while_statement", "switch_entry", "catch_block",
                                           "lambda_literal", "guard_statement", "property_declaration", "function_declaration", "init_declaration" } );
-    if( !ts_node_is_null( s ) && ( kindIs( ts_node_type( s ), "guard_statement" ) || kindIs( ts_node_type( s ), "property_declaration" ) ) )
+    const char*         st    = ts_node_is_null( s ) ? "" : ts_node_type( s );
+    const std::uint32_t start = ts_node_start_byte( n );
+    if( kindIs( st, "property_declaration" ) )
     {
-        return { at, ts_node_start_byte( s ), ts_node_end_byte( parentOf( s ) ) };
+        return { at, swiftDeclaratorEnd( s, start ), ts_node_end_byte( parentOf( s ) ) };
+    }
+    if( kindIs( st, "guard_statement" ) )
+    {
+        return { at, swiftClauseEnd( s, start ), ts_node_end_byte( parentOf( s ) ) };
+    }
+    if( kindIs( st, "if_statement" ) || kindIs( st, "while_statement" ) )
+    {
+        return { at, swiftClauseEnd( s, start ), ts_node_end_byte( s ) };
+    }
+    const TSNode seq = kindIs( st, "for_statement" ) ? ts_node_child_by_field_name( s, "collection", 10 ) : TSNode{};
+    if( !ts_node_is_null( seq ) && ts_node_start_byte( seq ) > start )
+    {
+        return { at, ts_node_end_byte( seq ), ts_node_end_byte( s ) };
     }
     return siteIn( at, s );
 }
@@ -6149,14 +6189,19 @@ inline void captureSwiftPatternNames( BindCtx& cx, TSNode n, std::uint32_t at )
 {
     // a `bound_identifier` binds; a lone name binds only where the pattern does (`let (a, b)`, `for (i, j) in`): `.connectFailed`
     // in `case (.idle, .connectFailed):` is an enum case, and `connectFailed()` in that arm still calls the method
-    const bool lone = ts_node_named_child_count( n ) == 1 && swiftPatternBinds( n );
+    const bool     lone = ts_node_named_child_count( n ) == 1 && swiftPatternBinds( n );
+    const BindSite site = swiftBindingSite( n, at );
+    if( site.spanEnd != 0 && site.spanStart >= site.spanEnd )
+    {
+        return;   // nothing after the value can read the names, and an empty span would read as the whole function
+    }
     ChildCursor cursor( n );
     forEachChild( n, cursor.cur, [ & ]( TSNode c )
     {
         const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
         if( kindIs( ts_node_type( c ), "simple_identifier" ) && ( lone || ( field != nullptr && kindIs( field, "bound_identifier" ) ) ) )
         {
-            pushLocalEvidence( cx, c, {}, swiftBindingSite( n, at ) );
+            pushLocalEvidence( cx, c, {}, site );
         }
         return true;
     } );
