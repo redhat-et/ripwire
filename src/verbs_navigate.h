@@ -1894,14 +1894,7 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
 // risk="unmodelled", never none-found. It never moves the count.
 inline bool safeDeleteUsesFloor( const rw::IngestResult& ing, std::span<const rw::NodeId> defs )
 {
-    for( const rw::NodeId def : defs )
-    {
-        if( rw::useFormOf( ing.symbols[def] ) == rw::UseForm::NotCalls )
-        {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of( defs, [ & ]( rw::NodeId def ) { return rw::useFormOf( ing.symbols[ def ] ) == rw::UseForm::NotCalls; } );
 }
 
 // risk= NAMES what was found, never a go/no-go verdict: "none-found" (zero 1-hop callers AND zero use
