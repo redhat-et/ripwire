@@ -279,6 +279,25 @@ printf 'register_macros = NOPE_NEVER_USED\n' >"$RC/.ripwire_config"
 
 # ── (E) DECISIVE: ripwire's own recorded harvest wave, against the live-recomputed overlay oracle ─────────
 # RE-PIN LOG for the recorded literal below (it is a bare number, so its justification has to live here).
+# 2026-12-31, fix/qdrefpair-pin: 10 → 12 gating rows on this wave. Both new rows are `duplication` rows, each from a clone-detector
+#   change that landed on purpose. No bar moved, and no row went away:
+#     <r kind="duplication" members="src/docdrift.h::docdrift::writeDocDriftPage | src/docdrift.h::docdrift::writeWeakDisclosures"
+#        tokens="102" sim="28" cover="18" block_at="src/docdrift.h:2714-2724 | src/docdrift.h:2640-2650"/>
+#       (10 → 11, NEARCLONE-BLOCK, 179bfc875, on main in #1018 2026-12-09.) A new kind of evidence: the per-block pass. The wave's new
+#       writeWeakDisclosures copies writeDocDriftPage's 11-line "print min( n, maxPerDoc ) rows, then <more n=/>" loop with its
+#       variables renamed. The run is more than half the smaller body (kBlockGatePct), so it gates. That is exactly the shape
+#       the pass exists to find ("a 10-15 line block copied (renamed) into a different, larger function").
+#     <r kind="duplication" members="src/docdrift.h::docdrift::writeWeakAnchor | src/mergescout.h::mergescout::writeSymRows"
+#        tokens="47" sim="80" cover="76"/>
+#       (11 → 12, per-language clone keywords, 5c231eec7, on main in #1071 2026-12-20.) The kind's EVIDENCE moved. `ref` is a C# and Rust
+#       keyword, not a C++ one. Before this change it stayed verbatim in `ex( a.ref )`, so the pair missed the near-miss bar. It now
+#       normalizes to $I, like writeSymRows' `ex( s.file )`. Checked on the 2026-12-13 binary (before the change): renaming
+#       `a.ref` to `a.rf` in the wave head yields this same row, same sim and cover, gating. The pair is a legitimate near-miss
+#       under the kind's rules, though a weak refactoring target (two one-element XML writers over different structs).
+#   (E)'s row-for-row oracle comparison stays green (9 rows = the 7 before + these 2), so 9 + 3 churn = 12.
+#   WHY NO GATE SAW IT FOR THREE WEEKS: no branch or tag reaches WAVE_A / WAVE_B (they live only in older clones' object
+#   stores). A fresh clone, CI's fetch-depth 0 included, does not have them, so (E) SKIPs below. test/pargates.py counts an
+#   arm skip that follows PASS rows as a PASS. The move was found on a developer clone that still held the objects.
 # 2026-11-21, lane QD-LESSONS-2a (TANGLE-GATE-B / QD-RATCHET-BASE): 8 → 10 gating rows on this wave. Both new rows are
 #   tangle rows the kind now gates by design (it was report-only):
 #     <r kind="tangle" sym="src/serialize.h::rw::packBodies" was="14.8" now="15.5" .../>   (over the bar and grew: deep 45->49, 257->277 lines)
@@ -350,9 +369,9 @@ else
 
         # the two RECORDED literals from the round record — a cross-check that these shas still name that wave
         overlayTotal=$(( oracleN + overlayChurn ))
-        [ "$overlayTotal" = 10 ] \
-            && ok "(E) the overlay reproduces the pinned 10 gating rows (= $oracleN + $overlayChurn churn; 8 before tangle gated, 9 between #60 and reuse-decline's test-script skip, 8 before #60, 18 pre-dial)" \
-            || no "(E) the overlay gave $overlayTotal gating rows; this binary is pinned at 10 (8 before tangle gated (QD-LESSONS-2a), 9 between #60's file-scope callers and reuse-decline's all-test-script skip, 8 before #60, 18 before the 2026-09-10 dial round) — the shas, the corpus, a kind's tier or a kind's EVIDENCE moved; the RE-PIN LOG above arm (E) records how the last move was justified"
+        [ "$overlayTotal" = 12 ] \
+            && ok "(E) the overlay reproduces the pinned 12 gating rows (= $oracleN + $overlayChurn churn; 11 before per-language clone keywords, 10 before NEARCLONE-BLOCK, 8 before tangle gated, 9 between #60 and reuse-decline's test-script skip, 8 before #60, 18 pre-dial)" \
+            || no "(E) the overlay gave $overlayTotal gating rows; this binary is pinned at 12 (11 before per-language clone keywords (#1071), 10 before NEARCLONE-BLOCK (#1018), 8 before tangle gated (QD-LESSONS-2a), 9 between #60's file-scope callers and reuse-decline's all-test-script skip, 8 before #60, 18 before the 2026-09-10 dial round) — the shas, the corpus, a kind's tier or a kind's EVIDENCE moved; the RE-PIN LOG above arm (E) records how the last move was justified"
         dmmVal="$( "$BIN" "$ROOT" "--dmm=$WAVE_A..$WAVE_B" 2>/dev/null | grep -o ' dmm="[0-9.]*"' | head -1 | sed -E 's/.*"([0-9.]*)".*/\1/' )"
         # tolerance band, not equality: dmm is a float printed to 3 places (house float rule).
         if [ -n "$dmmVal" ] && awk -v v="$dmmVal" 'BEGIN{ exit !(v > 0.525 && v < 0.535) }'; then
