@@ -350,9 +350,9 @@ pathguard.h	randomTempSuffix	open	1	closes	::close after the read loop, before t
 pathguard.h	readWholeBeneathNoFollow	openat	1	transferred	the next statement's cur.reset( next ) adopts it into OwnedFd; the only return between is the failed open
 pincensus.h	writePinCensus	fopen	1	closes	returns only on a failed open; one fclose before the return
 planlint.h	gitBlameLineSha	popen	1	closes	no exit between popen and pclose
+qdkind_churn.h	gitBlameRangeWindowCommits	popen	1	closes	continue-only loop; pclose after it
 quality.h	SidecarWriteLock	open	1	owned	SidecarWriteLock's destructor unlocks and closes
 quality.h	forEachGitNulRecord	popen	1	closes	fread loop with no exit; pclose after it (qd-memory-degrade: the changed-files listing)
-quality.h	gitBlameRangeWindowCommits	popen	1	closes	continue-only loop; pclose after it
 quality.h	gitRepoHasHistory	popen	1	closes	fgets-only loop, then pclose
 quality.h	sweepStaleEditLocks	open	1	closes	skips only a failed open; close after flock and unlink
 resolve.h	readConfigBytes	fopen	1	closes	returns only on a failed open; fclose before the return

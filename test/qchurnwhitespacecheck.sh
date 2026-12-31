@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # qchurnwhitespacecheck.sh — gate for QD-CHURN-WHITESPACE (r1204, finding C1 of the quality-metrics sweep): a commit that
 # changes only WHITESPACE in a symbol's lines is not a rewrite, so it must neither add to nor hide the short-horizon-churn
-# kind's gating count (the 2+ COMMITTED in-window rewrites of the edited lines, quality.h churnEditWindowCommitCount).
+# kind's gating count (the 2+ COMMITTED in-window rewrites of the edited lines, qdkind_churn.h churnEditWindowCommitCount).
 #
 # Why: arXiv:2611.21784 (Rahman et al., 2026) measured 18.8% of follow-up content modifications as whitespace-only. The
 # count is read from `git blame` over HEAD, and a plain blame attributes a re-indented line to the re-indent commit —
