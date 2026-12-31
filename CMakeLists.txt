@@ -691,7 +691,8 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     test/verify_pagerank.cpp
     test/verify_radix.cpp
     test/verify_strkern.cpp
-    test/verify_os_win32_logic.cpp)
+    test/verify_os_win32_logic.cpp
+    test/fuzz/fuzz_graph.cpp)
   foreach(_ripwire_tu IN LISTS _ripwire_layout_tus)
     set_property(SOURCE ${_ripwire_tu} APPEND PROPERTY COMPILE_DEFINITIONS "RIPWIRE_LAYOUT_TU=\"${_ripwire_tu}\"")
   endforeach()
@@ -955,7 +956,16 @@ if(RIPWIRE_TESTS)
   target_link_libraries(ripwire_test_oswin32logic PRIVATE doctest::doctest)
   add_test(NAME ripwire.oswin32logic COMMAND ripwire_test_oswin32logic)
 
-  foreach(_ripwire_test_target ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
+  # buildGraph's five graph invariants, checked by direct calls over the committed inputs (#1136);
+  # test/graphfuzzcheck.sh drives it, and ripwire_fuzz_graph (RIPWIRE_FUZZ) is the same file under libFuzzer.
+  add_executable(ripwire_test_graphfuzz
+    test/fuzz/fuzz_graph.cpp
+    src/infra/diagnostics.cpp)
+  target_include_directories(ripwire_test_graphfuzz PRIVATE src/infra third_party src)
+  target_compile_definitions(ripwire_test_graphfuzz PRIVATE RIPWIRE_FUZZ_GRAPH_REPLAY PROFILE_ENABLED=0)
+  add_test(NAME ripwire.graphfuzz COMMAND ripwire_test_graphfuzz ${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz/graphcorpus)
+
+  foreach(_ripwire_test_target ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic ripwire_test_graphfuzz)
     ripwire_windows_target(${_ripwire_test_target})   # the manifest too: a test binary runs under the same code page as the product
   endforeach()
 endif()
@@ -1047,9 +1057,9 @@ set(RIPWIRE_RUNTIME_LINK_TARGETS ripwire_probe ripwire)
 # the only ones the libstdc++ header exemption below has anything to say about (the grammars are C).
 set(RIPWIRE_OWNED_CXX_TARGETS ripwire_probe ripwire)
 if(RIPWIRE_TESTS)
-  list(APPEND RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
-  list(APPEND RIPWIRE_RUNTIME_LINK_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
-  list(APPEND RIPWIRE_OWNED_CXX_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
+  list(APPEND RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic ripwire_test_graphfuzz)
+  list(APPEND RIPWIRE_RUNTIME_LINK_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic ripwire_test_graphfuzz)
+  list(APPEND RIPWIRE_OWNED_CXX_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic ripwire_test_graphfuzz)
 endif()
 # G1's `integer` is a CLANG-ONLY UBSan group (unsigned-integer-overflow, implicit-*-truncation,
 # implicit-integer-sign-change — the defined-but-suspicious conversions, not UB). GCC has no such group
@@ -1678,6 +1688,18 @@ if(RIPWIRE_FUZZ)
     add_ripwire_fuzzer(systemverilog tree_sitter_systemverilog systemverilog)
   endif()
   add_custom_target(ripwire_fuzzers DEPENDS ${RIPWIRE_FUZZ_TARGETS})
+
+  # ---- graph-invariant fuzzer: a CORRECTNESS oracle over buildGraph, no parser involved (#1136) ----
+  add_executable(ripwire_fuzz_graph EXCLUDE_FROM_ALL test/fuzz/fuzz_graph.cpp src/infra/diagnostics.cpp)
+  target_include_directories(ripwire_fuzz_graph PRIVATE
+    ${tree_sitter_SOURCE_DIR}/lib/include ${_ripwire_generated_dir} src/infra third_party src)
+  target_compile_definitions(ripwire_fuzz_graph PRIVATE PROFILE_ENABLED=0)
+  target_compile_options(ripwire_fuzz_graph PRIVATE ${RIPWIRE_FUZZ_COMPILE_OPTIONS})
+  if(RIPWIRE_HAS_CLANG_INTEGER_SANITIZER)
+    target_compile_options(ripwire_fuzz_graph PRIVATE "-fsanitize-ignorelist=${_ripwire_libstdcxx_ignorelist}")
+  endif()
+  target_link_options(ripwire_fuzz_graph PRIVATE ${RIPWIRE_FUZZ_LINK_OPTIONS})
+  target_link_libraries(ripwire_fuzz_graph PRIVATE Threads::Threads)
 
   # ---- reader fuzzers: ripwire's OWN parsers of bytes it did not create (test/fuzz/readers/) ----
   # The grammar targets above fuzz the vendored parsers; these fuzz the code a hostile cache blob, sidecar, SCIP

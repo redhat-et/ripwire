@@ -706,6 +706,7 @@ for _g in \
     goscopecheck \
     gpuaffectedcheck \
     graphformendpointscheck \
+    graphfuzzcheck \
     graphlegendbudgetcheck \
     graphquerydoccheck \
     graphqueryrefusecheck \
