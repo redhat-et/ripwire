@@ -1,3 +1,7 @@
 ### Fixed — a Swift extension member belongs to the type it extends
 
 A function, property, `init` or `subscript` written inside `extension T { … }` (also `extension A.B`, `extension T: P`, `extension T where …`, an extension in another file, and an extension of a type the tree does not define, such as `extension Array`) is now a member of `T`. `T.member` selects it in `--defs`, `--callers`, `--callees`, `--impact` and every other symbol verb, its rows print `T.member`, and a call through a receiver of type `T` (`w.m()`, `T.make()`, a protocol-extension default called through `any P` or a conformer) reaches it. Before, such members were free functions to the call graph, every receiver call to one was dropped, and `--impact` could print `stop="covered"` while missing those callers (lang-apple audit S1, S2).
+
+A function declared inside a property's getter, setter or observer in an extension stays a local of that body, not a member of the extended type. In Swift, a bare call by the name of a parameter, a closure parameter or a local in scope at the call (`run { send in send(1) }`, `func f(make: () -> T) { make() }`) calls that value and no longer binds a same-named function or method elsewhere in the tree; `if let value = value()` and `guard let token = token()` still call the member, and an enum case in a `case` pattern (`case .tick: tick()`) hides nothing.
+
+No new attributes or vocabulary: such a call is counted in the existing `unresolved=` gauge when some definition carries the name.
