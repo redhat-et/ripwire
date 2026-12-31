@@ -26,6 +26,7 @@
 #include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include "infra/shquote.h"   // shSingleQuote — NOTFOUND-EXTERNAL: a root in the external retry that is not one plain shell word
+#include "gpunamebound.h"   // METAL-NAMEBOUND: name_bound= and the role="string" sites of a GPU entry point on --callers/--uses/--safe-delete
 #include <algorithm>
 #include <cctype>
 #include <format>            // std::format — graphQueryRowMetrics composes the row's metric attributes
@@ -423,7 +424,10 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // shared countAttrXmlOrEmpty spelling. Without it a drop reaches the reader as a bare count="0" —
         // #63's silent zero, re-introduced by the fix for its over-count.
         // BODILESS-SEED: impls= beside it — the contract seed's implementor bodies defs= now counts (callers only; contractseed.h)
-        const std::string chUnprovenAttr = rw::unprovenDefsAttrXml( chRows.unprovenDefs ) + rw::implsAttrXml( chRows.contractSeeds, chRows.implBodies );
+        // METAL-NAMEBOUND (gpunamebound.h): name_bound="1" first when a matched definition is a GPU entry point (callers only; count= unchanged)
+        const rw::GpuNameBound chNameBound = wantCallers ? rw::gpuNameBound( ing, matches, sym, /*wantStrings=*/false, !cfg.noCache ) : rw::GpuNameBound{};
+        const std::string chUnprovenAttr = std::string( rw::gpuNameBoundAttrXml( chNameBound ) ) + rw::unprovenDefsAttrXml( chRows.unprovenDefs )
+                                         + rw::implsAttrXml( chRows.contractSeeds, chRows.implBodies );
 
         // T2 + §P8 G1: paginate the sorted result. count= stays the un-windowed total (V3 L-4: "TRUE" is the
         // word this comment used, and it contradicts the counts_floor= marker the emitter ten lines below now
@@ -536,7 +540,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                          std::string( rw::declinedIfaceLegend( chRows.declinedIface > 0 ) ) + rw::viaImplLegend( chHasImpl )   // likewise, exactly when declined_iface= / a via="impl" row is there
                            + rw::stdMemberCallsLegend( chRows.stdCalls.calls > 0 && !cfg.columnar )   // and when the <stdm> line is (XML only)
                            + rw::unresolvedCallsLegend( chRows.unresCalls.calls > 0 && !cfg.columnar ),   // CALLEE-GAP: likewise the <unres> line
-                         ( std::string( rw::unprovenDefsLegend( chRows.unprovenDefs > 0 ) )      // H1: likewise, exactly when unproven_defs= is there
+                         ( rw::gpuNameBoundLegend( chNameBound, rw::GpuNameBoundVerb::Callers )    // METAL-NAMEBOUND: exactly when name_bound= is there
+                           + rw::unprovenDefsLegend( chRows.unprovenDefs > 0 )      // H1: likewise, exactly when unproven_defs= is there
                            + rw::implsLegend( chRows.contractSeeds > 0 )                           // BODILESS-SEED: likewise for impls=
                            + rw::crossKindLegend( !chRows.crossKind.empty() )                      // hono-07: likewise for cross_kind=
                            + rw::viaNameLegend( chHasVia, false, cfg.columnar )                   // FE-B: likewise for via="name"
@@ -964,7 +969,29 @@ inline std::vector<char> usesChosenCallers( const rw::IngestResult& ing, const r
 
 // ONE use-site row: (file, line, role, enclosing canonical id). File scope ⇒ `in` empty.
 struct UseSite { std::uint32_t fileId; std::uint32_t line; rw::RefRole role; std::string in; rw::NodeId from; rw::NodeId viaAlias = rw::kNoNode; bool aliasHedged = false;
-                 rw::NodeId viaMacro = rw::kNoNode; };   // BX1 FIX 2: the function-like macro the site invokes (appendMacroUseSites), kNoNode for every other site   // from: the enclosing symbol (kNoNode at file scope) — rankUseSites' weight; viaAlias: the alias the site is written as (XF-ALIAS-HOP), kNoNode for a direct site
+                 rw::NodeId viaMacro = rw::kNoNode; bool nameString = false; };   // nameString: METAL-NAMEBOUND, a string literal naming a GPU entry point (role="string")   // BX1 FIX 2: the function-like macro the site invokes (appendMacroUseSites), kNoNode for every other site   // from: the enclosing symbol (kNoNode at file scope) — rankUseSites' weight; viaAlias: the alias the site is written as (XF-ALIAS-HOP), kNoNode for a direct site
+
+// The role= a use-site row prints: its reference role, or "string" for a GPU entry point's name literal (METAL-NAMEBOUND).
+inline const char* useSiteRoleTag( const UseSite& u ) noexcept
+{
+    return u.nameString ? "string" : rw::refRoleTag( u.role );
+}
+
+// METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's by-name load sites, as role="string" rows counted in count=: after every
+// other counted row and ahead of the last `hedgedTail` rows (the alias rows hedged by name, which stay last and out of count=, as
+// appendMacroUseSites keeps them).
+inline void appendNameStringSites( const rw::IngestResult& ing, const rw::GpuNameBound& nb, std::string_view rootForId, std::vector<UseSite>& sites,
+                                   std::size_t hedgedTail )
+{
+    std::vector<UseSite> got;
+    for( const rw::NameStringSite& s : nb.strings )
+    {
+        std::string in = s.from < ing.symbols.size() ? rw::canonicalIdForEmit( ing, ing.symbols[ s.from ], rootForId ) : std::string();
+        got.push_back( UseSite{ s.fileId, s.line, rw::RefRole::Read, std::move( in ), s.from, rw::kNoNode, false, rw::kNoNode, true } );
+    }
+    EXPECTS( hedgedTail <= sites.size(), "the hedged alias rows are the tail of `sites`" );
+    sites.insert( sites.end() - std::ptrdiff_t( hedgedTail ), std::make_move_iterator( got.begin() ), std::make_move_iterator( got.end() ) );
+}
 
 // XF-ALIAS-HOP (aliashop.h AliasReach): the use-sites written as an alias whose chain reaches one of `defs` (`ColumnPtr` for
 // IColumn), each marked with the alias, ranked as the direct sites are and kept AFTER them (the direct rows keep their order and
@@ -1462,6 +1489,8 @@ std::optional<int> runUses( const MainDispatch& d )
         const rw::AliasUsesFacts usAliasFacts = appendAliasUseSites( ing, g, defs, usRootForId, cfg.columnar, sites );
         rw::MacroCeilingCut      usMacroCut;   // lane bx2-fix2-ceiling: the sites the per-macro ceiling withheld
         const std::size_t        usViaMacro   = appendMacroUseSites( ing, g, defs, usRootForId, sites, cfg.columnar ? 0 : usAliasFacts.hedged, usMacroCut );   // BX1 FIX 2: after the direct and alias rows
+        const rw::GpuNameBound   usNameBound  = rw::gpuNameBound( ing, defs, sel.siteMatchName, /*wantStrings=*/true, !cfg.noCache );   // METAL-NAMEBOUND
+        appendNameStringSites( ing, usNameBound, usRootForId, sites, cfg.columnar ? 0 : usAliasFacts.hedged );   // counted in count=, ahead of the hedged tail
         const std::string        usViaMacroAttr = ( usViaMacro > 0 ? " via_macro=\"" + std::to_string( usViaMacro ) + "\"" : std::string() )
                                                 + rw::viaMacroCappedAttrXml( ing, usMacroCut, "--uses=" );
         const std::size_t        usHedged     = usAliasFacts.hedged;   // M1: listed last, never in count=
@@ -1540,7 +1569,7 @@ std::optional<int> runUses( const MainDispatch& d )
             const std::string tail = std::string( rw::useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin ) )   // CALLER-RANGE: in_at= beside in_id=
                                    + useSiteAliasAttrsXml( ing, u, ex )
                                    + ( u.viaMacro != kNoNode ? rw::viaMacroAttrXml( ing, u.viaMacro ) : std::string() );   // BX1 FIX 2
-            grouper.add( rw::UseRowFields{ refRoleTag( u.role ), path, u.line, in, tail } );
+            grouper.add( rw::UseRowFields{ useSiteRoleTag( u ), path, u.line, in, tail } );
         }
         grouper.finish();
         // §H4 §3.4 item 2: the opener is shared with the MCP twin (src/graphlegend.h) — the two were
@@ -1564,6 +1593,7 @@ std::optional<int> runUses( const MainDispatch& d )
                        + rw::usesViaMacroLegend( usViaMacro > 0 ) + rw::viaMacroCappedLegend( usMacroCut.withheld > 0 )   // BX1 FIX 2; the ceiling's disclosure
                        + rw::unindexedRolesLegend( usUnindexed )   // B31: exactly when the root carries unindexed_roles=
                        + rw::memberDeclScanLegend( usDeclCapped )   // exactly when the root carries decl_scan=
+                       + rw::gpuNameBoundLegend( usNameBound, rw::GpuNameBoundVerb::Uses )   // METAL-NAMEBOUND: exactly when the root carries name_bound=
                        + usDefs.legend   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
                        + rw::usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
                        + std::string( rw::useEnclosingRangeLegend( usInAt ) )   // CALLER-RANGE: exactly when a row carries in_at=
@@ -1580,17 +1610,18 @@ std::optional<int> runUses( const MainDispatch& d )
         if( cfg.columnar )
         {
             std::vector<std::uint32_t> ufiles, ulines;
-            std::vector<RefRole>       uroles;
+            std::vector<const char*>   uroles;
             std::vector<std::string>   uins;
             ufiles.reserve( pageRows ); ulines.reserve( pageRows ); uroles.reserve( pageRows ); uins.reserve( pageRows );
             for( std::size_t i = upw.begin; i < upw.end; ++i )
-            { const UseSite& u = sites[i];  ufiles.push_back( u.fileId ); ulines.push_back( u.line ); uroles.push_back( u.role ); uins.push_back( u.in ); }
+            { const UseSite& u = sites[i];  ufiles.push_back( u.fileId ); ulines.push_back( u.line ); uroles.push_back( useSiteRoleTag( u ) ); uins.push_back( u.in ); }
             // §B1.1: std::string composition, not a fixed `char attrbuf[]` — the 512-byte buffer here cut
             // `of=` mid-value (invalid XML at exit 0) once the echoed symbol name passed ~480 chars, which
             // a markdown SECTION heading reaches routinely. Same shape as runImpact / the callers arm.
             const std::string attr = "of=\"" + ex( sym ) + "\" defs=\"" + std::to_string( defs.size() )
                                    + "\" external=\"" + ( external ? "1" : "0" ) + "\" count=\"" + std::to_string( sites.size() ) + "\""
                                    + rw::unindexedRolesAttrXml( usUnindexed ) + rw::memberDeclScanAttrXml( usDeclCapped )
+                                   + std::string( rw::gpuNameBoundAttrXml( usNameBound ) )   // METAL-NAMEBOUND
                                    + rw::declinedLiteralCallsAttrXml( usDeclinedLiteralCalls )
                                    + rw::unprovenDefsAttrXml( usUnprovenDefs )   // H1: where the XML root carries it
                                    + selectorAttrs + usRootAttr + upage + rw::graphCountFloorAttrXml( g )   // §H4 §3.4
@@ -1604,7 +1635,7 @@ std::optional<int> runUses( const MainDispatch& d )
         rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}>",
                      ex( sym ).c_str(), defs.size(), external ? 1 : 0, sites.size() - usHedged,
                      rw::unindexedRolesAttrXml( usUnindexed ),   // B31: beside the count it qualifies; absent when armed
-                     rw::memberDeclScanAttrXml( usDeclCapped ),   // USES-DECL-SCAN-CAPPED: external="1" unchecked past the budget
+                     rw::memberDeclScanAttrXml( usDeclCapped ) + std::string( rw::gpuNameBoundAttrXml( usNameBound ) ),   // USES-DECL-SCAN-CAPPED: external="1" unchecked past the budget; METAL-NAMEBOUND
                      rw::declinedLiteralCallsAttrXml( usDeclinedLiteralCalls ).c_str(),
                      rw::unprovenDefsAttrXml( usUnprovenDefs ).c_str(),   // H1: beside the count it qualifies; absent at zero
                      selectorAttrs.c_str(), usRootAttr.c_str(), upage,
@@ -1685,6 +1716,7 @@ struct SafeDeleteLegendFlags
     std::size_t radiusTests   = 0;       // IMPACT-TEST-TIER: radius_tests= on the root (graph.h radiusTiers)
     bool        testsIgnored  = false;   // IMPACT-TEST-TIER: tests_ignored= on the root (ignore-tests dropped them before the walk)
     bool        emptyRadius   = false;   // impact_reaches=0: no transitive radius, so risk= reads no coverage (CR676-USES-EXIST-EMPTY)
+    std::string nameBound;               // METAL-NAMEBOUND: the name_bound= clause (gpunamebound.h), "" when the root carries none
 };
 
 // count-floor (countfloor.h) + CALLSITE-AT: the safe-delete legend's clauses for callers_floor=, uses_floor=, next= and
@@ -1817,6 +1849,7 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
     declinedClause += rw::valueRefsDepthLegend( flags.valueRefDepthCut );      // exactly when it carries the depth disclosure
     declinedClause += safeDeleteFloorLegend( flags, risk );   // count-floor + CALLSITE-AT: present-only clauses
     declinedClause += rw::safeDeleteTestTierLegend( flags.radiusTests, flags.testsIgnored );   // IMPACT-TEST-TIER: exactly when radius_tests=/tests_ignored= ride
+    declinedClause += flags.nameBound;   // METAL-NAMEBOUND: exactly when the root carries name_bound=
     rw::emitTo( stdout, "<!-- ripwire safe-delete: composes signals the tool already computes into one \"can I delete this?\" READ "
                 "— never a verdict. defs= is resolveAllByNameQualified's match count, exactly as the impact/uses/callers "
                 "verbs already disclose it. callers= is the 1-hop caller count (the callers verb's own walk over defs' "
@@ -1960,6 +1993,9 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                                                                                                // threaded anyway so a future reader of
                                                                                                // sites gets the correct spelling for free
     const std::vector<UseSite>& sites        = sitesPair.first;
+    // METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's string literals are uses too — in uses= and in the evidence risk= reads
+    const rw::GpuNameBound      sdNameBound  = rw::gpuNameBound( ing, defs, sel.siteMatchName, /*wantStrings=*/true, !cfg.noCache );
+    const std::size_t           sdUseCount   = sites.size() + sdNameBound.strings.size();
 
     // tested= lens: an indexed test transitively CALLS the symbol — the identical rule computeQMetrics
     // applies for --metrics/--for/--exemplar (a test symbol is a SEED, never a covered production row
@@ -2038,12 +2074,14 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     const bool        usesFloor = safeDeleteUsesFloor( ing, defs, d.valueUses );
     ENSURES( !usesFloor || sdFloor.isFloor );   // a NotCalls definition always floors callers= too (callerFloors' first rule)
 
-    const bool  anyEvidence = !callerIds.empty() || !sites.empty() || !sdValueRefs.rows.empty();   // a decorator row is not a use site, still evidence
+    const bool  anyEvidence = !callerIds.empty() || sdUseCount > 0 || !sdValueRefs.rows.empty();   // a decorator row is not a use site, still evidence
     // lane declined-sites: declined calls whose candidate lists hold a definition (as --callers counts and lists them) — the
     // <dc> rows, file-first, cut at the callers verb's own cap (one constant, gates review Q6).
     const auto [ sdDeclinedCalls, sdDeclinedSites ] = rw::declinedCallsAndSites( ing, g, defs, /*wantCallers=*/true );
     // TIER-FOLLOWUP: untested-radius reads the PRODUCTION rows (radiusTiers): a radius of test definitions alone is tests-only
-    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0, !sdPatterns.empty() || !sdWide.empty(),
+    // METAL-NAMEBOUND: a name check that could not read what it needed (name_bound_unread=) reads unmodelled, never none-found
+    const bool  sdNameUnread = sdNameBound.unread && !anyEvidence;
+    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor || sdNameUnread, sdDeclinedCalls > 0, !sdPatterns.empty() || !sdWide.empty(),
                                               radius.untested > 0 && radiusTested == 0, !reach.empty() && radius.tests == reach.size(),
                                               sdContract.contracts > 0 );
     const bool  sdWideRows  = std::string_view( risk ) == "hedged" && !sdWide.empty();   // the <pdw> rows: exactly when they back risk=hedged
@@ -2102,7 +2140,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                                                  .linkRows = sdHasLink, .anchorRows = sdHasMiss,
                                                  .declinedSites = rw::declinedSitesLegendFlags( sdDc, /*callersForm=*/true, sdDcCut ),
                                                  .contract = sdContract.contracts > 0, .radiusTests = radius.tests, .testsIgnored = cfg.ignoreTests,
-                                                 .emptyRadius = reach.empty() } );
+                                                 .emptyRadius = reach.empty(),
+                                                 .nameBound = rw::gpuNameBoundLegend( sdNameBound, rw::GpuNameBoundVerb::SafeDelete ) } );
 
     if( sdDeclinedLiteralCalls > 0 )
     {
@@ -2121,17 +2160,20 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     const char* const sdUsesFloorAttr    = usesFloor ? " uses_floor=\"1\"" : "";
     // CALLSITE-AT: a row whose sites_at= list was cut needs the call that lists the rest; when no floor already named one,
     // next= is the uses verb on the same selector (the floor's own next= is that call or the literal scan, both of which list it).
-    const std::string sdNextAttr = rw::nextAttrXml( !sdFloor.next.empty() || !sdSites.anyCut ? sdFloor.next
-                                                                                             : rw::nextFlag( "--uses=", cfg.safeDeleteSym ) );
+    // METAL-NAMEBOUND: beside an unread name check's unmodelled, the literal grep for the name (no caller, so no cut row either).
+    const std::string sdNextAttr = rw::nextAttrXml( !sdFloor.next.empty() ? sdFloor.next
+                                                    : sdNameUnread        ? rw::nextFlag( "--grep=", sel.siteMatchName )
+                                                    : sdSites.anyCut      ? rw::nextFlag( "--uses=", cfg.safeDeleteSym ) : std::string() );
     rw::emitTo( stdout, "<safe-delete sym=\"{}\" t=\"{}\" p=\"{}:{}\" defs=\"{}\" callers=\"{}\"{} ambiguous_callers=\"{}\" "
                 "impact_reaches=\"{}\" uses=\"{}\"{} tested_self=\"{}\" radius_tested=\"{}\" radius_untested=\"{}\"{} "
                 "dead_code_candidate=\"{}\" risk=\"{}\"{}{}{}{}{}{}{}{}>",
                 ex( cfg.safeDeleteSym ).c_str(), symTag( lead.kind ), ex( sdPathRel( lead.fileId ) ).c_str(), lead.line,
-                defs.size(), callerIds.size(), sdCallersFloorAttr, ambiguousCallers, reach.size(), sites.size(), sdUsesFloorAttr,
+                defs.size(), callerIds.size(), sdCallersFloorAttr, ambiguousCallers, reach.size(), sdUseCount, sdUsesFloorAttr,
                 testedSelf ? 1 : 0, radiusTested, radius.untested,
                 rw::radiusTestTierFields( radius.tests, cfg.ignoreTests, /*json=*/false ),   // IMPACT-TEST-TIER: absent when inert
                 deadCodeCandidate ? 1 : 0, risk,
-                ( rw::unprovenDefsAttrXml( sdUnprovenDefs ) + rw::implsAttrXml( sdContract.contracts, sdContract.impls ) ).c_str(),   // H1, BODILESS-SEED: beside the verdict they qualify; absent at zero
+                ( std::string( rw::gpuNameBoundAttrXml( sdNameBound ) ) + rw::unprovenDefsAttrXml( sdUnprovenDefs )
+                  + rw::implsAttrXml( sdContract.contracts, sdContract.impls ) ).c_str(),   // METAL-NAMEBOUND, H1, BODILESS-SEED: beside the verdict they qualify; absent at zero
                 ( rw::declinedCallsAttrXml( sdDeclinedCalls ) + rw::declinedSiteCutAttrXml( sdDcCut ) + rw::declinedLiteralCallsAttrXml( sdDeclinedLiteralCalls ) ).c_str(), // beside risk= too: declined calls that may reach it (+ the <dc> cut); absent at zero
                 ( rw::valueRefsCountAttrXml( sdValueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( ing, sdValueRefs.depthCut, sdVr )
                   + rw::patternDispatchAttrXml( sdPatterns.size(), sdWide.size() ) ), // value uses + IX-3 template lookups: never in callers=/impact_reaches=; absent at zero

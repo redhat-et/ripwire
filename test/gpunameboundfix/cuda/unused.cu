@@ -1,0 +1,10 @@
+__global__ void reluKernel(float *x) { x[threadIdx.x] = fmaxf(x[threadIdx.x], 0.0f); }
+__global__ void geluKernel(float *x) { x[threadIdx.x] *= 0.5f; }
+__global__ void cmpKernel(int *flags) { flags[threadIdx.x] = threadIdx.x > 3; }
+__global__ void matchKernel(int *hits) { hits[blockIdx.x] += 1; }
+__global__ void anyKernel(char *bytes) { bytes[threadIdx.x] = 'a'; }
+__global__ void deadKernel(double *d) { d[0] = 1.0; }
+__global__ void testLoadKernel(unsigned *u) { u[threadIdx.y] = 7u; }
+__global__ void labelKernel(short *s) { s[threadIdx.z] = 2; }
+__global__ void pyKwKernel(long *l) { l[blockIdx.y] = 9; }
+__global__ void wrapKernel(float *w, int n) { if (threadIdx.x < n) w[threadIdx.x] = 3.0f; }
