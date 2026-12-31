@@ -1,4 +1,4 @@
-#include "module.h"
+#include <module.h>
 
 void bindTemplated(Module &mod)
 {
