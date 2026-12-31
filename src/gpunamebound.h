@@ -14,7 +14,8 @@
 //   2. it sits in a non-test file (filter.h isTestPath) of a language that hosts GPU loading (kNameLoadCallShapes below);
 //   3. it is ONE WHOLE ARGUMENT OF A CALL (nameLoadArgumentAt): the next code byte closes or continues the argument list, the
 //      previous one opens or continues it (after the language's own label: Swift `name:`, Python `name=`, an ObjC selector
-//      keyword inside `[ ]`), and the list belongs to a call: its `(` follows a callee that is not a keyword, not a declaration's
+//      keyword inside `[ ]`), and the list belongs to a call: its `(` follows a callee (past its type arguments in C++, ObjC++,
+//      Swift and Rust: `get_function<Sig>("k")`, `load::<T>("k")`) that is not a keyword, not a declaration's
 //      own name (`def pick(name="relu")`) and, in the C preprocessor languages, not an ALL-CAPS macro (`AT_DISPATCH_…(t, "k",
 //      [&]{…})` labels a dispatch; it loads nothing);
 //   4. it is not inside the entry point's own body (`kda_unsupported_arch( "kda_chunk_fused" )` is the kernel naming itself).
@@ -119,14 +120,15 @@ struct NameLoadCallShape
     bool messageSend  = false;   // the label may be a selector keyword inside `[receiver …]` (ObjC message send)
     bool macroCallees = false;   // the C preprocessor: an ALL-CAPS callee is a macro (a dispatch / check label), never a loader
     bool singleQuoted = false;   // `'k'` is a string (Python); elsewhere it is a character literal (C, C++, ObjC, Rust) or no literal (Swift)
+    bool typeArgs     = false;   // a callee may carry explicit type arguments: C++ `get_function<Sig>( "k" )`, Rust `load::<T>( "k" )`
 };
 inline constexpr NameLoadCallShape kNameLoadCallShapes[] = {
-    { Lang::Cpp, 0, false, true, false },          // C++ / CUDA / Metal / .h: cuModuleGetFunction( &f, mod, "k" ), hipModuleGetFunction, cuLibraryGetKernel
-    { Lang::C, 0, false, true, false },            // the same driver API from C
-    { Lang::ObjC, ':', true, true, false },        // .m / .mm: [library newFunctionWithName:@"k"], and the C calls above
-    { Lang::Swift, ':', false, false, false },     // library.makeFunction( name: "k" ), makeFunction( name: "k", constantValues: v )
-    { Lang::Python, '=', false, false, true },     // PyCUDA mod.get_function( "k" ), CuPy RawKernel( code, "k" ) / RawKernel( code, name="k" )
-    { Lang::Rust, 0, false, false, false },        // cudarc module.load_function( "k" ), metal-rs library.get_function( "k", None )
+    { Lang::Cpp, 0, false, true, false, true },          // C++ / CUDA / Metal / .h: cuModuleGetFunction( &f, mod, "k" ), hipModuleGetFunction, cuLibraryGetKernel
+    { Lang::C, 0, false, true, false, false },           // the same driver API from C
+    { Lang::ObjC, ':', true, true, false, true },        // .m / .mm (ObjC++ templates): [library newFunctionWithName:@"k"], and the C calls above
+    { Lang::Swift, ':', false, false, false, true },     // library.makeFunction( name: "k" ), makeFunction( name: "k", constantValues: v ), Type<T>( "k" )
+    { Lang::Python, '=', false, false, true, false },    // PyCUDA mod.get_function( "k" ), CuPy RawKernel( code, "k" ) / RawKernel( code, name="k" )
+    { Lang::Rust, 0, false, false, false, true },        // cudarc module.load_function( "k" ), metal-rs library.get_function( "k", None )
 };
 
 namespace detail
@@ -199,6 +201,63 @@ inline std::string_view identifierEndingAt( std::string_view text, std::size_t l
     return text.substr( first, last + 1 - first );
 }
 
+// The `<` opening the type-argument list that the `>` at `close` ends (`get_function<void( float* )>`, `load<std::vector<int>>`), or
+// npos: brackets inside it balance, strings and comments are skipped, and a `;`, `{`, `}` or an unbalanced `(` / `[` ends the search.
+inline std::size_t typeArgsOpen( std::string_view text, const SpanTierMap& spans, std::size_t close ) noexcept
+{
+    std::size_t angles   = 0;
+    std::size_t brackets = 0;
+    for( std::size_t pos = close + 1; pos > 0; )
+    {
+        --pos;
+        if( const std::size_t at = spanIndexAt( spans, std::uint32_t( pos ) ); at != std::string_view::npos )
+        {
+            pos = spans.startByte[ at ];
+            continue;
+        }
+        const char c = text[ pos ];
+        if( c == ';' || c == '{' || c == '}' || ( brackets == 0 && ( c == '(' || c == '[' ) ) )
+        {
+            return std::string_view::npos;
+        }
+        if( c == ')' || c == ']' || c == '(' || c == '[' )
+        {
+            brackets = ( c == ')' || c == ']' ) ? brackets + 1 : brackets - 1;
+        }
+        else if( brackets == 0 && c == '>' && ( pos == 0 || text[ pos - 1 ] != '-' ) )   // not the `->` of a trailing return type
+        {
+            ++angles;
+        }
+        else if( brackets == 0 && c == '<' )
+        {
+            if( angles <= 1 )
+            {
+                return pos;
+            }
+            --angles;
+        }
+    }
+    return std::string_view::npos;
+}
+
+// The last byte of the callee whose call opens at `open`: the code byte before it or, in a language that writes explicit type
+// arguments, the byte before that list (and before Rust's turbofish `::`). npos when there is none.
+inline std::size_t calleeEndBefore( const NameLoadCallShape& shape, std::string_view text, const SpanTierMap& spans, std::size_t open ) noexcept
+{
+    std::size_t last = codeByteNear( text, spans, open, true );
+    if( !shape.typeArgs || last == std::string_view::npos || last == 0 || text[ last ] != '>' || text[ last - 1 ] == '-' )
+    {
+        return last;
+    }
+    const std::size_t angle = typeArgsOpen( text, spans, last );
+    last = angle == std::string_view::npos ? angle : codeByteNear( text, spans, angle, true );
+    if( last != std::string_view::npos && last > 0 && text[ last ] == ':' && text[ last - 1 ] == ':' )
+    {
+        last = codeByteNear( text, spans, last - 1, true );
+    }
+    return last;
+}
+
 // Words that put a parenthesis after them without calling anything (`if (`, `return (`, `assert (`, `sizeof (`), and the
 // words that open a declaration whose own parameter list follows its name (`def pick(name="relu")`, `func f(`).
 inline constexpr std::string_view kNotCallees[] = { "alignas", "alignof", "and", "assert", "await", "case", "catch", "decltype", "defined",
@@ -207,11 +266,11 @@ inline constexpr std::string_view kNotCallees[] = { "alignas", "alignof", "and",
                                                     "with", "yield" };
 inline constexpr std::string_view kDeclarationWords[] = { "class", "def", "enum", "fn", "func", "lambda", "protocol", "struct" };
 
-// Does the `(` at `open` follow a callee: an expression's end (`f(x)("k")`, `table[i]("k")`) or an identifier that is no keyword,
-// no declaration's own name and (C preprocessor languages) no macro?
+// Does the `(` at `open` follow a callee: an expression's end (`f(x)("k")`, `table[i]("k")`) or an identifier, past its type arguments
+// (`get_function<Sig>("k")`), that is no keyword, no declaration's own name and (C preprocessor languages) no macro?
 inline bool callParenAt( const NameLoadCallShape& shape, std::string_view text, const SpanTierMap& spans, std::size_t open ) noexcept
 {
-    const std::size_t last = codeByteNear( text, spans, open, true );
+    const std::size_t last = calleeEndBefore( shape, text, spans, open );
     if( last != std::string_view::npos && ( text[ last ] == ')' || text[ last ] == ']' ) )
     {
         return true;

@@ -258,6 +258,31 @@ check "J: --uses=k string rows=$ns" "J: --uses=k string rows=${ns:-?}, want 0 (a
 rw --uses=addKernel >"$TMP/u"
 check "J: --uses=addKernel keeps Python's single-quoted py/load.py:5" "J: --uses=addKernel lost the Python single-quoted string" srow py/load.py 5 "$TMP/u"
 
+# ── K) a callee with explicit type arguments is still a callee (PR #1193 review): C++ `get_function<void(float *)>("k")`, a nested
+#       `load<std::vector<int>>("k")`, Rust's turbofish `load_function::<KernelFn>("k")`; an ALL-CAPS macro stays a label, and
+#       Python's `a < b > ("k")` is a comparison chain, never a call ───────────────────────────────────────────────────────────
+kseen=0
+for spec in "tmplKernel|cr/tmpl.cpp:5|1" "nestKernel|cr/tmpl.cpp:6|1" "turboKernel|cr/load.rs:2|1" \
+            "macroTmplKernel|cr/tmpl.cpp:7|0" "pyCmpKernel|cr/cmp.py:2|0"; do
+    s="${spec%%|*}"; rest="${spec#*|}"; site="${rest%%|*}"; want="${rest#*|}"; f="${site%%:*}"; l="${site##*:}"
+    if sed -n "${l}p" "$FIX/$f" | grep -qE ">[ ]*\(\"$s\"\)"; then ok "K: premise $f:$l holds \"$s\" right after a closing >"; kseen=$(( kseen + 1 ))
+    else no "K: premise $f:$l does not hold >(\"$s\") (fixture moved?)"; fi
+    rw --uses="$s" >"$TMP/u"
+    ns="$( nstring "$TMP/u" )"
+    if [ "$want" = 1 ]; then
+        check "K: --uses=$s role=\"string\" at $f:$l, the only string row" "K: --uses=$s string rows=${ns:-?}, want exactly the $f:$l load" \
+              eval '[ "$ns" = "1" ] && srow "$f" "$l" "$TMP/u"'
+    else
+        check "K: --uses=$s string rows=$ns (not a load)" "K: --uses=$s string rows=${ns:-?}, want 0" eval '[ -s "$TMP/u" ] && [ "$ns" = "0" ]'
+    fi
+    rw --safe-delete="$s" >"$TMP/sd"
+    risk="$( attr safe-delete risk <"$TMP/sd" )"; u="$( attr safe-delete uses <"$TMP/sd" )"
+    wr=none-found; [ "$want" = 1 ] && wr=uses-exist
+    check "K: --safe-delete=$s risk=$risk uses=$u" "K: --safe-delete=$s risk=${risk:-?} uses=${u:-?}, want $wr $want" \
+          eval '[ "$risk" = "$wr" ] && [ "$u" = "$want" ]'
+done
+check "K: read $kseen literals after a type-argument list" "K: read none — the arm proves nothing" [ "$kseen" -ge 1 ]
+
 # ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
 for s in blurKernel addKernel; do
     mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$FIX"'","symbol":"'"$s"'","legend":"full"}}}' >"$TMP/m"
