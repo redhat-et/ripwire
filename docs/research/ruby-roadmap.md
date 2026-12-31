@@ -165,7 +165,8 @@ Measured against `main` with `--pin-census`: app B lost 12,200 bound sites (8,27
 and 62), ActiveRecord's `lib/` 239; ActiveSupport's and Homebrew's censuses are identical. Of 80 removed edges sampled, 77 were
 wrong. Measuring found two rules the first cut lacked, each now an arm: a name only a framework table holds never narrows a
 split to the file's own class, and a method the application itself gives the framework's objects (a module it prepends to
-`ActiveRecord::Relation`, a reopened framework class) needs no mention in the caller's file: 1,129 right edges on app B. The
+`ActiveRecord::Relation`, a reopened framework class) needs no mention in the caller's file: 1,129 right edges on app B. Nor
+does one it adds to every object or to one of Ruby's own classes (`class Array; def second`), which review asked for. The
 stated cost: an object whose class the file never names loses its edge until R4 types it (the three true edges sampled).
 
 **Ruby's rule.** An untyped receiver can be any object, so a call to `where` on it reaches the in-tree `where` only

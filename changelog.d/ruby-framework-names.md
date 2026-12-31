@@ -15,9 +15,9 @@ gems' own trees keep their edges to the methods they define.
 The edge stands when the caller's file names the bound method's class. It also stands, with no mention, when the tree itself
 gives the method to the framework's objects: a reopened class of a framework it does not define (`class
 ActiveRecord::Relation`), a module handed to one (`ActiveRecord::Relation.prepend( M )`, `.send( :include, M )`, `prepend M`
-anywhere in an `ActiveSupport.on_load` block), a reopened `Object`, `Kernel` or `BasicObject`, or a module any of those
-includes. Otherwise the call is declined and counted (`declined_calls=` on the definition
-it could have meant), never retargeted. A split with one evidenced arm stays a split. `test/rubyframeworknamescheck.sh`.
+anywhere in an `ActiveSupport.on_load` block), a reopened `Object`, `Kernel` or `BasicObject`, an instance method of
+one of Ruby's own classes (`class Array; def second`, `class String; def to_param`, `String.include( M )`), or a module any
+of those includes. Otherwise the call is declined and counted (`declined_calls=` on the definition it could have meant), never retargeted. A split with one evidenced arm stays a split. `test/rubyframeworknamescheck.sh`.
 
 Measured with `--pin-census` on two Rails applications and the ActiveRecord 8.1.4.1 `lib/` tree, `main` (7483d2d26) vs this
 change:
@@ -32,7 +32,8 @@ change:
 | ActiveRecord `lib/`, after | 12,165 | 1,202 | 5,414 |
 
 The ActiveSupport 8.1.4.1 `lib/` and Homebrew (`Library/Homebrew`) censuses are identical: the first is the framework, the
-second writes no Rails constant. At the head on application B are `update!` (3,760, all bound to one `def` nested in a spec,
+second writes no Rails constant. With one `< ActiveRecord::Base` class added to a copy of Homebrew, the 30 calls that `main`
+binds to a method Homebrew adds to `Array`, `Hash` or `Module` (18 of them `second`) keep their edges. At the head on application B are `update!` (3,760, all bound to one `def` nested in a spec,
 which no other file can reach: external), `where`, `pluck` and `present?`; on application A `where`, `blank?`, `now`,
 `association` (FactoryBot's) and `errors`. Sampled by hand, 77 of 80 removed edges were wrong: 20 of 20 and 19 of 20 at
 random on B and A, 19 of 20 on each among the names below the head. 1,129 calls on B that reach modules the application

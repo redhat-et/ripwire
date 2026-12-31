@@ -4761,8 +4761,9 @@ inline JsImportTables buildJsImportTables( const IngestResult& ing, const WsIncl
 // namespaces and does not open its home constant (so the Rails gems' own trees keep their maps), and appliesTo reads
 // both. judge() asks the same evidence, except of a method the tree itself gives the framework's objects — one it adds to a
 // reopened framework class (`class ActiveRecord::Relation`) or to a module it hands to one (`ActiveRecord::Base.prepend( M )`)
-// — or every object, in a reopened Object, Kernel or BasicObject (RubyFrameworks::ownDefs). A split with an evidenced arm stays whole (FE-B's name-only narrowing is the builtin table's alone:
-// builtinNamed). Floor (4) below is the price, and it is wider here: the 893 ActiveRecord names include ones an
+// — or every object, in a reopened Object, Kernel or BasicObject, or the objects of one of Ruby's own classes (`class Array;
+// def second`; ruby_frameworks.h kRubyCoreClasses): RubyFrameworks::ownDefs. A split with an evidenced arm stays whole (FE-B's
+// name-only narrowing is the builtin table's alone: builtinNamed). Floor (4) below is the price, and it is wider here: the 893 ActiveRecord names include ones an
 // application defines on its own classes (`update`, `save`, `name`), and a call on an object whose class the file never
 // names loses that edge to declined_calls= until a receiver rule types it.
 //
@@ -12407,7 +12408,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     const RubyTypedReceivers       rubyTypes{ .reach = rubyReach, .up = rubyUp, .narrower = narrower, .tbl = rubyTypesTables };
     RubyClassObjects::Tables       rubyClassTables = buildRubyClassObjects( ing, rubyTypes, rubyBases );   // a receiver that is a class
     const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
-    builtinGateTables.rubyFrameworks = rubyFrameworksInUse( ing, rubyBases, RubyConstantAncestry { .bases = rubyBases, .sides = rubyClassTables.fqnSides }, kRubyInstanceRoots );   // before any call is judged
+    const auto rubySingletonDef = [ &rubyClassTables ]( NodeId id ) { return id < rubyClassTables.defSides.size() && ( rubyClassTables.defSides[ id ] & kRubyDefSingleton ) != 0; };
+    builtinGateTables.rubyFrameworks = rubyFrameworksInUse( ing, rubyBases, RubyConstantAncestry { .bases = rubyBases, .sides = rubyClassTables.fqnSides }, kRubyInstanceRoots,
+                                                            rubySingletonDef );   // before any call is judged
     RubyTopSelf::Tables            rubyTopTables = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
     rubyTopTables.groups = buildRubyExampleGroups( ing, rubyReach, rubyBases, rubyClasses );
     const RubyTopSelf              rubyTop{ .ing = ing, .reach = rubyReach, .tbl = rubyTopTables };

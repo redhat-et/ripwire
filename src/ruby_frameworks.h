@@ -52,6 +52,21 @@ inline bool rubyConstantUnder( std::string_view written, std::span<const std::st
     return sortutil::binarySearch( namespaces.begin(), namespaces.end(), head, sortutil::svLess );
 }
 
+// Ruby's own classes and modules of values, whose objects reach a call with no constant written: `args.second` runs the tree's
+// `class Array; def second`. A Rails tree loads every one, so a top-level open is a reopen, never the application's own
+// class; `Billing::Array` is another constant. Data is left out: an application on an older Ruby may define its own. Sorted.
+inline constexpr std::string_view kRubyCoreClasses[] = {
+    "Array", "BigDecimal", "Class", "Comparable", "Complex", "Date", "DateTime", "Enumerable", "Enumerator", "Exception", "FalseClass", "File", "Float",
+    "Hash", "IO", "Integer", "MatchData", "Method", "Module", "NilClass", "Numeric", "Pathname", "Proc", "Range", "Rational", "Regexp", "Set",
+    "StandardError", "String", "Struct", "Symbol", "Time", "TrueClass"
+};
+static_assert( std::ranges::is_sorted( kRubyCoreClasses ), "kRubyCoreClasses must be sorted (binary search)" );
+
+inline bool rubyCoreClass( std::string_view constant ) noexcept
+{
+    return sortutil::binarySearch( std::begin( kRubyCoreClasses ), std::end( kRubyCoreClasses ), constant, sortutil::svLess );
+}
+
 // What the framework rows give the gate in one tree: the method tables in use, and the in-tree defs of those names that the
 // framework's own classes, or every object, answer.
 struct RubyFrameworks
@@ -69,6 +84,8 @@ struct RubyFrameworks
 
 // Does call `r` patch a framework: a call on one of its constants that hands its arguments over (`ActiveRecord::Relation.prepend(
 // M )`, `ActiveRecord::Base.send( :include, M )`), or `ActiveSupport.on_load( … ) do`, whose block runs as the class's body?
+// A core class takes a mixin the same way (`String.include( M )`), by the two verbs that reach its objects alone: `extend`
+// reaches the class only, and `Object.send( :remove_const, … )` is no mixin.
 inline bool rubyPatchesFramework( const Reference& r )
 {
     static constexpr std::string_view kVerbs[] = { "extend", "include", "on_load", "prepend", "public_send", "send" };
@@ -77,7 +94,9 @@ inline bool rubyPatchesFramework( const Reference& r )
         return false;
     }
     const std::string_view path = r.fieldName();   // the receiver's constant as written; a one-segment constant is recvVar's
-    return rubyConstantUnder( path.empty() ? std::string_view( r.recvVar ) : path, externalnames::kRailsNamespaces );
+    const std::string_view on   = path.empty() ? std::string_view( r.recvVar ) : path;
+    return rubyConstantUnder( on, externalnames::kRailsNamespaces )
+        || ( ( r.calleeName == "include" || r.calleeName == "prepend" ) && rubyCoreClass( on.starts_with( "::" ) ? on.substr( 2 ) : on ) );
 }
 
 // Is `r` a mixin with no receiver (`prepend M`): the class body's, or an on_load block's?
@@ -176,14 +195,15 @@ inline HashSet<std::string> rubyFrameworkPatches( const IngestResult& ing, const
 }
 
 // Every module whose methods a framework's objects answer: the ones the tree hands them (rubyFrameworkPatches), the ones a
-// framework class it reopens (one under `own`) or a class every object descends from (`everyObject`) mixes in, and what all
-// of those include in turn. `constants` is graph.h RubyConstantAncestry.
+// framework class it reopens (one under `own`), a class every object descends from (`everyObject`) or a core class mixes in,
+// and what all of those include in turn. `constants` is graph.h RubyConstantAncestry.
 template<class Constants>
 inline HashSet<std::string> rubyHandedModules( const IngestResult& ing, const RubyBaseScope& bases, const Constants& constants,
                                                std::span<const std::string_view> own, std::span<const std::string_view> everyObject )
 {
     HashSet<std::string>     handed = rubyFrameworkPatches( ing, bases );
     std::vector<std::string> open( everyObject.begin(), everyObject.end() );
+    open.insert( open.end(), std::begin( kRubyCoreClasses ), std::end( kRubyCoreClasses ) );
     for( const auto& [ constant, edges ] : constants.sides )
     {
         for( const auto& e : edges )
@@ -204,9 +224,12 @@ inline HashSet<std::string> rubyHandedModules( const IngestResult& ing, const Ru
 // BasicObject), a constant under `own`, the namespaces of the frameworks the tree does not define (`class ActiveRecord::
 // Relation; def pluck` is a reopen there, and a definition in ActiveRecord's own tree), or a module one of those answers
 // (rubyHandedModules). Any table's name counts on any of them: `Relation#present?` is ActiveSupport's name on
-// ActiveRecord's class.
+// ActiveRecord's class. So does an instance method of a core class (kRubyCoreClasses); a singleton one (`singleton`, by symbol)
+// answers only the class itself, which its caller writes.
+template<class Singleton>
 inline HashSet<NodeId> rubyFrameworkOwnDefs( const IngestResult& ing, const RubyBaseScope& bases, const HashSet<std::string>& handed,
-                                             const RubyFrameworks& frameworks, std::span<const std::string_view> own, std::span<const std::string_view> everyObject )
+                                             const RubyFrameworks& frameworks, std::span<const std::string_view> own, std::span<const std::string_view> everyObject,
+                                             const Singleton& singleton )
 {
     HashSet<NodeId> out;
     for( const Symbol& s : ing.symbols )
@@ -218,7 +241,8 @@ inline HashSet<NodeId> rubyFrameworkOwnDefs( const IngestResult& ing, const Ruby
         const std::vector<RubyOpenRec>& opens = bases.ix.opensByFile[ s.fileId ];
         const std::uint32_t             at    = rubyInnermostOpen( opens, s.sigStartByte );
         const std::string_view          owner = at != kNoFile ? std::string_view( opens[ at ].fqn ) : std::string_view {};
-        if( at != kNoFile && ( std::ranges::find( everyObject, owner ) != everyObject.end() || rubyConstantUnder( owner, own ) || handed.find( opens[ at ].fqn ) != handed.end() ) )
+        if( at != kNoFile && ( std::ranges::find( everyObject, owner ) != everyObject.end() || rubyConstantUnder( owner, own ) || handed.find( opens[ at ].fqn ) != handed.end()
+                               || ( rubyCoreClass( owner ) && !singleton( s.id ) ) ) )
         {
             out.insert( s.id );
         }
@@ -228,8 +252,9 @@ inline HashSet<NodeId> rubyFrameworkOwnDefs( const IngestResult& ing, const Ruby
 
 // The rows whose framework the tree uses and does not define, in row order, and the defs they keep. `bases` holds no constant
 // in a tree with no Ruby superclass or mixin: the constants are then indexed here, once a row is in use.
-template<class Constants>
-inline RubyFrameworks rubyFrameworksInUse( const IngestResult& ing, const RubyBaseScope& bases, const Constants& constants, std::span<const std::string_view> everyObject )
+template<class Constants, class Singleton>
+inline RubyFrameworks rubyFrameworksInUse( const IngestResult& ing, const RubyBaseScope& bases, const Constants& constants, std::span<const std::string_view> everyObject,
+                                           const Singleton& singleton )
 {
     const auto uses = [ & ]( const RubyFrameworkRow& row )
     {
@@ -258,7 +283,7 @@ inline RubyFrameworks rubyFrameworksInUse( const IngestResult& ing, const RubyBa
     std::ranges::sort( own );
     if( !out.tables.empty() )
     {
-        out.ownDefs = rubyFrameworkOwnDefs( ing, scope, rubyHandedModules( ing, scope, constants, own, everyObject ), out, own, everyObject );
+        out.ownDefs = rubyFrameworkOwnDefs( ing, scope, rubyHandedModules( ing, scope, constants, own, everyObject ), out, own, everyObject, singleton );
     }
     return out;
 }
