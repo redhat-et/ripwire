@@ -1061,9 +1061,11 @@ ls /tmp/tsanlog.*     # one file per process that raced; none means no report
    `merge_main.sh` settles). The staleness rule: a refresh (`python3 docs/counts_snapshot.py refresh`) rides every
    train PR and every release commit; `gendocsmergecheck` (D) goes red when the live tree is more than 10 gates
    or 20 caps away from the snapshot (`check --max-drift`; the bounds are `MAX_DRIFT` in
-   `docs/counts_snapshot.py`), and the PR that turns it red carries the refresh; `release.yml` refuses a tag
-   whose snapshot is not exact. A refresh touches only total lines and `docs/counts.tsv`, so it conflicts with
-   no feature PR. Otherwise leave the snapshot alone in a feature change.
+   `docs/counts_snapshot.py`), and a maintainer then refreshes it on main in a PR of its own; `release.yml`
+   refuses a tag whose snapshot is not exact. A feature PR that turns (D) red does not carry the refresh: each
+   refresh counts the tree it runs in, so two feature PRs that refresh would publish different totals. A refresh
+   touches only total lines and `docs/counts.tsv`, so it conflicts with no feature PR that leaves them alone.
+   Leave the snapshot alone in a feature change.
 6. If your change alters emitted output, regenerate the goldens as their **own** commit with the
    diff reviewed by eye — never bundled with logic.
 7. Keep formatting churn out of logic commits.
