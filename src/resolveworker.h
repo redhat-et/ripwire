@@ -1176,8 +1176,9 @@ struct ResolveWorker : ResolveRefs
             ladderCaller( f );
             if( owner.empty() && swiftExtensionMember( c ) )
             {
-                // a member of a type the tree does not define (`extension UIView { func m() }`) is no free function: a bare call
-                // reaches it from that type's own members and extensions, or a subclass's (audit S1)
+                // every Swift extension member lands here (a Swift member never has an owner class, whether or not the tree defines
+                // its type: `extension UIView { func m() }`, `extension Cap { … }`): it is no free function, so a bare call reaches it
+                // only from its type's cone — that type's own members and extensions, or a subclass's (audit S1)
                 return recvEv.inCone( f.callerCls, ing.symbols[ c ].scope );
             }
             if( owner.empty() )
