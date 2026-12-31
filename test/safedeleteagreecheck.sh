@@ -10,8 +10,10 @@
 #           a C-style cast argument (R1), the CUDA launch-API cast (R2), a discarded `(void)f;` read (R3).
 #   A arm   agreement over every function of the fixture: --safe-delete uses= equals --uses count=, and risk reads
 #           none-found exactly when callers= and uses= are both 0. The arm counts the selectors it compared and fails on zero.
-#   N arms  a definition nothing names stays none-found on both verbs (N1), and the --doctor roster names safe-delete among the
-#           rich verbs, so the disclosure says which ingest it reads (N2).
+#   N arms  a definition nothing names stays none-found on both verbs (N1), the --doctor roster names safe-delete among the
+#           rich verbs, so the disclosure says which ingest it reads (N2), and a class named only in a type alias
+#           (`using GemmF = mg::Gemm<float>;`, which the read scan does not see) keeps its floor, never none-found (N3: vLLM's
+#           cpu_micro_gemm::MicroGemm read none-found on the first cut of this change).
 #
 # Usage:  test/safedeleteagreecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/safedeleteagreecheck.sh
 set -u
@@ -43,6 +45,8 @@ void setup()
     handlerB(readLimit());
     (void)handlerD;
 }'
+mk t.cpp 'namespace mg { template <class T> struct Gemm { T v; }; }
+using GemmF = mg::Gemm<float>;'
 mk k.cu '__global__ void apiLaunched(float* p) { p[0] = 1; }
 __global__ void chevronLaunched(float* p) { p[0] = 2; }
 void hostLaunchAll(float* p)
@@ -90,6 +94,10 @@ d="$( sd neverNamed )"; u="$( uses neverNamed )"
 if [ -z "$( at "$d" defs )" ]; then no "N1 premise: neverNamed not found"
 elif [ "$( at "$d" risk )" = "none-found" ] && [ "$( at "$u" count )" = "0" ]; then ok "N1 neverNamed: --uses count=0 and --safe-delete risk=none-found"
 else no "N1 neverNamed: --uses count=$( at "$u" count ) --safe-delete risk=$( at "$d" risk ) (want 0 / none-found)"; fi
+d="$( sd Gemm )"
+if [ -z "$( at "$d" defs )" ]; then no "N3 premise: Gemm not found"
+elif [ "$( at "$d" risk )" != "none-found" ]; then ok "N3 a class named only in a type alias: risk=$( at "$d" risk ) uses=$( at "$d" uses ) (the read scan sees no type mention; the floor stays)"
+else no "N3 a class named only in \`using GemmF = mg::Gemm<float>;\` reads none-found: the read scan does not see type mentions, so its floor must stay"; fi
 roster="$( "$BIN" "$FIX" --doctor 2>/dev/null | grep -oE 'rich_verbs="[^"]*"' | head -1 )"
 case "$roster" in
     *safe-delete*) ok "N2 --doctor $roster names safe-delete" ;;

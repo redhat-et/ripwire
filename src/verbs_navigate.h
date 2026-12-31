@@ -1888,14 +1888,15 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
                 rw::graphCountDisclosure( hasUnindexed ).c_str(), rw::rootRelPathsLegend( singleRoot ) );
 }
 
-// count-floor: uses= is a floor when a definition is read/named rather than called and this run indexed no reads for its
-// language (the lean family never does — rw::needsValueUses leaves --safe-delete out). It never moves the count.
-inline bool safeDeleteUsesFloor( const rw::IngestResult& ing, std::span<const rw::NodeId> defs, bool valueUsesCaptured )
+// count-floor: uses= is a floor when a definition is read/named rather than called. --safe-delete reads the rich ingest since
+// CU-2 (rw::needsValueUses), so uses= counts reads, but the read scan still misses type mentions (`using gemm_t =
+// ns::MicroGemm<…>;` on vLLM): a read/named kind keeps the floor it had on the lean ingest, so a class with no read found is
+// risk="unmodelled", never none-found. It never moves the count.
+inline bool safeDeleteUsesFloor( const rw::IngestResult& ing, std::span<const rw::NodeId> defs )
 {
     for( const rw::NodeId def : defs )
     {
-        const rw::Symbol& ds = ing.symbols[def];
-        if( rw::useFormOf( ds ) == rw::UseForm::NotCalls && !( valueUsesCaptured && rw::langFacts( ds.lang ).valueUsesArmed ) )
+        if( rw::useFormOf( ing.symbols[def] ) == rw::UseForm::NotCalls )
         {
             return true;
         }
@@ -2071,7 +2072,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // language (the lean family never does — rw::needsValueUses leaves this verb out). Neither moves a count.
     const std::vector<std::vector<NodeId>> sdFloorSets{ defs };
     const CallerFloor sdFloor   = callerFloors( ing, g, sdFloorSets, &sdVri ).front();
-    const bool        usesFloor = safeDeleteUsesFloor( ing, defs, d.valueUses );
+    const bool        usesFloor = safeDeleteUsesFloor( ing, defs );
     ENSURES( !usesFloor || sdFloor.isFloor );   // a NotCalls definition always floors callers= too (callerFloors' first rule)
 
     const bool  anyEvidence = !callerIds.empty() || sdUseCount > 0 || !sdValueRefs.rows.empty();   // a decorator row is not a use site, still evidence
