@@ -355,6 +355,18 @@ else
           eval '[ "$nb" = "1" ] && lacks name_bound_unread "$TMP/m3"'
     chmod 644 "$U/load_scan.cpp"
 fi
+# M2) a host file the scan finds the name in but cannot classify: a NUL byte makes it binary to the string tier, so its load is
+#     neither counted nor ruled out. Written here, in $TMP (no file with a NUL byte in the tree); a cold run, so root sees it too.
+N="$TMP/nul-m2"; mkdir -p "$N"
+printf '__global__ void nulKernel(float *out)\n{\n    out[0] = 1.0f;\n}\n' >"$N/kernels.cu"
+printf '#include <cuda.h>\n\nvoid loadNul(CUmodule mod)\n{\n    CUfunction fn;\n    cuModuleGetFunction(&fn, mod, "nulKernel");\n}\n\0\n' >"$N/host.cpp"
+"$BIN" "$N" --no-cache --grep=nulKernel 2>/dev/null >"$TMP/m4"
+m2seen="$( grep -c 'host.cpp' "$TMP/m4" )"
+check "M2: premise — the literal grep finds the quoted name in host.cpp ($m2seen)" "M2: premise — host.cpp not indexed or no hit: the arm saw nothing" [ "${m2seen:-0}" -ge 1 ]
+"$BIN" "$N" --no-cache --safe-delete=nulKernel 2>/dev/null >"$TMP/m5"
+risk="$( attr safe-delete risk <"$TMP/m5" )"; nbu="$( attr safe-delete name_bound_unread <"$TMP/m5" )"
+check "M2: --safe-delete=nulKernel risk=$risk name_bound_unread=$nbu (an unclassified host is no none-found)" \
+      "M2: --safe-delete=nulKernel risk=${risk:-?} name_bound_unread=${nbu:-absent}, want unmodelled 1" eval '[ "$risk" = "unmodelled" ] && [ "$nbu" = "1" ]'
 
 # ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
 for s in blurKernel addKernel; do
