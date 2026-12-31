@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tanglelangcheck.sh — the tangle kind per language: its gate state (tanglelang.h TangleLang::gate; quality.h appendTangleRows)
+# tanglelangcheck.sh — the tangle kind per language: its gate state (tanglelang.h TangleLang::gate; qdkind_tangle.h tangle_kind::judge)
 # and what the walk reads there (tanglelang.h kTangleLangs), as a precision / recall matrix.
 #
 # Owner 12-15: the 12-15 tangle coverage audit measured flat switch / if-chain dispatch and independent loop pockets rating over the

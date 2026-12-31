@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tanglecapcheck.sh — TANGLE-RULE gate: the R-D false-positive rule on the QD-TANGLE score, and the same-rule baseline it needs
-# (tmp/orch-1124/tangle-fp/RESULT.md; model.h tangleScore10, ingest_metrics.h tangleBlocks_*, quality.h appendTangleRows).
+# (tmp/orch-1124/tangle-fp/RESULT.md; model.h tangleScore10, ingest_metrics.h tangleBlocks_*, qdkind_tangle.h tangle_kind::judge).
 #
 #   S' = min( S, worst top-level block's S + 2 per cross local ), and test code never gets a tangle row (F5).
 #

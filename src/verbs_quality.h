@@ -1863,31 +1863,6 @@ inline constexpr const char* kQdFailureDefaultLegend =
     "every language: a caller reads the failure as \"none\". A comment on the handler or the value_or line, a log call, or an "
     "if that tests the read first refuses it. ";
 
-// QD-TANGLE — emitted only when a tangle row is in the document.
-inline constexpr const char* kQdTangleLegend =
-    "a tangle row GATES when the function is new, crossed the bar or its score grew while over it (not a moved body, not test "
-    "code); a row an input rose on while the score did not grow is sev=\"minor\". was= and now= are the score S = T x log2(loc/50), "
-    "T = nesting levels past 3 + deep%/5 + steering locals per 100 lines (deep%: the share of lines inside regions at nesting 4+, "
-    "short arms of a flat switch or else-if chain of 4+ arms left out); bar= 6. Length only AMPLIFIES: a function of 50 lines or "
-    "fewer, a long flat body and an orchestrator of named steps all score 0. A row means the change made it so: the function is "
-    "new, crossed the bar, its score grew against the baseline while over the bar (the ratchet: a tenth counts), or an input rose "
-    "(nesting +1, deep lines +5, a new steering local); why= names the inputs that changed, fix= the "
-    "shape the rise calls for with its lines, locals= the steering locals: a primitive local written again after its "
-    "declaration and read by a branch condition 10 or more statements after that write. "
-    "In Swift, Kotlin, Dart, PHP, Ruby, Bash, GDScript, Elixir, Clojure, Lua and Zig a tangle row that would gate is sev=\"minor\" "
-    "instead and never exits 2 (why= ends \"minor: tangle does not gate for lang=... yet\"): there a flat switch or else-if "
-    "dispatch and independent top-level loops can still rate over the bar. ";
-
-// D4 — present when the ratchet read its reference point (ratchet_ref= on the root). A ratchet= facet needs that read, so this one
-// sentence defines both.
-inline constexpr const char* kQdRatchetLegend =
-    "ratchet_ref= is the reference point the tangle rows' history read, the last tag reachable from HEAD: each tangle row on a function "
-    "that existed at the baseline is compared with its BEST since that tag (the lowest of each input and of the score over every first-parent "
-    "version since it, or since the function's creation); ratchet_judged= counts those that had history, ratchet_unread= versions "
-    "that could not be measured, ratchet_cut=\"1\" that only the 512 newest versions were read. ratchet=\"TAG\" on a tangle row: "
-    "the score is above its best since TAG and an input rose over its minimum by the rise rule, so a function that crept up across "
-    "changes says so; why= then adds \"best since TAG: ...\". A facet only: it makes no row and changes no severity. ";
-
 // QD-CREDIT-ROW — present when the document carries an <improved> section.
 inline constexpr const char* kQdImprovedLegend =
     "improved lists what this change made BETTER; it is never a row, never counted in regressions= and never gating. Each i is a "
@@ -2211,7 +2186,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::superlinear_kind::kName; },                      rw::quality::superlinear_kind::kLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::tangle_kind::kName; },     rw::quality::tangle_kind::kLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::coupling_kind::kName; },    rw::quality::coupling_kind::kLegend },
 };
 
@@ -2350,7 +2325,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.ratchetRead )
     {
-        rw::emitRaw( out, kQdRatchetLegend );   // D4 — ratchet_ref= and the ratchet= facet it can put on a tangle row
+        rw::emitRaw( out, rw::quality::tangle_kind::kRatchetLegend );   // D4 — ratchet_ref= and the ratchet= facet it can put on a tangle row
     }
     if( p.anyImproved )
     {
@@ -2836,7 +2811,7 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
                                                                                { return r.ceiling != 0 && quality::rowGates( r ); } ) );
     // a new-symbol tangle row gates under rule (b) (QD-LESSONS-2); was=/now= read as every surface prints them (a tangle score's tenths)
     const std::size_t newTangleGating = static_cast<std::size_t>( std::count_if( regs.begin(), regs.end(), []( const quality::Regression& r )
-                                                                                 { return r.isNewSymbol && r.kind == "tangle" && quality::rowGates( r ); } ) );
+                                                                                 { return r.isNewSymbol && r.kind == quality::tangle_kind::kName && quality::rowGates( r ); } ) );
     const std::string was = quality::rowValueText( *first, first->was ), now = quality::rowValueText( *first, first->now );
     if( ceilingGating != 0 )
     {
