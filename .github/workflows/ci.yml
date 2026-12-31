@@ -1231,7 +1231,39 @@ jobs:
     needs: [plan, style, release, fallback-emitter, rhel, asan, windows, windows-package, xplat-diff, qd-range]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      actions: read   # the runner-loss step below lists this run's jobs; read-only, and nothing in this job writes
     steps:
+      # CI-FAST (C): a job whose runner is LOST (the VM dies or stops answering) ends as `failure` with no failed step and,
+      # often, no log, so its needs result here is just "failure" and a reader has to open the run to tell a lost runner
+      # from a red gate. The lost job itself cannot report this: its own steps stop with the runner, and an `if: always()`
+      # step at its end never runs on a machine that is gone. So the check lives here, in the one job that runs after
+      # every gating job: it lists this run's jobs (latest attempt of each) and names every one that concluded failure with
+      # no step concluded failure, with the step it was on (on 12-28 run 52291962956 and 12-31 run 52989162015 a lost shard
+      # ended `failure` with its gate-suite step still `in_progress` and every later step `pending`). A step cut by its own
+      # timeout-minutes is reported by GitHub as a failed step, so it should not be named; if one ever is, the step state
+      # printed says so. ADVISORY ONLY: continue-on-error, and every API error is a warning; the verdict
+      # is still the next step's alone. Re-run such a job (Re-run failed jobs); it is not evidence about the code.
+      - name: Name any job that failed with no failed step (a lost runner; never changes this verdict)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest&per_page=100
+        run: |
+          if ! out="$( gh api "$JOBS" --paginate --jq '.jobs[]
+                 | select(.conclusion == "failure" and ([.steps[]? | select(.conclusion == "failure")] | length) == 0)
+                 | "\(.name) (step left running: \(([.steps[]? | select(.status == "in_progress")] | first) // ([.steps[]? | select(.status == "completed")] | last) | if . == null then "none recorded" else "\(.name)=\(.conclusion // .status)" end))"' )"; then
+            echo "::warning::could not list this run's jobs; the runner-loss check did not run"
+            exit 0
+          fi
+          if [ -z "$out" ]; then
+            echo "runner-loss check: no job failed without a failed step"
+            exit 0
+          fi
+          while IFS= read -r job; do
+            echo "::error::runner lost? ${job} concluded failure with no failed step: re-run it, it says nothing about the code"
+          done <<<"$out"
+
       - name: Fail if any needed job failed or was cancelled
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
