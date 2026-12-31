@@ -1174,6 +1174,12 @@ struct ResolveWorker : ResolveRefs
         {
             const std::string_view owner = ownerIsClass( c );
             ladderCaller( f );
+            if( owner.empty() && swiftExtensionMember( c ) )
+            {
+                // a member of a type the tree does not define (`extension UIView { func m() }`) is no free function: a bare call
+                // reaches it from that type's own members and extensions, or a subclass's (audit S1)
+                return recvEv.inCone( f.callerCls, ing.symbols[ c ].scope );
+            }
             if( owner.empty() )
             {
                 // a free / top-level function (CPP-BASE-BY-NAME: unless a member hides it — then only a member of a class the owner table could not name)
