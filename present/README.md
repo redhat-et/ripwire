@@ -1,6 +1,6 @@
 # present/ — the showcase deck
 
-`ripwire-showcase.pptx` (and its PDF render) is the tool in 45 slides: what it is as of 0.7.3, the verb
+`ripwire-showcase.pptx` (and its PDF render) is the tool in 48 slides: what it is as of 0.7.3, the verb
 surface, the measured numbers, and the honesty contract, then an appendix of earlier results — for anyone who wants the pitch before
 the README.
 

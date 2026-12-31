@@ -17,7 +17,8 @@
 // the 0.7.0 comparison table (which replaces the "coming in 0.7.0" slide); it drops "since 0.6.10, on main" (released in 0.7.0) and
 // "0.6.2 to 0.6.5" (oldest window; its contributors move to the community slide). Round 2 of that refresh presents the tool as of 0.7.3:
 // a speed and memory slide (0.7.1), three quality-delta slides read from the source, a release timeline, and dated titles
-// on older measurements; release-history and superseded slides move to an "Earlier results" appendix: 45 slides in all.
+// on older measurements; release-history and superseded slides move to an "Earlier results" appendix. The 2026-12-31 addition puts
+// three complexity slides after the quality panel (cx / ccx / tangle side by side, long vs tangled, the case only tangle sees): 48 slides in all.
 // Machine-specific memory figures are PERCENT changes only: absolute megabytes are published only from the 0.7.0 run. A double-braced MEASURE placeholder is a figure that moves with the tree and
 // is re-measured on the merged binary before the deck is rendered; the deck is never rendered with one left in it.
 const pptxgen = require("pptxgenjs");
@@ -718,6 +719,203 @@ function storyCards(s, { kick, head, stories, footText }){
     { text: "  is what the strict preset counts — the verb says so itself, families=\"6\" enabled_n=\"4\". Two families did not clear the stability ladder.", options: { color: MUTED, fontSize: 11 } },
   ], { x: 6.97, y: 6.0, w: 5.4, h: 0.65, fontFace: SANS, valign: "middle", margin: 0 });
   foot(s, "--quality-panel[=strict|default|lenient] ranks code as it is; --quality-delta (16 kinds) asks what MY change made worse");
+}
+
+/* ── S11d · three complexity measures ───────────────────────────────────── */
+{
+  // Every number on this slide and the next two is ripwire's own --metrics output (cx= ccx= tangle= nest= loc= steer= locals=)
+  // on the tree named in the notes; the illustrative row is labelled as one on the slide. A value over its bar is amber.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// three complexity measures, three different questions", CYAN);
+  title(s, "Cyclomatic, cognitive, tangle: each sees what the others miss", { size: 28 });
+  const defs = [
+    ["cyclomatic  cx", "How many paths?", "+1 per branch. Nesting is ignored, so a flat 90-case switch scores like 90 nested ifs.", "bar: over 10 (McCabe)"],
+    ["cognitive  ccx", "How hard is it to follow?", "+1 per break in the flow, plus 1 per level of nesting it sits at. A switch counts once.", "bar: over 15 (SonarSource)"],
+    ["tangle", "How much must you carry, and how far?", "(nesting past 3 + deep-line %/5 + steering locals per 100 lines) × log2(lines / 50).", "bar: 6 or more"],
+  ];
+  const GAP = 0.14, dw = (W - 2*MX - 2*GAP) / 3;
+  defs.forEach(([n, q, how, bar], i) => {
+    const x = MX + i * (dw + GAP);
+    card(s, x, 1.6, dw, 1.22, i === 2 ? CARD2 : CARD);
+    s.addText(n,   { x: x+0.18, y: 1.66, w: dw-0.36, h: 0.28, fontFace: MONO, fontSize: 12.5, bold: true, color: i === 2 ? AMBER : CYAN, margin: 0 });
+    s.addText(q,   { x: x+0.18, y: 1.94, w: dw-0.36, h: 0.26, fontFace: SANS, fontSize: 11.5, bold: true, color: TEXT, margin: 0 });
+    s.addText(how, { x: x+0.18, y: 2.2,  w: dw-0.36, h: 0.4,  fontFace: SANS, fontSize: 9.5, color: MUTED, valign: "top", margin: 0 });
+    s.addText(bar, { x: x+0.18, y: 2.56, w: dw-0.36, h: 0.22, fontFace: MONO, fontSize: 9, color: MUTED, margin: 0 });
+  });
+  const num = (v, bar) => ({ t: String(v), w: 0.72, mono: true, size: 13, bold: v > bar, align: "center", color: v > bar ? AMBER : MUTED });
+  const fn  = (name, where) => [
+    { text: name + "\n", options: { color: CYAN, bold: true, fontSize: 10.5, fontFace: MONO } },
+    { text: where, options: { color: MUTED, fontSize: 8.5, fontFace: SANS } },
+  ];
+  const hy = 2.96;
+  const heads = [["function", 3.45, "left"], ["shape", 3.1, "left"], ["cx", 0.72, "center"], ["ccx", 0.72, "center"], ["tangle", 0.72, "center"], ["which one fires", 2.5, "left"]];
+  let hx = MX + 0.18;
+  for (const [t, w, align] of heads){
+    s.addText(t, { x: hx, y: hy, w, h: 0.24, fontFace: MONO, fontSize: 9.5, color: MUTED, align, margin: 0 });
+    hx += w + 0.12;
+  }
+  const rows = [
+    [fn("PhysicalOperatorToString", "duckdb · common/enums/physical_operator_type.cpp"), "a 185-line flat switch: one case per operator name", 91, 1, 0, "only cx: a lookup table, not a risk", MUTED],
+    [fn("FileSetStore::forEach", "ripwire · src/infra/fileSetStore.h"), "a 44-line bit-set walk, loops nested 5 deep", 10, 28, 0, "only ccx: deep, but one screen long", MUTED],
+    [fn("rw::ingest", "ripwire · src/ingest.cpp"), "a 348-line pipeline of named steps, nesting 3", 37, 50, 0, "cx and ccx rank this one worse…", MUTED],
+    [fn("FilterCombiner::GenerateFilters", "duckdb · optimizer/filter_combiner.cpp"), "103 lines, loops 4 deep, bounds and flags carried out of the inner loop", 25, 44, 9.4, "…tangle ranks this one first", TEXT],
+    [fn("renderReport  (illustrative)", "written for this slide, measured by the same binary"), "113 lines, nesting 2, 7 int/bool flags set early and read 19-91 lines later", 10, 10, 7.3, "only tangle: the flags no branch count sees", AMBER],
+  ];
+  let y = 3.24;
+  for (const [f, shape, cx, ccx, tg, verdict, vc] of rows){
+    row(s, y, 0.62, [
+      { t: f, w: 3.45 },
+      { t: shape, w: 3.1, size: 10, color: TEXT },
+      num(cx, 10), num(ccx, 15), num(tg, 5.99),
+      { t: verdict, w: 2.5, size: 10, color: vc, italic: vc === MUTED },
+    ]);
+    y += 0.68;
+  }
+  foot(s, "ripwire --metrics prints cx= ccx= tangle= on every function row; --quality-delta gates a new function at tangle 6 or more");
+  notes(s, [
+    "SOURCES — every figure is ripwire --metrics output: cx= (cyclomatic), ccx= (cognitive), tangle=, nest=, loc=, steer=, locals= on the function's <s> row.",
+    "- Binary: ripwire built from main 745bcf133 (2026-12-28; no change to the C/C++ metric walk between it and main cff13912c). Command: ripwire --no-cache --metrics --top-k=1000000 <root>.",
+    "- ripwire rows: the ripwire tree at main cff13912c (2026-12-31), root = the repository.",
+    "- duckdb rows: github.com/duckdb/duckdb at 84c19397 (2026-12-15), root = its src/ directory.",
+    "ROW BY ROW (cx / ccx / tangle; nest; loc)",
+    "- duckdb PhysicalOperatorToString: 91 / 1 / 0; nest 1; 185 lines. A switch over PhysicalOperatorType returning one string per case.",
+    "- ripwire FileSetStore::forEach: 10 / 28 / 0; nest 5; 44 lines. Tangle is 0 at 50 lines or fewer by construction: no length to amplify.",
+    "- ripwire rw::ingest: 37 / 50 / 0; nest 3; 348 lines; 67 callees. Crawl, cache load, parse pool, then dedup / assignFields / assignSymbols / emitReferences / emitBindings in order.",
+    "- duckdb FilterCombiner::GenerateFilters: 25 / 44 / 9.4; nest 5; 103 lines; 31 deep lines; 1 steering local. lower_index / upper_index / lower_inclusive / upper_inclusive are set inside the innermost loop and read after it.",
+    "- renderReport (illustrative, labelled on the slide): 10 / 10 / 7.3; nest 2; 113 lines; steer 7; locals 7. Source in the notes of the slide after next.",
+    "BARS — cx: McCabe's 10 (ripwire gates no cx bar). ccx: 15, ripwire's kCcxBar in src/quality.h, the SonarSource default. tangle: 6, kTangleBar10 in src/model.h.",
+    "TANGLE FORMULA — src/model.h, the QD-TANGLE SCORE comment: T = max(0, nest - 3) + 20 * deep / loc + 100 * steer / loc; S = T * max(0, log2(loc / 50)); capped at the worst top-level block's score + 2 per local that crosses blocks. A steering local is a local of a primitive written type (bool/int/size_t/char…; never auto, never const), written again after its declaration and read in a branch condition 10 or more statements after its last write.",
+    "WHAT IS NOT CLAIMED: no real function in either tree is tangle 6+ while under both other bars — every tangle-6 function measured there has ccx 32 or more. The pure case is shown with a labelled illustrative function for that reason; on real code tangle's job is the ranking (rows 3 and 4).",
+  ]);
+}
+
+/* ── S11e · long is not the problem ─────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// length amplifies tangle; it never stands alone", AMBER);
+  title(s, "Long is not the problem. Long and tangled is.", { size: 32 });
+  const CW = (W - 2*MX - 0.2) / 2;
+  const sides = [
+    { x: MX, color: GREEN, tag: "duckdb · storage/single_file_block_manager.cpp", name: "SingleFileBlockManager::CreateNewDatabase",
+      line: "111 lines that read top to bottom: open the file, set the storage version, build the header, derive the key, write header 1, write header 2, sync.",
+      stats: [["111", "lines"], ["10", "cx"], ["11", "ccx"], ["2", "nest"], ["0", "steering"], ["0", "tangle"]],
+      code: [
+        "handle = DatabaseHandle::Open(context, db, path, ...);",
+        "options.version_number = GetVersionNumber();",
+        "MainHeader main_header = ConstructMainHeader(...);",
+        "if (encryption_enabled) { ... }",
+        "StoreDBIdentifier(main_header, options.db_identifier);",
+        "ChecksumAndWrite(context, header_buffer, 0, true);",
+        "...  header 1, then header 2: ChecksumAndWrite(...) x2",
+        "handle->Sync();",
+      ],
+      why: "Each step is local: you can read one without holding the others. encryption_enabled is tested five times, but it is set once and never rewritten, so it steers nothing." },
+    { x: MX + CW + 0.2, color: RED, tag: "ripwire · src/resolveworker.h — our own worst", name: "ResolveWorker::resolveRange",
+      line: "2,035 lines resolving each call to its definition. One loop body carries the decision in a few dozen bool and size_t flags.",
+      stats: [["2,035", "lines"], ["756", "cx"], ["1,268", "ccx"], ["8", "nest"], ["27", "steering"], ["56.1", "tangle"]],
+      code: [
+        "bool scipPinned = false;",
+        "bool bindingPinned  = false;",
+        "bool bindingLowConf = false;",
+        "bool narrowed = false;       bool macroBound = false;",
+        "bool importPinned = false;   bool ifaceImpl  = false;",
+        "bool nameOnly = rustPathHedge;",
+        "std::size_t keepCount = 0;   std::size_t bestShare = 0;",
+        "...  each written in one rule, tested 10+ statements later",
+      ],
+      why: "173 locals, 27 of them steering: written in one place and tested in a branch far away. The names are good; the count and the distance are what you have to hold in your head." },
+  ];
+  for (const sd of sides){
+    card(s, sd.x, 1.62, CW, 5.22);
+    s.addShape("rect", { x: sd.x, y: 1.62, w: 0.07, h: 5.22, fill: { color: sd.color }, line: { color: sd.color, width: 0 } });
+    s.addText(sd.tag,  { x: sd.x+0.25, y: 1.72, w: CW-0.4, h: 0.24, fontFace: MONO, fontSize: 9, color: MUTED, margin: 0 });
+    s.addText(sd.name, { x: sd.x+0.25, y: 1.96, w: CW-0.4, h: 0.32, fontFace: MONO, fontSize: 13.5, bold: true, color: sd.color, margin: 0 });
+    s.addText(sd.line, { x: sd.x+0.25, y: 2.3,  w: CW-0.4, h: 0.5,  fontFace: SANS, fontSize: 10.5, color: TEXT, valign: "top", margin: 0 });
+    const sw = (CW - 0.5) / sd.stats.length;
+    sd.stats.forEach(([big, lab], i) => {
+      const last = i === sd.stats.length - 1;
+      s.addText(big, { x: sd.x+0.25+i*sw, y: 2.86, w: sw, h: 0.42, fontFace: SANS, fontSize: last ? 22 : 17, bold: true, color: last ? sd.color : TEXT, align: "center", valign: "bottom", margin: 0 });
+      s.addText(lab, { x: sd.x+0.25+i*sw, y: 3.28, w: sw, h: 0.22, fontFace: MONO, fontSize: 9, color: MUTED, align: "center", margin: 0 });
+    });
+    card(s, sd.x+0.25, 3.62, CW-0.5, 2.02, BG);
+    s.addText(sd.code.join("\n"), { x: sd.x+0.38, y: 3.74, w: CW-0.76, h: 1.82, fontFace: MONO, fontSize: 9.5, color: TEXT, valign: "top", margin: 0, lineSpacingMultiple: 1.3 });
+    s.addText(sd.why, { x: sd.x+0.25, y: 5.74, w: CW-0.4, h: 1.0, fontFace: SANS, fontSize: 10.5, color: MUTED, valign: "top", margin: 0 });
+  }
+  foot(s, "both sides are long, and only one is a problem · tangle = T × log2(lines / 50): length multiplies the tangle, and zero tangle stays zero");
+  notes(s, [
+    "SOURCES — ripwire --metrics rows (same binary and command as the previous slide's notes).",
+    "- duckdb 84c19397, root src/: SingleFileBlockManager::CreateNewDatabase cx=10 ccx=11 nest=2 loc=111 locals=6 out=33, no steer=, no tangle= (0). The code lines on the card are abridged from its body; '...' marks the cuts. encryption_enabled: one auto declaration, then five if conditions read it.",
+    "- ripwire main cff13912c (2026-12-31): ResolveWorker::resolveRange cx=756 ccx=1268 nest=8 loc=2035 locals=173 steer=27 deep=558 tangle=56.1 tangle_raw=63.2 (the block cap lowered it). The highest tangle of any function in ripwire's src/. The declarations on the card are copied from its body, several per line, in source order.",
+    "- encryption_enabled: declared with auto from options and never assigned again, so it is not a steering local (a steering local is written again after its declaration).",
+    "WHY THIS PAIR: the motivating case for tangle is the right-hand shape, a 1000-line function with about 50 weakly named primitive locals. Length alone is not what hurts; length times tangle is. tangle encodes exactly that: S = T × log2(loc / 50), so a long body of named steps (T = 0) scores 0 at any length, and a short nested helper (loc ≤ 50) scores 0 at any depth.",
+    "README.md, the nest= section, keeps the same distinction in its own table: humps= / deep= separate a long blocked-sequential body from a tangle that holds depth for hundreds of lines.",
+  ]);
+}
+
+/* ── S11f · the case only tangle sees ───────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// the flags no branch count sees, and the fix it names", AMBER);
+  title(s, "cx 10, ccx 10, and still a trap: --quality-delta gates it", { size: 30 });
+  const LW = 5.55;
+  card(s, MX, 1.62, LW, 5.22, BG);
+  s.addText("ILLUSTRATIVE: written for this slide, not taken from any project", { x: MX+0.2, y: 1.7, w: LW-0.4, h: 0.24, fontFace: MONO, fontSize: 8.5, color: AMBER, margin: 0 });
+  const code = [
+    [" 9", "void renderReport( const std::vector<Row>& rows, int mode )", TEXT],
+    ["11", "    bool f = false;  bool g = false;  bool e = true;", AMBER],
+    ["14", "    bool h = false;  bool k = false;  int n = 0;  int d = 0;", AMBER],
+    ["19", "    for( const Row& r : rows )", TEXT],
+    ["21", "    {   n += r.size;  if( r.kind == 1 ) f = true;", TEXT],
+    ["23", "        e = false;  }", TEXT],
+    ["25", "    d = mode;  g = mode == 1;  h = mode > 2;", TEXT],
+    ["28", "    k = rows.size() > 50;", AMBER],
+    ["", "    ...  11 unrelated statements  ...", MUTED],
+    ["41", "    if( f ) emit( \"f\" );", AMBER],
+    ["", "    ...  11 more, if( n == 0 ), 11 more, if( g )  ...", MUTED],
+    ["", "    ...  if( e ),  if( d == 3 ),  if( h ), 11 apart  ...", MUTED],
+    ["", "    ...  11 more  ...", MUTED],
+    ["119", "    if( k ) emit( \"k\" );", AMBER],
+  ];
+  // one text box per line: LibreOffice ignores line spacing on a run array, so the rows are placed explicitly
+  code.forEach(([ln, t, c], i) => {
+    s.addText(ln.padStart(3) + "  " + t, { x: MX+0.2, y: 2.04 + i * 0.255, w: LW-0.4, h: 0.25, fontFace: MONO, fontSize: 9.5, color: c, valign: "middle", margin: 0 });
+  });
+  s.addText("Seven flags are set at the top and tested one by one down a 113-line body. Every branch is shallow, so cx and ccx see a simple function. The reader has to carry all seven values to line 119.",
+    { x: MX+0.2, y: 5.82, w: LW-0.4, h: 0.95, fontFace: SANS, fontSize: 10.5, color: MUTED, valign: "top", margin: 0 });
+
+  const RX = MX + LW + 0.2, RW = W - MX - RX;
+  card(s, RX, 1.62, RW, 1.08);
+  [["cx", "10", MUTED], ["ccx", "10", MUTED], ["nest", "2", MUTED], ["steering", "7", AMBER], ["tangle", "7.3", AMBER]].forEach(([lab, big, c], i) => {
+    const sw = (RW - 0.3) / 5;
+    s.addText(big, { x: RX+0.15+i*sw, y: 1.68, w: sw, h: 0.56, fontFace: SANS, fontSize: 24, bold: true, color: c, align: "center", valign: "bottom", margin: 0 });
+    s.addText(lab, { x: RX+0.15+i*sw, y: 2.26, w: sw, h: 0.3, fontFace: MONO, fontSize: 10, color: MUTED, align: "center", margin: 0 });
+  });
+  card(s, RX, 2.86, RW, 2.2, CARD2);
+  s.addText("$ ripwire --quality-delta        exit 2", { x: RX+0.22, y: 2.96, w: RW-0.44, h: 0.28, fontFace: MONO, fontSize: 10.5, bold: true, color: CYAN, margin: 0 });
+  s.addText([
+    { text: "gating: 1 gating finding(s), 1 of them a tangled new function (tangle 6.0 or more)\n\n", options: { color: TEXT } },
+    { text: "<r kind=\"tangle\" sym=\"renderReport\" was=\"0.0\" now=\"7.3\" bar=\"6\"\n", options: { color: TEXT } },
+    { text: "   why=\"nest 2, steer 7, cross 7, 113 lines\"\n", options: { color: AMBER } },
+    { text: "   fix=\"split the step that sets k (L28) from the branch\n        that reads it (L119), or pass k to a named step\"\n", options: { color: GREEN } },
+    { text: "   locals=\"f,n,g,e,d,h,+1\"/>", options: { color: MUTED } },
+  ], { x: RX+0.22, y: 3.3, w: RW-0.44, h: 1.7, fontFace: MONO, fontSize: 9.5, valign: "top", margin: 0 });
+  card(s, RX, 5.22, RW, 1.62);
+  s.addText([
+    { text: "cx and ccx count the branches; neither sees the data flowing between them. ", options: { color: TEXT, bold: true } },
+    { text: "tangle counts the primitive locals that carry a decision from one block to a branch far away, and its fix names the write line and the read line.", options: { color: MUTED } },
+  ], { x: RX+0.22, y: 5.32, w: RW-0.44, h: 1.42, fontFace: SANS, fontSize: 12, valign: "middle", margin: 0 });
+  foot(s, "--quality-delta: exit 2 on a new function at tangle 6 or more · --metrics: tangle= and steer= on every row");
+  notes(s, [
+    "SOURCE — the function is ILLUSTRATIVE, written for this deck; the slide says so. It is the smallest shape where tangle fires and cx and ccx do not, because no real function measured for the previous slides is tangle 6+ while under both other bars.",
+    "- Measured with ripwire built from main 745bcf133 (2026-12-28; no change to the C/C++ metric walk between it and main cff13912c): --metrics row cx=10 ccx=10 loc=113 nest=2 steer=7 tangle=7.3 locals=7.",
+    "- --quality-delta, run in a scratch git repository whose HEAD lacks the file (so the function is new): exit 2; stderr 'ripwire: --quality-delta gating: 1 gating finding(s), 1 of them a tangled new function (tangle 6.0 or more); first: tangle renderReport at src/report.cpp:9 (was=0.0 now=7.3)' — the slide drops the 'ripwire: --quality-delta ' prefix and the '; first: …' tail. The <r kind=\"tangle\"> row is quoted as printed, with line breaks added for width.",
+    "- The code panel abridges the body: lines 30-118 are 77 calls line(0) … line(76) with one if( flag ) emit( \"flag\" ) after every eleventh, testing f, n == 0, g, e, d == 3, h, k in that order. The full file is 121 lines:",
+    "  struct Row { int kind; int size; std::string name; }; void emit( const std::string& s ); void line( int i );",
+    "  void renderReport( const std::vector<Row>& rows, int mode ) { bool f = false; bool g = false; bool e = true; bool h = false; bool k = false; int n = 0; int d = 0;",
+    "  for( const Row& r : rows ) { n += r.size; if( r.kind == 1 ) f = true; e = false; } d = mode; g = mode == 1; h = mode > 2; k = rows.size() > 50;",
+    "  then, for each of the seven conditions: eleven line( i ); calls followed by if( cond ) emit( \"cond\" ); — closing brace on line 121.",
+    "- steer = 7 is every flag: each is written after its declaration and read in a branch condition 19 to 91 lines after its last write (f 22→41, n 21→54, g 26→67, e 23→80, d 25→93, h 27→106, k 28→119). cross = 7: each is written in one top-level block and read in a later one, so the block cap (worst block + 2 per crossing local) does not lower the score.",
+  ]);
 }
 
 /* ── S9 · the tripwire ──────────────────────────────────────────────────── */
@@ -1608,7 +1806,7 @@ function storyCards(s, { kick, head, stories, footText }){
   kicker(s, "// do not take any of it on trust", AMBER);
   title(s, "Every claim, and the command that re-derives it");
   const claims = [
-    ["214 long flags · 45 slides",        "bash test/deckclaimcheck.sh"],
+    ["214 long flags · 48 slides",        "bash test/deckclaimcheck.sh"],
     ["every --flag named here exists",    "bash test/deckcheck.sh"],
     ["74.7% fewer element bytes",         "bash test/showcasecapturecheck.sh"],
     ["1128 gate scripts (counts snapshot 2026-12-31)", "bash test/manifestcheck.sh"], // gatecount
