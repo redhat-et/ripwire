@@ -1142,6 +1142,7 @@ for _g in \
     raisectorcheck \
     rangecomposecheck \
     rankbycheck \
+    rankfuzzcheck \
     reachcheck \
     readabilitycheck \
     readhintcheck \
