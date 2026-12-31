@@ -115,6 +115,8 @@ BINARY_DIRECTORIES = (
                # "text" seed with a NUL is a legitimate adversarial input too. Added 2026-09-17, the round this gate's
                # header anticipated: train 1b's CI (PR #277, release ubuntu-24.04 plain gcc shard 4/4) failed arm (a)
                # naming 22 of these files, and this is the row plus the reason.
+    "test/fuzz/corpus/rank/",    # deterministic binary replay seeds for the PageRank mass correctness fuzzer (#1137);
+               # the .bin inputs intentionally contain arbitrary bytes including NUL.
 )
 
 def isBinaryPath(path):

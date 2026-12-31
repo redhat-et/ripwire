@@ -192,17 +192,22 @@ cmake_text = pathlib.Path(sys.argv[2]).read_text()
 readers = cmake_text.split('set(RIPWIRE_FUZZ_READERS', 1)[1].split(')', 1)[0].split()
 expected_readers = {'ripwire_fuzz_reader_' + name for name in readers}
 assert len(readers) >= 16, readers
+correctness = cmake_text.split('set(RIPWIRE_FUZZ_CORRECTNESS', 1)[1].split(')', 1)[0].split()
+expected_correctness = {'ripwire_fuzz_correctness_' + name for name in correctness}
+assert len(correctness) >= 1, correctness
 assert model['configurations']
 for config in model['configurations']:
     targets = [json.loads((reply / t['jsonFile']).read_text()) for t in config['targets']]
     executables = {t['name'] for t in targets if t['type'] == 'EXECUTABLE'}
-    actual = {n for n in executables if n.startswith('ripwire_fuzz_') and not n.startswith('ripwire_fuzz_reader_')}
+    actual = {n for n in executables if n.startswith('ripwire_fuzz_') and not n.startswith('ripwire_fuzz_reader_') and not n.startswith('ripwire_fuzz_correctness_')}
     assert actual == expected, (actual, expected)
     actual_readers = {n for n in executables if n.startswith('ripwire_fuzz_reader_')}
     assert actual_readers == expected_readers, (actual_readers, expected_readers)
+    actual_correctness = {n for n in executables if n.startswith('ripwire_fuzz_correctness_')}
+    assert actual_correctness == expected_correctness, (actual_correctness, expected_correctness)
 PYMODEL
     then
-        ok "grammar sweep and configured grammar and reader targets match (SystemVerilog $sv)"
+        ok "grammar sweep and configured grammar, reader, and correctness targets match (SystemVerilog $sv)"
     else
         no "grammar sweep or configured target set differs (SystemVerilog $sv)"
     fi

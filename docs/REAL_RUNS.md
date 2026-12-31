@@ -28,7 +28,7 @@ trailing `…`.
 </details>
 
 <details>
-<summary><code>--callers</code> — a call graph built on the spot, and why <code>count="7"</code> ships labelled a floor</summary>
+<summary><code>--callers</code> — a call graph built on the spot, and why <code>count="8"</code> ships labelled a floor</summary>
 
 **Ten seconds, no index server, no embeddings, no API key** — a parse and a call graph, built on the
 spot. The rows below are a real capture: the callers and their files are gate-held current
@@ -39,7 +39,7 @@ so the lines to edit come with the first answer.
 
 ```
 $ ripwire . --callers=rankGraphTeleport
-<callers of="rankGraphTeleport" defs="1" count="7" root="." hop_tested="0" hop_untested="7" counts_floor="1">
+<callers of="rankGraphTeleport" defs="1" count="8" root="." hop_tested="0" hop_untested="7" hop_tests="1" counts_floor="1">
 <s t="fn" n="getIndex" p="src/mcpindex.h:1165" sites_at="1268"/>
 <s t="fn" n="rankGraph" p="src/graph.h:7965" sites_at="7968"/>
 <s t="fn" n="anchoredLexicalRank" p="src/graph.h:8611" sites_at="8662"/>
@@ -47,6 +47,7 @@ $ ripwire . --callers=rankGraphTeleport
 <s t="fn" n="churnDecayRanking" p="src/main.cpp:1383" sites_at="1397"/>
 <s t="fn" n="churnRankedGraph" p="src/main.cpp:1422" sites_at="1436 1437 1451"/>
 <s t="fn" n="runDefaultMap" p="src/main.cpp:1632" sites_at="1752"/>
+<s t="fn" n="checkGraph" p="test/fuzz/fuzz_rank.cpp:509" test="1" sites_at="581"/>
 </callers>
 ```
 
@@ -54,7 +55,7 @@ $ ripwire . --callers=rankGraphTeleport
 dispatch contributes no edge (a call through a function pointer or callback is an edge only when
 ONE function is bound to that variable in scope and the variable never escapes — its address taken
 or reference-bound — and a macro-generated call site — tagged
-`role="macro"` — only when its function-like `#define` is indexed): `count="7"` is a **floor**,
+`role="macro"` — only when its function-like `#define` is indexed): `count="8"` is a **floor**,
 and the element says so before you read a single row.
 
 </details>

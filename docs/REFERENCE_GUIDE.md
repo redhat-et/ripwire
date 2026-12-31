@@ -400,7 +400,7 @@ ripwire . --callers=rankGraphTeleport
 The leading legend comment is elided here; the line numbers are a capture and move as files grow:
 
 ```xml
-<callers of="rankGraphTeleport" defs="1" count="7" root="." hop_tested="0" hop_untested="7" graph_ambiguous="7827" graph_unresolved="4865" graph_unindexed="218" counts_floor="1" next="--uses=rankGraphTeleport">
+<callers of="rankGraphTeleport" defs="1" count="8" root="." hop_tested="0" hop_untested="7" hop_tests="1" graph_ambiguous="7827" graph_unresolved="4865" graph_unindexed="218" counts_floor="1" next="--uses=rankGraphTeleport">
 <s t="fn" n="getIndex" p="src/mcpindex.h:1165" sites_at="1268"/>
 <s t="fn" n="rankGraph" p="src/graph.h:7965" sites_at="7968"/>
 <s t="fn" n="anchoredLexicalRank" p="src/graph.h:8611" sites_at="8662"/>
@@ -408,6 +408,7 @@ The leading legend comment is elided here; the line numbers are a capture and mo
 <s t="fn" n="churnDecayRanking" p="src/main.cpp:1383" sites_at="1397"/>
 <s t="fn" n="churnRankedGraph" p="src/main.cpp:1422" sites_at="1436 1437 1451"/>
 <s t="fn" n="runDefaultMap" p="src/main.cpp:1632" sites_at="1752"/>
+<s t="fn" n="checkGraph" p="test/fuzz/fuzz_rank.cpp:509" test="1" sites_at="581"/>
 </callers>
 ```
 
