@@ -2983,7 +2983,7 @@ struct ResolveWorker : ResolveRefs
                 keepRustTraitImplementors( chaCones, ing, r, cand, memberRule3 );
             }
             const bool alreadyPinned = scipPinned || canonical || narrowed || rule3QualifiedHedge;
-            if( !keepRustQualifiedCandidates( ing, chaCones, r, alreadyPinned, cand ) && bindingTier.empty() )
+            if( !keepRustQualifiedCandidates( recvEv.types, chaCones, r, alreadyPinned, cand ) && bindingTier.empty() )
             {
                 disposition = CallDisposition::QualifiedExternal;                   // qualified-external → no edge
                 // CALLEE-GAP: a path the layout cannot place outside the tree (an in-tree module or package whose `pub use` re-export

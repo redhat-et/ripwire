@@ -298,6 +298,7 @@ struct CallResultTypes
     };
     static constexpr std::uint32_t                        kNoCrate = 0xFFFFFFFFu;
     mutable RustLayout                                    rust;
+    mutable std::optional<RustCrateRoots>                 ownManifestRoots;   // RUST-PATH-KEYWORD: rustManifestRoots' private copy when the run built none
     mutable std::string                                   nameKey;    // classesNamed's lookup buffer
     mutable std::string                                   aliasKey;   // importPathOf's / the TS pin lookup's
     mutable std::vector<std::string_view>                 usingPath;  // forEachCppUsing's per-row namespace path
@@ -1839,6 +1840,293 @@ struct CallResultTypes
         std::string         targetModule;
         rustModuleAt( tf, ing.symbols[ target ].sigStartByte, targetModule );
         return tf < rust.crateOf.size() && rust.crateOf[ tf ] == crate && targetModule == module;
+    }
+    // RUST-PATH-KEYWORD: the module a keyword-rooted call names, read once per call site (the guard asks once per candidate): `crate`
+    // the layout's crate index (byLayout) or the manifest's crate-root directory index; named=false when the path names no module.
+    struct KeywordPathSite
+    {
+        const Reference* ref       = nullptr;
+        std::uint32_t    fileId    = kNoFile;
+        std::uint32_t    startByte = 0;
+        bool             named     = false;
+        bool             byLayout  = false;
+        std::uint32_t    crate     = kNoFile;
+        std::string      module;
+    };
+    mutable KeywordPathSite keywordSite;
+    // RUST-PATH-KEYWORD: does a Rust call whose written path starts at a module keyword — `crate::f()`, `self::f()`, `super::f()`,
+    // `super::super::f()`, `crate::a::f()` — name the module holding `target` as one of its FREE items (a top-level item, or a member of
+    // the inline `mod` that module is), in the caller's own crate? Read against the module layout (rustModuleOf); for a caller the layout
+    // gives no crate — it knows a crate only by a lib.rs / main.rs, so a `[lib] path = "src/x.rs"` crate has none — against the
+    // manifest's own crate root (resolve.h RustCrateRoots, rustManifestModuleAt). graph.h keepRustQualifiedCandidates' keyword half: no
+    // def's scope or file module is spelled `crate`/`self`/`super`, so without it every such call read as qualified-external.
+    bool rustKeywordPathHolds( const Reference& r, NodeId target ) const
+    {
+        const KeywordPathSite& site = keywordPathSite( r );
+        const Symbol&          t    = ing.symbols[ target ];
+        if( !site.named || t.fileId >= rust.crateOf.size() )
+        {
+            return false;
+        }
+        std::string   targetModule;
+        std::uint32_t targetCrate = kNoFile;
+        if( site.byLayout )
+        {
+            targetCrate = rust.crateOf[ t.fileId ];
+            if( targetCrate == site.crate )
+            {
+                rustModuleAt( t.fileId, t.sigStartByte, targetModule );
+            }
+        }
+        else if( rust.crateOf[ t.fileId ] != kNoCrate || !rustManifestModuleAt( t.fileId, t.sigStartByte, targetCrate, targetModule ) )
+        {
+            return false;
+        }
+        // a free item: a top-level one (no scope) or the inline `mod`'s own member (its scope is the module's last segment); a type's method never
+        const std::string_view last = rw::namesplit::afterLast( targetModule, "::" );
+        return targetCrate == site.crate && targetModule == site.module && ( t.scope.empty() || ( !last.empty() && t.scope == last ) )
+               && keywordSameTarget( site.fileId, t.fileId );
+    }
+    // RUST-PATH-KEYWORD (review R1): each Cargo target is a crate of its own — src/lib.rs, src/main.rs, src/bin/x.rs, tests/x.rs — though
+    // the layout and the manifest table key a crate by its DIRECTORY. fileId → the target root whose crate compiles the file, read for
+    // the keyword ground alone: a root is its own; a module file takes its directory's one root, else the one root whose `mod x;` declares
+    // its first module segment; kNoFile when that is not one root (declared by lib.rs AND main.rs, or by neither); kKwNoTarget for a
+    // src/bin/ file whose bin root the tree lacks. Built on the first keyword call.
+    mutable std::vector<std::uint32_t> keywordRoot;
+    static constexpr std::uint32_t     kKwNoTarget = 0xFFFFFFFEu;
+    // a root of the lib/main group: a layout crate's lib.rs / main.rs or a manifest root, never a layout src/bin/x.rs
+    bool keywordGroupRoot( std::uint32_t root ) const { return root < rust.crateOf.size() && ( rust.crateOf[ root ] == kNoCrate || rust.moduleOf[ root ].empty() ); }
+    // may `crate::`/`self::`/`super::` written in `caller` name an item of `target`? An item of a ROOT file only from inside that root's
+    // own crate; an item of a module file from a file of the same root, or across lib.rs / main.rs when either side's root is unknown or
+    // both are of that group: one module file is the same item in every one of them that compiles it. A src/bin/ target is its own crate.
+    bool keywordSameTarget( std::uint32_t caller, std::uint32_t target ) const
+    {
+        if( keywordRoot.empty() )
+        {
+            buildKeywordRoots();
+        }
+        if( caller >= keywordRoot.size() || target >= keywordRoot.size() )
+        {
+            return false;
+        }
+        const std::uint32_t c = keywordRoot[ caller ], t = keywordRoot[ target ];
+        if( c == kKwNoTarget || t == kKwNoTarget )
+        {
+            return false;
+        }
+        if( t == target )
+        {
+            return c == target;
+        }
+        return c == t || ( ( c == kNoFile || keywordGroupRoot( c ) ) && ( t == kNoFile || keywordGroupRoot( t ) ) );
+    }
+    // a layout crate c → c; a manifest directory d → 2^32 + d: the directory key keywordRoot's lookups group a file under
+    static constexpr std::uint64_t kNoKwScope = ~std::uint64_t( 0 );
+    struct KeywordScope
+    {
+        std::uint64_t scope = kNoKwScope;
+        bool          root  = false;   // the file is a target root of that scope (lib.rs / main.rs, a manifest root)
+    };
+    KeywordScope keywordScopeOf( std::uint32_t f, std::string_view path ) const
+    {
+        if( const std::uint32_t crate = rust.crateOf[ f ]; crate != kNoCrate )
+        {
+            return { crate, rust.moduleOf[ f ].empty() && path != "mod.rs" && !path.ends_with( "/mod.rs" ) };
+        }
+        const RustCrateRoots& roots = rustManifestRoots();
+        if( f >= roots.dirOf.size() || roots.dirOf[ f ] == kNoFile )
+        {
+            return {};
+        }
+        return { ( std::uint64_t( 1 ) << 32 ) + roots.dirOf[ f ], roots.isRoot[ f ] != 0 };
+    }
+    // a layout file of module `bin::x…` (src/bin/x.rs and its modules): the target root src/bin/x.rs, kKwNoTarget when the tree lacks it
+    std::uint32_t rustBinRootOf( std::uint32_t crate, std::string_view module ) const
+    {
+        const std::string_view below = module.substr( 5 );
+        const std::string      x( below.substr( 0, below.find( "::" ) ) );
+        const auto             it = rust.filesOf.find( rustModuleKey( crate, "bin::" + x ) );
+        if( it != rust.filesOf.end() )
+        {
+            const auto hit = std::ranges::find_if( it->second, [ & ]( std::uint32_t g ) { return rootRelPath( ing, g ).ends_with( "bin/" + x + ".rs" ); } );
+            return hit == it->second.end() ? kKwNoTarget : *hit;
+        }
+        return kKwNoTarget;
+    }
+    // a module file of a scope with several roots: the root whose `mod x;` declares its first module segment — the path below the
+    // roots' shared directory up to its first `/` or its `.rs` — kNoFile when no one root does
+    std::uint32_t keywordRootByDecl( std::uint32_t f, std::uint64_t scope, std::uint32_t anyRoot, const HashMap<std::string, std::uint32_t>& declaredBy ) const
+    {
+        const std::string_view dir  = includerDir( rootRelPath( ing, anyRoot ) );
+        std::string_view       rest = rootRelPath( ing, f ).substr( dir.empty() ? 0 : dir.size() + 1 );
+        rest                        = rest.substr( 0, rest.find( '/' ) == std::string_view::npos ? rest.size() - 3 : rest.find( '/' ) );
+        const auto it               = declaredBy.find( std::to_string( scope ) + "#" + std::string( rest ) );
+        return it == declaredBy.end() ? kNoFile : it->second;
+    }
+    // pass 1: each Rust file's scope, every target root (keywordRoot[ root ] = root), each src/bin/ file's bin root
+    struct KeywordScopes
+    {
+        std::vector<std::uint64_t>                         scopeOf;   // fileId → its scope, kNoKwScope for none (or a src/bin/ file)
+        HashMap<std::uint64_t, std::vector<std::uint32_t>> rootsOf;   // scope → its lib/main (or manifest) roots
+    };
+    KeywordScopes keywordScopesAndRoots( std::uint32_t F ) const
+    {
+        KeywordScopes out{ std::vector<std::uint64_t>( F, kNoKwScope ), {} };
+        for( std::uint32_t f = 0; f < F; ++f )
+        {
+            const std::string_view path = rootRelPath( ing, f );
+            if( !path.ends_with( ".rs" ) )
+            {
+                continue;
+            }
+            if( rust.crateOf[ f ] != kNoCrate && rust.moduleOf[ f ].starts_with( "bin::" ) )
+            {
+                keywordRoot[ f ] = rustBinRootOf( rust.crateOf[ f ], rust.moduleOf[ f ] );
+                continue;
+            }
+            const KeywordScope k = keywordScopeOf( f, path );
+            out.scopeOf[ f ]     = k.scope;
+            if( k.root )
+            {
+                keywordRoot[ f ] = f;
+                out.rootsOf[ k.scope ].push_back( f );
+            }
+        }
+        return out;
+    }
+    // pass 2: "<scope>#<name>" → the one root whose `mod name;` declares it, kNoFile when two roots do
+    HashMap<std::string, std::uint32_t> keywordModDeclarers( const std::vector<std::uint64_t>& scopeOf ) const
+    {
+        HashMap<std::string, std::uint32_t> declaredBy;
+        for( const Include& inc : ing.includes )
+        {
+            if( inc.fileId < scopeOf.size() && keywordRoot[ inc.fileId ] == inc.fileId && inc.target.starts_with( "mod:" ) )
+            {
+                const auto [ it, fresh ] = declaredBy.try_emplace( std::to_string( scopeOf[ inc.fileId ] ) + "#" + inc.target.substr( 4 ), inc.fileId );
+                it->second               = fresh || it->second == inc.fileId ? inc.fileId : kNoFile;
+            }
+        }
+        return declaredBy;
+    }
+    void buildKeywordRoots() const
+    {
+        const auto F = std::uint32_t( std::min( ing.files.size(), rust.crateOf.size() ) );
+        keywordRoot.assign( ing.files.size(), kNoFile );
+        const auto [ scopeOf, rootsOf ] = keywordScopesAndRoots( F );
+        const auto declaredBy           = keywordModDeclarers( scopeOf );
+        for( std::uint32_t f = 0; f < F; ++f )   // pass 3: each module file's root
+        {
+            const auto roots = scopeOf[ f ] == kNoKwScope || keywordRoot[ f ] == f ? rootsOf.end() : rootsOf.find( scopeOf[ f ] );
+            if( roots != rootsOf.end() && !roots->second.empty() )
+            {
+                keywordRoot[ f ] = roots->second.size() == 1 ? roots->second.front() : keywordRootByDecl( f, scopeOf[ f ], roots->second.front(), declaredBy );
+            }
+        }
+    }
+    const KeywordPathSite& keywordPathSite( const Reference& r ) const
+    {
+        KeywordPathSite& site = keywordSite;
+        if( site.ref == &r && site.fileId == r.fileId && site.startByte == r.startByte )   // a rebuilt local reference moves its site
+        {
+            return site;
+        }
+        site                           = KeywordPathSite{ &r, r.fileId, r.startByte };
+        const std::string_view written = rustWrittenQualifierOf( r );
+        const std::string_view root    = written.substr( 0, written.find( "::" ) );
+        if( callResultFamilyOf( r.lang ) != CallResultFamily::Rust || ( root != "crate" && root != "self" && root != "super" ) )
+        {
+            return site;
+        }
+        if( !rust.built )
+        {
+            buildRustLayout();
+        }
+        if( r.fileId >= rust.crateOf.size() )
+        {
+            return site;
+        }
+        site.byLayout = rust.crateOf[ r.fileId ] != kNoCrate;
+        site.named    = site.byLayout ? rustModuleOf( r.fileId, r.startByte, written, site.crate, site.module, 0 )
+                                      : rustManifestModuleAt( r.fileId, r.startByte, site.crate, site.module ) && rustApplyKeywordPath( written, site.module );
+        return site;
+    }
+    // RUST-PATH-KEYWORD: the run's manifest crate-root table (resolve.h rustCrateRootsOf) when an earlier pass built it — the include
+    // graph does, before the resolve pool starts, whenever the tree has an include record — else this object's own copy: a resolve
+    // worker never fills the shared slot, which other workers read.
+    const RustCrateRoots& rustManifestRoots() const
+    {
+        if( ing.rustCrateRoots )
+        {
+            return *ing.rustCrateRoots;
+        }
+        if( !ownManifestRoots )
+        {
+            ownManifestRoots.emplace( buildRustCrateRoots( ing, normalizedFileIndex( ing ) ) );
+        }
+        return *ownManifestRoots;
+    }
+    // RUST-PATH-KEYWORD: the (crate root directory, module) byte `at` of file `f` sits in, by the manifest's crate roots (resolve.h
+    // RustCrateRoots: the nearest Cargo.toml's target, `[lib] path` honoured) and Rust's module-file rule read from that directory — the
+    // root file is "", `src/a/b.rs` and `src/a/b/mod.rs` are `a::b` — then each inline `mod` holding `at`. false: no locatable crate root.
+    bool rustManifestModuleAt( std::uint32_t f, std::uint32_t at, std::uint32_t& crateDir, std::string& module ) const
+    {
+        const RustCrateRoots& roots = rustManifestRoots();
+        if( f >= roots.dirOf.size() || roots.dirOf[ f ] == kNoFile )
+        {
+            return false;
+        }
+        crateDir = roots.dirOf[ f ];
+        module.clear();
+        if( roots.isRoot[ f ] == 0 )
+        {
+            const std::string_view dir  = roots.dirs[ crateDir ];
+            std::string_view       path = rootRelPath( ing, f );
+            path.remove_prefix( dir.empty() ? 0 : std::min( path.size(), dir.size() + 1 ) );
+            path.remove_suffix( path.ends_with( ".rs" ) ? 3 : 0 );
+            path = path == "mod" ? std::string_view{} : path;
+            path.remove_suffix( path.ends_with( "/mod" ) ? 4 : 0 );
+            module.assign( path );
+            for( std::size_t slash = module.find( '/' ); slash != std::string::npos; slash = module.find( '/', slash + 2 ) )
+            {
+                module.replace( slash, 1, "::" );
+            }
+        }
+        std::string inlineMods;
+        rustModuleAt( f, at, inlineMods );   // the layout gives this file no module, so what it reads is the inline `mod`s alone
+        if( !inlineMods.empty() )
+        {
+            module = joinModule( module, inlineMods );
+        }
+        return true;
+    }
+    // RUST-PATH-KEYWORD: the caller's `module` moved along a written path from its keyword root: a leading `crate` the crate root (""), a
+    // leading `self` itself, each leading `super` one module up (false above the root), then every later segment a child module.
+    static bool rustApplyKeywordPath( std::string_view written, std::string& module )
+    {
+        const std::vector<std::string_view> segs = rustPathSegments( written );
+        std::size_t                         i    = segs[ 0 ] == "crate" || segs[ 0 ] == "self" ? 1 : 0;
+        if( segs[ 0 ] == "crate" )
+        {
+            module.clear();
+        }
+        for( ; i < segs.size() && segs[ i ] == "super"; ++i )   // `crate::super` climbs above the root, so it names nothing
+        {
+            if( module.empty() )
+            {
+                return false;
+            }
+            const std::size_t up = module.rfind( "::" );
+            module.resize( up == std::string::npos ? 0 : up );
+        }
+        for( ; i < segs.size(); ++i )
+        {
+            if( segs[ i ].empty() || segs[ i ] == "super" || segs[ i ] == "self" || segs[ i ] == "crate" )
+            {
+                return false;
+            }
+            module = joinModule( module, segs[ i ] );
+        }
+        return true;
     }
     // RULE3-MEMBER-GUARD: what written binding proves `target` for a Rust call Rule 3 narrowed to it, an allowlist. A bare call: a `use`
     // of the name written into the target's crate that does not provably leave the tree (the item it names in that crate is not compared),
