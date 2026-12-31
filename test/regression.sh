@@ -1391,6 +1391,7 @@ for _g in \
     usesselectorcheck \
     usesunarmedcheck \
     usingdeclcheck \
+    utf8namecheck \
     utf8scrubcheck \
     valuerefstopcheck \
     vendoredassetcheck \
