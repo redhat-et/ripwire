@@ -434,7 +434,12 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 480;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 484;          // bump on any grammar/.scm/extraction change
+                                                      // 484 = 2026-12-29, fix/swift-params (S4, port of lane swift-params-073; PLACEHOLDER above main's 480 and the
+                                                      //   open PR's 482 (#1190); the landing renumbers; rich file tag 485): a Swift callable's params=
+                                                      //   counts the def's own `parameter` children (LangFacts::defChildParams, ingest_metrics.h countDefChildParams) —
+                                                      //   the grammar has no list node, so a v480 blob holds params=0 for every Swift function, method, init and
+                                                      //   subscript. No record shape change; kCacheVersion unchanged (66). Gate: test/swiftparamscheck.sh.
                                                       // 480 = 2026-12-29, #1122 (#1168, landed via train/community-1230 above #1166's 478 on main 597bca6ca; rich 481; the PR's
                                                       //   placeholder was 474): Kotlin class, object and named companion bases use @reference.base captures; function-type
                                                       //   return types no longer create false base relations. kCacheVersion unchanged (66).

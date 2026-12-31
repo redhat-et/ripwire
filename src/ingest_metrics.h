@@ -3581,7 +3581,8 @@ inline void ln_collectLocalDecls( TSNode node, TSNode funcRoot, int depth, std::
 
 // Q4 PARAMETER COUNT: find the def's parameter-list node and count its formal parameters. Parameter-list
 // node types across our 7 grammars: C++/ObjC `parameter_list`, Python/TS `parameters`/`formal_parameters`,
-// Go `parameter_list`, Rust `parameters`, Swift `parameter_clause`/`parameters`. The list is not always a
+// Go `parameter_list`, Rust `parameters`. Swift has NO list node (its parameters are the def's own children: countDefChildParams,
+// LangFacts::defChildParams; its `parameter_clause` entry below matches no node of the vendored grammar). The list is not always a
 // direct child of the def node (C++ wraps it in a function_declarator), so we do a bounded pre-order search
 // for the FIRST such list within the def subtree OUTSIDE any type-parameter list (cc_paramSearchSkips: a
 // generic constraint's own method/function-type list precedes the callable's, #937), then count its named
@@ -3752,6 +3753,21 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
         }
     }
     return 0;
+}
+
+// SWIFT-PARAMS: the parameter count of a def whose grammar has no list node (LangFacts::defChildParams names the kind): its
+// own direct children of `paramKind`. Only direct children, so a closure's parameters in the body and a function type's in a
+// parameter's annotation are never counted. Saturates at the uint16 maximum like countParams. Gate: test/swiftparamscheck.sh.
+inline std::uint16_t countDefChildParams( TSNode defNode, std::string_view paramKind )   // NOT noexcept — the cursor allocates
+{
+    std::uint32_t count = 0;
+    ChildCursor   cursor( defNode );
+    forEachChild( defNode, cursor.cur, [ & ]( TSNode c )
+    {
+        count += ( ts_node_is_named( c ) && paramKind == ts_node_type( c ) ) ? 1u : 0u;
+        return true;
+    } );
+    return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );
 }
 
 // B2.2 MINIMUM ARITY — the per-language DATA, one sparse family-owned row per language that takes part (the
