@@ -563,7 +563,8 @@ inline bool selectSites( const IngestResult& ing, const Graph& g, const Worktree
     {
         HunkSourceText src( ing, f );
         const bool leading = std::ranges::any_of( lead, [ & ]( const auto& row ) { return ing.symbols[row.id].fileId == f; } );
-        if( !selectFileSites( src, patch.byFile.at( f ), leading, out ) ) { return false; }
+        const auto it = patch.byFile.find( f );
+        if( it == patch.byFile.end() || !selectFileSites( src, it->second, leading, out ) ) { return false; }
     }
     return true;
 }
