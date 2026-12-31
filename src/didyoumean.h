@@ -212,6 +212,12 @@ inline std::string_view foldedKey( std::string_view text, std::string& scratch )
     std::erase_if( scratch, []( char c ) { return c == '_' || c == '-'; } );
     return scratch;
 }
+
+// Separators the fold would remove, without the scratch copy: the bound rawDistance's band widens to.
+inline std::size_t foldedKeySize( std::string_view text ) noexcept
+{
+    return text.size() - static_cast<std::size_t>( std::ranges::count_if( text, []( char c ) { return c == '_' || c == '-'; } ) );
+}
 }   // namespace dym_detail
 
 struct NameQuery
@@ -255,8 +261,12 @@ struct NameQuery
         return cost <= budget ? std::min( raw, cost ) : raw;
     }
 
-    // A folded match can be many separators away. Trim equal ends and widen the band only
-    // until the true distance fits or the candidate loses to the last retained raw distance.
+    // A folded match can be many separators away, and the true raw distance is bounded by the
+    // separators the fold removed on both sides: every other edit would change the folded key and
+    // take the candidate out of this tier. A narrow pass first, then one jump to that bound: the
+    // doubling loop alone paid several passes over the full length when the tie-break cap was
+    // unlimited (CodeRabbit on #1104), while a wide band first made a dense-but-close pair pay the
+    // full matrix (CodeRabbit on #1187: "_a_a_..." against "-a_a_..." has distance 2, not 2,004).
     int rawDistance( std::string_view cand, std::size_t prefix, int cap ) const
     {
         std::string_view target = typed.lower;
@@ -269,12 +279,15 @@ struct NameQuery
         }
         const auto delta = dym_detail::lengthDelta( cand, target );
         if( delta > std::size_t( cap ) ) { return dym_detail::tooFar( cap ); }
-        int band = std::min( cap, std::max( 4, int( delta ) ) );
+        const auto separators = ( cand.size() - dym_detail::foldedKeySize( cand ) ) + ( target.size() - dym_detail::foldedKeySize( target ) );
+        const int  narrow = std::max( 4, int( delta ) );
+        const int  wide   = std::min( cap, std::max( narrow, int( std::min<std::size_t>( separators, std::numeric_limits<int>::max() ) ) ) );
+        int        band   = std::min( cap, narrow );
         for( ;; )
         {
             const int dist = dym_detail::boundedOsa( cand, target, band );
             if( dist <= band || band == cap ) { return dist; }
-            band = band > cap / 2 ? cap : band * 2;
+            band = band < wide ? wide : band > cap / 2 ? cap : band * 2;
         }
     }
 

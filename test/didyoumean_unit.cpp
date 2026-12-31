@@ -197,6 +197,31 @@ bool checkLongFoldedTie()
     return true;
 }
 
+// The raw pass under a folded-equal tie tries a narrow band first and only widens to the separator
+// count: a long shared body with few separators stays cheap (CodeRabbit on #1104), and a dense but
+// close pair is not made to pay the full matrix (CodeRabbit on #1187: "_a_a_..." against "-a_a_..."
+// has distance 2, not the 2,004 separators).
+bool checkFoldedRawBandStartsAtSeparators()
+{
+    const std::string body( 1900, 'a' );
+    const std::string typed = "_____" + body + "_____";
+    // Folded-equal with separators on both sides, so completeScore takes the rawDistance path with an
+    // unlimited tie cap on the first candidate. Four separator substitutions and four removals: raw dist 8.
+    const std::string cand = "_--" + body + "--_";
+    rw::NameQuery query( typed );
+    const auto score = query.score( cand, 3 );
+    if( score.tier != rw::NameMatchTier::FoldedExact || score.rawDist != 8 ) { return false; }
+    for( int i = 0; i < 100; ++i ) { if( query.score( cand, 3 ).rawDist != 8 ) { return false; } }
+
+    // Dense separators, small true distance: a wide first band would make this a full-matrix pass.
+    std::string dense;
+    for( int i = 0; i < 1000; ++i ) { dense += "a_"; }
+    const std::string denseTyped = "_" + dense + "_", denseCand = "-" + dense + "-";
+    rw::NameQuery denseQuery( denseTyped );
+    const auto denseScore = denseQuery.score( denseCand, 3 );
+    return denseScore.tier == rw::NameMatchTier::FoldedExact && denseScore.rawDist == 2;
+}
+
 bool checkNearestNamesDuplicates()
 {
     using enum rw::SymKind;
@@ -281,6 +306,7 @@ int main()
     recordCase( "(U) all six tiers retain their order for every k in either scan direction", checkTierOrder() );
     recordCase( "(U) long folded ties compare true raw distances before prefixes in either order", checkLongFoldedTie() );
     recordCase( "(U) nearestNames excludes headings, deduplicates and replaces a full-list tie", checkNearestNamesDuplicates() );
+    recordCase( "(U) folded-equal raw distance stays exact and starts at the separator count", checkFoldedRawBandStartsAtSeparators() );
     recordCase( "(U) plainOrder ranks infinities and subnormals and keeps NaNs with signed zeros", checkPlainOrderSpecialFloats() );
     recordCase( "(U) site scans isolate word weights and retain the best relation", checkSiteBodyScores() );
     rw::emitTo( stdout, "didyoumean_unit: {} case(s), {} failed\n", gCases, gFailures );
