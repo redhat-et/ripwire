@@ -6064,6 +6064,64 @@ inline BindSite swiftBindingSite( TSNode n, std::uint32_t at )
     return siteIn( at, s );
 }
 
+// Swift: does pattern `n` bind its lone names — a `let` / `var` in it or in a pattern around it, or a pattern a loop, a catch, a
+// declaration or an if / guard / while clause after `let` / `var` binds (#873's steer_swiftPatternNames reads the same). A case
+// pattern (`case .connectFailed:`, `case (.idle, .done):`) binds nothing.
+inline bool swiftPatternBinds( TSNode n )
+{
+    for( TSNode p = n; !ts_node_is_null( p ); )
+    {
+        bool binds = false;
+        ChildCursor cursor( p );
+        forEachNamedChild( p, cursor.cur, [ & ]( TSNode c )
+        {
+            binds = kindIs( ts_node_type( c ), "value_binding_pattern" );
+            return !binds;
+        } );
+        const TSNode up = parentOf( p );
+        if( binds || ts_node_is_null( up ) )
+        {
+            return binds;
+        }
+        const char* ut = ts_node_type( up );
+        if( kindIs( ut, "pattern" ) )
+        {
+            p = up;
+            continue;
+        }
+        if( kindIs( ut, "for_statement" ) || kindIs( ut, "catch_block" ) || kindIs( ut, "property_declaration" ) )
+        {
+            return true;
+        }
+        if( !kindIs( ut, "if_statement" ) && !kindIs( ut, "guard_statement" ) && !kindIs( ut, "while_statement" ) )
+        {
+            return false;
+        }
+        // the clause holding `p` binds when a `let` / `var` opens it (a field-less comma ends a clause)
+        const std::uint32_t at = ts_node_start_byte( p );
+        bool clauseBinds = false;
+        ChildCursor upCursor( up );
+        forEachChild( up, upCursor.cur, [ & ]( TSNode c )
+        {
+            if( ts_node_start_byte( c ) >= at )
+            {
+                return false;
+            }
+            if( !ts_node_is_named( c ) && ts_tree_cursor_current_field_name( &upCursor.cur ) == nullptr && kindIs( ts_node_type( c ), "," ) )
+            {
+                clauseBinds = false;
+            }
+            else if( kindIs( ts_node_type( c ), "value_binding_pattern" ) )
+            {
+                clauseBinds = true;
+            }
+            return true;
+        } );
+        return clauseBinds;
+    }
+    return false;
+}
+
 // FE-B (review B3, B4): Swift — a typed parameter (its function's), a local or property declaration (a property in a
 // class body, a local elsewhere, visible from the declaration to its block's end), a closure parameter, and every name a
 // pattern binds: for-in, if/guard/while `let`, `case let`, catch, a tuple declaration.
@@ -6090,14 +6148,19 @@ inline void captureSwiftDeclEvidence( BindCtx& cx, TSNode n, const char* t, std:
         {
             return;   // a plain declaration: read with its type below
         }
-        for( std::uint32_t i = 0, k = ts_node_named_child_count( n ); i < k; ++i )
+        // a `bound_identifier` binds; a lone name binds only where the pattern does (`let (a, b)`, `for (i, j) in`): `.connectFailed`
+        // in `case (.idle, .connectFailed):` is an enum case, and `connectFailed()` in that arm still calls the method
+        const bool lone = ts_node_named_child_count( n ) == 1 && swiftPatternBinds( n );
+        ChildCursor cursor( n );
+        forEachChild( n, cursor.cur, [ & ]( TSNode c )
         {
-            const TSNode c = ts_node_named_child( n, i );
-            if( kindIs( ts_node_type( c ), "simple_identifier" ) )
+            const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
+            if( kindIs( ts_node_type( c ), "simple_identifier" ) && ( lone || ( field != nullptr && kindIs( field, "bound_identifier" ) ) ) )
             {
                 pushLocalEvidence( cx, c, {}, swiftBindingSite( n, at ) );
             }
-        }
+            return true;
+        } );
         return;
     }
     if( kindIs( t, "if_statement" ) || kindIs( t, "guard_statement" ) || kindIs( t, "while_statement" ) )
