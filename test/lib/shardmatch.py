@@ -49,10 +49,9 @@ def _materialize(root, files, dest):
     for rel in files:
         target = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        try:
-            os.link(os.path.join(root, rel), target)
-        except OSError:
-            shutil.copy2(os.path.join(root, rel), target)
+        # A COPY, never a hardlink: the gates chmod their scratch trees at teardown, and through a link that chmod
+        # would reach the scanned tree's own modes (the 2026-12-28 incident; (Z3) in _selftest holds this line).
+        shutil.copy2(os.path.join(root, rel), target)
 
 
 class ShardedMatch:
@@ -102,6 +101,9 @@ class ShardedMatch:
 #      the arm first proves by the plain scan coming back capped — is scanned COMPLETE: exactly 6000 distinct names.
 # (Z2) SHARDING CHANGES NOTHING: on SRC itself, queries the engine answers whole are re-run forced to split (a budget of
 #      half their rows) and must return the same rows, file by file, in the same per-file order.
+# (Z3) A SHARD IS A COPY, NEVER A HARDLINK: a gate's EXIT trap chmods its scratch tree, and a hardlinked shard carries
+#      that chmod into the tree the shard was materialized from (the 2026-12-28 mode incident). Sampled files must have
+#      their own inode.
 # Prints PASS/FAIL lines; exits 1 when any arm failed.
 def _selftest(binary, work, src):
     failed = False
@@ -135,6 +137,15 @@ def _selftest(binary, work, src):
         byFile = lambda rs: {f: [r for r in rs if r[0] == f] for f in sorted({r[0] for r in rs})}
         say(byFile(split) == byFile(whole) and forced.shardsRun >= 2,
             "(Z2) %s: forced to %d shard scans, the same %d rows as the whole-tree scan, file by file" % (q, forced.shardsRun, len(whole)))
+
+    sampleRoot = src if src else big
+    sample     = _files(sampleRoot)[:2]
+    dest       = os.path.join(work, "inodeshards")
+    _materialize(sampleRoot, sample, dest)
+    shared = [rel for rel in sample if os.stat(os.path.join(dest, rel)).st_ino == os.stat(os.path.join(sampleRoot, rel)).st_ino]
+    say(not shared, "(Z3) %d sampled materialized files carry their own inode, so a chmod over the shard tree cannot reach the scanned tree%s"
+        % (len(sample), "" if not shared else ": hardlinked " + ", ".join(shared)))
+    shutil.rmtree(dest, ignore_errors=True)
     return 1 if failed else 0
 
 
