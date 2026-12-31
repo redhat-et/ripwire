@@ -679,6 +679,22 @@ sites_are(){
         no "$caller's call(s) of $callee: want bound at line(s) $lines, pin-census says: ${got:-none}"
     fi
 }
+# N3 (5111752762): a local is visible from the end of its OWN declarator (a later declarator reads it typed), and a declaration that
+# ends its block records nothing (an empty span read as the whole function)
+mkdir -p "$TMP/n3"
+cat > "$TMP/n3/a.swift" <<'EOF'
+class Worker { func run() -> Int { 1 } }
+class Other { func run() -> Int { 2 } }
+func tick() -> Int { 1 }
+func twoDeclarators() {
+    let worker = Worker(), result = worker.run()
+    print(result)
+}
+func caller() { print(tick()); let tick = tick() }
+EOF
+callers_of_def "$TMP/n3" run a.swift:1 twoDeclarators
+callers_none "$TMP/n3" Other.run
+sites_are "$TMP/n3" tick caller 8
 # N4 (5111752770): a parameter is visible in its function's body, not in its own default value
 mkdir -p "$TMP/n4"
 cat > "$TMP/n4/a.swift" <<'EOF'

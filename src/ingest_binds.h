@@ -6051,6 +6051,24 @@ inline void captureKotlinDeclEvidence( BindCtx& cx, TSNode n, const char* t, std
     }
 }
 
+// Swift: where the declarator of property_declaration `decl` that starts at byte `from` ends — at the field-less comma after it
+// (`let a = f(), b = a.g()` is one declaration of two declarators), else at the declaration's end
+inline std::uint32_t swiftDeclaratorEnd( TSNode decl, std::uint32_t from )
+{
+    std::uint32_t end = ts_node_end_byte( decl );
+    ChildCursor   cursor( decl );
+    forEachChild( decl, cursor.cur, [ & ]( TSNode c )
+    {
+        if( ts_node_start_byte( c ) > from && !ts_node_is_named( c ) && ts_tree_cursor_current_field_name( &cursor.cur ) == nullptr && kindIs( ts_node_type( c ), "," ) )
+        {
+            end = ts_node_start_byte( c );
+            return false;
+        }
+        return true;
+    } );
+    return end;
+}
+
 // Swift: where the names a pattern (or an if/guard/while condition) binds are visible — the statement that binds them,
 // the rest of the enclosing block for `guard` and for a declaration
 inline BindSite swiftBindingSite( TSNode n, std::uint32_t at )
@@ -6226,11 +6244,18 @@ inline void captureSwiftDeclEvidence( BindCtx& cx, TSNode n, const char* t, std:
     const bool     field   = !ts_node_is_null( up ) && ( kindIs( ts_node_type( up ), "class_body" ) || kindIs( ts_node_type( up ), "enum_class_body" ) );
     const TSNode   pattern = fieldChild( n, NodeField::Name );
     const TSNode   ann     = namedChildOfKind( n, { "type_annotation" } );
-    // a local is visible from the end of its declaration: its own value still reads the outer name (`let send = send()`)
-    const BindSite local = ts_node_is_null( up ) ? BindSite{ at, 0u, 0u } : BindSite{ at, ts_node_end_byte( n ), ts_node_end_byte( up ) };
+    // a local is visible from the end of its OWN declarator: its value still reads the outer name (`let send = send()`), a later
+    // declarator of the statement reads it (`let worker = Worker(), result = worker.run()`)
+    const std::uint32_t declEnd = swiftDeclaratorEnd( n, ts_node_is_null( pattern ) ? ts_node_start_byte( n ) : ts_node_start_byte( pattern ) );
+    if( !field && !ts_node_is_null( up ) && declEnd >= ts_node_end_byte( up ) )
+    {
+        return;   // nothing after it can read the name (`{ let t = t() }`), and an empty span would read as the whole function
+    }
+    const TSNode   value = fieldChild( n, NodeField::Value );
+    const BindSite local = ts_node_is_null( up ) ? BindSite{ at, 0u, 0u } : BindSite{ at, declEnd, ts_node_end_byte( up ) };
     pushDeclaratorEvidence( cx, field ? LocalBindKind::MemberType : LocalBindKind::RecvType, ts_node_is_null( ann ) ? TSNode{} : namedChildOfKind( ann, { "user_type", "optional_type" } ),
-                            ts_node_is_null( pattern ) ? TSNode{} : namedChildOfKind( pattern, { "simple_identifier" } ), fieldChild( n, NodeField::Value ),
-                            field ? BindSite{ at, 0u, 0u } : local );
+                            ts_node_is_null( pattern ) ? TSNode{} : namedChildOfKind( pattern, { "simple_identifier" } ),
+                            !ts_node_is_null( value ) && ts_node_start_byte( value ) < declEnd ? value : TSNode{}, field ? BindSite{ at, 0u, 0u } : local );
 }
 
 // FE-B (review B3): a declaration's evidence in Java, C#, Kotlin and Swift — a typed parameter, a typed or constructed
