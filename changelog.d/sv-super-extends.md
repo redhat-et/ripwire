@@ -1,0 +1,3 @@
+### Fixed — SystemVerilog `super.m()` binds the parent class, not sibling classes (opt-in grammar)
+
+A class's `extends` base is now read as a base edge, and `super.m()` / `this.super.m()` resolves along the enclosing class's `extends` chain only, nearest base first. Before, `super.build_phase(phase)` bound by name to every other class's `build_phase` — on lowRISC ibex a UVM test's call was split over two sibling tests while the real parent's override read `--safe-delete` `risk="none-found"`. A parent outside the tree (`uvm_test`, `uvm_env`) binds nothing and is counted with the other out-of-tree calls (`external=`). Only builds with `-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON` change; `implements` lists are still not read. Gate: `test/svsupercheck.sh`.

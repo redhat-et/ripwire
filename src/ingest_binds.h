@@ -1940,6 +1940,34 @@ inline std::string pythonTorchOpPath( TSNode access, std::string_view src )
     return std::format( "{}{}.{}", kTorchOpPathMark, links[ count - 3 ], links[ count - 4 ] );
 }
 
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+// SystemVerilog `super.m()` / `this.super.m()`: the method name sits in a method_call_body whose method_call opens with an
+// implicit_class_handle spelled `super` or `this.super` (IEEE 1800 §8.15). `this.m()` is the same node spelled `this`, and
+// stays an ordinary call. The resolver walks the enclosing class's `extends` bases only (Narrower::rule1BaseWalk), and a
+// base outside the tree (uvm_component and the rest of UVM) is the @external veto, never a sibling class's namesake.
+inline bool svSuperMethodCall( TSNode nameNode, std::string_view src ) noexcept
+{
+    const TSNode body = parentOf( nameNode );
+    const TSNode call = ts_node_is_null( body ) ? TSNode {} : parentOf( body );
+    if( ts_node_is_null( call ) || !kindIs( ts_node_type( body ), "method_call_body" ) || !kindIs( ts_node_type( call ), "method_call" )
+        || ts_node_named_child_count( call ) == 0 )
+    {
+        return false;
+    }
+    const TSNode handle = ts_node_named_child( call, 0 );
+    if( !kindIs( ts_node_type( handle ), "implicit_class_handle" ) )
+    {
+        return false;
+    }
+    std::string_view text = pattern::nodeText( handle, src );
+    while( !text.empty() && ( text.back() == ' ' || text.back() == '\t' ) )
+    {
+        text.remove_suffix( 1 );
+    }
+    return text == "super" || ( text.starts_with( "this" ) && text.ends_with( "super" ) );   // `this.super`, `this . super`
+}
+#endif
+
 // P2-D RECEIVER capture: classify the call-site receiver of `recv.method()` / `recv->method()` so
 // resolve.h can narrow before the ambiguous §2a name spray. `nameNode` is the @name capture (the called
 // identifier). When it is the `.field`/`.attribute` of a member-access node, inspect that node's

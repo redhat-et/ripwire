@@ -2150,9 +2150,10 @@ source, about twice the largest default grammar. It uses Gonzalo M. Larumbe's
 parses as a subset). Modules, interfaces, programs, packages, classes, interface classes, functions and tasks are
 symbols, scoped to their package, class or module (`my_pkg::add1`, `Base::run`, and an out-of-body `function Base::m` is
 `Base`'s). Function and task calls, `pkg::f()` and `obj.m()` calls, and module, interface and program instantiations are
-call edges, bound by name. Stated floors: `import pkg::*;` and `` `include `` are not file edges (`no_file_edges="sv"`), a
-caller set is never exact (`set="floor" why="lang"`), and constructors (`new`), extern prototypes, `extends` bases, DPI,
-macros, parameters, nets, typedefs and system tasks are not symbols or edges. A default build leaves these files unindexed
+call edges, bound by name. A class's `extends` base is a base edge, and `super.m()` binds along that chain only (a base
+outside the tree, such as a UVM class, binds nothing). Stated floors: `import pkg::*;` and `` `include `` are not file edges (`no_file_edges="sv"`), a
+caller set is never exact (`set="floor" why="lang"`), and constructors (`new`), extern prototypes, `implements` lists,
+DPI, macros, parameters, nets, typedefs and system tasks are not symbols or edges. A default build leaves these files unindexed
 and says so (`unindexed="sv:N"`, `--skipped` `why="unsupported-ext"`); `ripwire --version` prints
 `grammars+=systemverilog` when the grammar is compiled in.
 

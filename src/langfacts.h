@@ -298,6 +298,10 @@ struct LangFacts
     /// Other languages retain the captureBases walk, as do C++ template specializations.
     bool basesAsCaptures = false;
 
+    /// SystemVerilog: `super.m()` / `this.super.m()` is a method call opened by an implicit class handle (ingest_binds.h
+    /// svSuperMethodCall), read as RecvKind::SuperObj so the resolver walks the caller class's bases only.
+    bool superClassHandle = false;
+
     /// Ruby: an element access `recv[ k ]` whose receiver the shape rules cannot classify (a call result, a richer expression) is
     /// still recorded as a site on that receiver, because the typing walk may type it later (`Report.new[ :x ]`). Python and the
     /// rest record nothing for such a receiver (ingest_binds.h subscriptOperatorRef).
@@ -1051,7 +1055,8 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
     // Optional grammar. `pkg::f` and `Cls::m` are the language's own member spelling. Package imports and `include are not
     // read as file edges (DepDialect::None), so fileEdges stays Unmeasured and coupling verbs disclose no_file_edges=.
-    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .itemsAfterHeader = true, .memberSeparator = "::" },
+    // A class's `extends` base is a tags.scm @reference.base capture.
+    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .itemsAfterHeader = true, .memberSeparator = "::" },
 #endif
 } };
 
