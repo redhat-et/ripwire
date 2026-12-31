@@ -19,7 +19,7 @@ namespace rw::warmsnap
 {
 
 #if defined( _LIBCPP_VERSION ) && defined( __LP64__ )
-static_assert( sizeof( Graph ) == 1584, "Graph changed: store and load the new field in writeGraph / readGraph below, bump warmsnap::kVersion, then re-pin this size" );
+static_assert( sizeof( Graph ) == 1608, "Graph changed: store and load the new field in writeGraph / readGraph below, bump warmsnap::kVersion, then re-pin this size" );
 #endif
 
 // A per-symbol array almost every symbol leaves at zero (ambOut, declinedOut, ...): its size, then the non-zero rows.
@@ -251,26 +251,28 @@ inline bool mapGraphRefs( Graph& g, Map&& map )
     };
     std::ranges::for_each( g.declinedSiteRef, one );
     std::ranges::for_each( g.keptForwards, one );
+    std::ranges::for_each( g.externalCallSites, one );
     std::ranges::for_each( g.baseOutsideClauses, one );
     std::ranges::for_each( g.provenSites, [ & ]( ProvenSite& p ) { one( p.ref ); } );
     std::ranges::for_each( g.unresolvedSites, [ & ]( std::pair<NodeId, std::uint32_t>& p ) { one( p.second ); } );
     return ok;
 }
 
-// The five reference-indexed fields as the lean numbering spells them (a rich run's record), or nullopt when one names a
+// The six reference-indexed fields as the lean numbering spells them (a rich run's record), or nullopt when one names a
 // value-use row — a graph the lean numbering cannot carry, which is then not stored.
 struct GraphRefFields
 {
-    std::vector<std::uint32_t>                    declinedSiteRef, keptForwards, baseOutsideClauses;
+    std::vector<std::uint32_t>                    declinedSiteRef, keptForwards, externalCallSites, baseOutsideClauses;
     std::vector<ProvenSite>                       provenSites;
     std::vector<std::pair<NodeId, std::uint32_t>> unresolvedSites;
     std::size_t symbolCount = 0, fileCount = 0, leanRefs = 0;   // the model the section is keyed to, its references counted the lean way
 };
 inline std::optional<GraphRefFields> leanRefFields( const Graph& g, const IngestResult& ing, const RefNumbering& n )
 {
-    Graph view;   // only the five fields are filled: mapGraphRefs reads nothing else
+    Graph view;   // only the six fields are filled: mapGraphRefs reads nothing else
     view.declinedSiteRef    = g.declinedSiteRef;
     view.keptForwards       = g.keptForwards;
+    view.externalCallSites  = g.externalCallSites;
     view.baseOutsideClauses = g.baseOutsideClauses;
     view.provenSites        = g.provenSites;
     view.unresolvedSites    = g.unresolvedSites;
@@ -278,7 +280,7 @@ inline std::optional<GraphRefFields> leanRefFields( const Graph& g, const Ingest
     {
         return std::nullopt;
     }
-    return GraphRefFields{ std::move( view.declinedSiteRef ), std::move( view.keptForwards ), std::move( view.baseOutsideClauses ), std::move( view.provenSites ),
+    return GraphRefFields{ std::move( view.declinedSiteRef ), std::move( view.keptForwards ), std::move( view.externalCallSites ), std::move( view.baseOutsideClauses ), std::move( view.provenSites ),
                            std::move( view.unresolvedSites ), ing.symbols.size(), ing.files.size(), n.leanCount() };
 }
 
@@ -352,6 +354,7 @@ inline void writeGraph( Out& o, const Graph& g, const std::vector<RecordedDep>& 
     o.u64( refs.unresolvedSites.size() );   // CALLEE-GAP: the callees answer's <unres> line
     for( const auto& [ caller, ref ] : refs.unresolvedSites ) { o.u32( caller ); o.u32( ref ); }
     o.vec( refs.keptForwards );
+    o.vec( refs.externalCallSites );   // USES-EXTERNAL-CREDIT
     o.vec( refs.provenSites );
     o.pod( g.callDispositions );
     o.u64( g.composeEdges.size() );
@@ -589,6 +592,7 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
         g.unresolvedSites.emplace_back( caller, in.u32() );
     }
     in.vec( g.keptForwards );
+    in.vec( g.externalCallSites );
     in.vec( g.provenSites );
     g.callDispositions = in.pod<CallDispositionCounts>();
     for( std::size_t i = 0, n = in.count( 24 ); i < n && in.ok; ++i )
@@ -641,7 +645,7 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     };
     const auto basesIn = [ & ]( const std::vector<std::pair<NodeId, NodeId>>& edges ) { return std::ranges::all_of( edges, [ & ]( const auto& e ) { return e.first < N && e.second < N; } ); };
     const bool inRange = in.ok && basesIn( g.renamedImportBases ) && symbolIds( g.outTargets ) && symbolIds( std::span<const std::uint32_t>( g.inEdges.colIndices(), g.inEdges.nnz() ) ) && nestedIds( g.implementors )
-                      && nestedIds( g.mentions ) && refIds( g.declinedSiteRef ) && refIds( g.keptForwards ) && provenSitesIn( g.provenSites ) && refIds( g.baseOutsideClauses ) && symbolIds( g.declinedSiteCaller )
+                      && nestedIds( g.mentions ) && refIds( g.declinedSiteRef ) && refIds( g.keptForwards ) && refIds( g.externalCallSites ) && std::ranges::is_sorted( g.externalCallSites ) && provenSitesIn( g.provenSites ) && refIds( g.baseOutsideClauses ) && symbolIds( g.declinedSiteCaller )
                       && symbolIds( g.declinedListCand ) && symbolIds( g.inertDeclinedCaller ) && std::ranges::is_sorted( g.outOff ) && std::ranges::is_sorted( g.declinedListOff )
                       && !g.declinedListOff.empty() && g.declinedListOff.back() == g.declinedListCand.size() && g.declinedListCallCount.size() + 1 == g.declinedListOff.size()
                       && g.declinedSiteList.size() == g.declinedSiteCaller.size() && g.declinedSiteRef.size() == g.declinedSiteCaller.size()

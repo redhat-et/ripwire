@@ -154,6 +154,7 @@ struct ResolveOut
     std::vector<std::pair<NodeId, std::uint32_t>> unresolvedSites;     // re-sorted after the merge, as before
     std::vector<std::pair<NodeId, std::uint32_t>> stdMemberDeclines;   // the same
     std::vector<std::uint32_t>                   keptForwards;         // ascending: the loop walks the references in order
+    std::vector<std::uint32_t>                   externalCallSites;    // the same order: Graph::externalCallSites (USES-EXTERNAL-CREDIT)
     std::vector<ProvenSite>                      provenSites;
     // ── the tier-3 / gate declines: one record each, naming a list in this worker's OWN interned pool ───────
     //    The pool is deduplicated exactly as the Graph's is (internCandidateList, which Graph::internDeclinedList
@@ -2637,7 +2638,17 @@ struct ResolveWorker : ResolveRefs
             {
                 switch( recvEv.types.rustBareNarrow( r, falseEdges.decide( r, *baseIds, feKept ), *baseIds, feKept, [ & ] { return falseEdges.isLocalOfCaller( r ); } ) )   // + a Rust bare call's `use`
                 {
-                    case FalseEdgeRules::Verdict::External: disposition = vetoExternal( r ); continue;
+                    case FalseEdgeRules::Verdict::External:
+                        // USES-EXTERNAL-CREDIT: no use-site of an in-tree namesake. Not when a binding of the qualifier is visible at the call —
+                        // a parameter, `:=`, `var`, range variable, receiver or result of the caller (or of a function enclosing it) spelled like
+                        // the package makes `strings.Fields( s )` a call on that value, which the import proves nothing about: its name-matched
+                        // --uses row stays (test/usesexternalcheck.sh arm H). decide()'s verdict, and so --callers, is unchanged.
+                        if( falseEdges.goImportProvesOutside( r ) && !recvEv.localSeenAt( r.fromSymbol, r.memberRoot, r.startByte ).has_value() )
+                        {
+                            out.externalCallSites.push_back( std::uint32_t( siteIndex ) );
+                        }
+                        disposition = vetoExternal( r );
+                        continue;
                     case FalseEdgeRules::Verdict::Local:    ++out.unresolvedOut[ r.fromSymbol ]; disposition = CallDisposition::Unresolved; continue;
                     case FalseEdgeRules::Verdict::Narrow:
                         ASSUME( !feKept.empty(), "Narrow is returned only while a candidate of the call's language survives" );
@@ -4150,6 +4161,7 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         g.unresolvedSites.insert( g.unresolvedSites.end(), o.unresolvedSites.begin(), o.unresolvedSites.end() );
         g.stdMemberDeclines.insert( g.stdMemberDeclines.end(), o.stdMemberDeclines.begin(), o.stdMemberDeclines.end() );
         g.keptForwards.insert( g.keptForwards.end(), o.keptForwards.begin(), o.keptForwards.end() );
+        g.externalCallSites.insert( g.externalCallSites.end(), o.externalCallSites.begin(), o.externalCallSites.end() );
         g.provenSites.insert( g.provenSites.end(), o.provenSites.begin(), o.provenSites.end() );
         // the declines: interned HERE, in reference order, so the list numbering is the serial loop's
         const auto boundBase = std::uint32_t( g.declinedSiteRef.size() );
@@ -4182,6 +4194,7 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         releaseStorage( o.unresolvedSites );
         releaseStorage( o.stdMemberDeclines );
         releaseStorage( o.keptForwards );
+        releaseStorage( o.externalCallSites );
         releaseStorage( o.provenSites );
         releaseStorage( o.declinedCand );
         releaseStorage( o.declinedListOff );
