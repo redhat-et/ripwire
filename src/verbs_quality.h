@@ -1838,31 +1838,6 @@ inline constexpr const char* kQdReusedCloneLegend =
     "row is printed beside it. sym= is the member list, helper= the reused helper, now= its fan-in (tokens= and at= read as on every "
     "clone row). ";
 
-// Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
-inline constexpr const char* kQdPlaceholderLegend =
-    "placeholder never gates: the finding is the stub or TODO the change added, never something that existed getting "
-    "worse. origin= is the symbol's own; on one that existed at the baseline it is sev=\"minor\". ";
-
-// Emitted only when a placeholder row carries facet="debug-leftover": what the facet counts.
-inline constexpr const char* kQdDebugLeftoverLegend =
-    "placeholder facet=\"debug-leftover\": the row's growth includes a native debug print the change added as a code line "
-    "(print, console.log, fmt.Println, dbg!, System.out.println, NSLog, p/pp/puts...), counted outside tests, vendored code, "
-    "CLI/script/tool paths and functions named for output; was= and now= count stubs, TODOs and prints together. ";
-// Emitted only when an error-masking row is sev="minor" — the one way that kind is ever minor, so the
-// sentence explains a state the reader is looking at and costs nothing on any other report.
-inline constexpr const char* kQdMaskReportOnlyLegend =
-    "An error-masking row is sev=\"minor\" when every construct it added is a widened shape that does not "
-    "gate in that language yet: log-only (a broad handler whose body only logs and never names the error) "
-    "or rethrow-only (the sole handler re-throws the error unchanged), or failure-default (below). ";
-
-// Emitted only when an error-masking row carries facet="failure-default".
-inline constexpr const char* kQdFailureDefaultLegend =
-    "facet=\"failure-default\" on an error-masking row: the change added a read, parse or spawn failure returned as an empty "
-    "success, in a function whose declared result cannot say it failed (a TypeScript catch or .catch returning [], null, {}, "
-    "false, 0 or '' around JSON.parse, an fs read, exec/spawn or fetch; a C++ value_or( empty ) on a file read). Report-only in "
-    "every language: a caller reads the failure as \"none\". A comment on the handler or the value_or line, a log call, or an "
-    "if that tests the read first refuses it. ";
-
 // QD-CREDIT-ROW — present when the document carries an <improved> section.
 inline constexpr const char* kQdImprovedLegend =
     "improved lists what this change made BETTER; it is never a row, never counted in regressions= and never gating. Each i is a "
@@ -2156,10 +2131,10 @@ struct QdRowReadingLegend
     const char*      legend;
 };
 inline constexpr QdRowReadingLegend kQdRowReadings[] = {
-    { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && r.isMinor; },      kQdMaskReportOnlyLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && !r.facet.empty(); }, kQdFailureDefaultLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "placeholder" && !r.facet.empty(); },   kQdDebugLeftoverLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::constructs_kind::kMaskName && r.isMinor; },      rw::quality::constructs_kind::kMaskReportOnlyLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::constructs_kind::kMaskName && !r.facet.empty(); }, rw::quality::constructs_kind::kFailureDefaultLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::constructs_kind::kPlaceholderName; },              rw::quality::constructs_kind::kPlaceholderLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::constructs_kind::kPlaceholderName && !r.facet.empty(); }, rw::quality::constructs_kind::kDebugLeftoverLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::perfshape_kind::kName; },  rw::quality::perfshape_kind::kLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return !r.blockAt.empty(); },                            kQdCloneBlockLegend },
