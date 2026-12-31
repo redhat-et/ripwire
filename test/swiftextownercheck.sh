@@ -189,6 +189,36 @@ func staticMk() -> Cap {
     return Cap.mk(a: 2)
 }
 EOF
+# K: a member of a type the tree does not define is reached bare from that type's extensions and a subclass, never from an
+# unrelated type (it is no free function: `withUnsafeMutableBytes(of:)` in `extension Slice` bound CoreMedia's
+# `extension CMBlockBuffer` member as one confident edge)
+mkdir -p "$TMP/oot"
+cat > "$TMP/oot/Ext.swift" <<'EOF'
+extension Array {
+    func pairsCount() -> Int { count / 2 }
+    func usesPairs() -> Int { pairsCount() }
+}
+
+extension UIView {
+    func addBadge() {}
+}
+EOF
+cat > "$TMP/oot/Use.swift" <<'EOF'
+struct Unrelated {
+    func run() -> Int {
+        return pairsCount()
+    }
+}
+
+final class BadgeView: UIView {
+    func setup() {
+        addBadge()
+    }
+}
+struct Other {
+    func pairsCount() -> Int { 0 }
+}
+EOF
 # S2: a protocol-extension default (`contains`) is the only path from a conformer's `lookup` up to probe → submit → buy
 cat > "$TMP/s2/Cache.swift" <<'EOF'
 protocol Cache {
@@ -362,6 +392,18 @@ echo "=== J. a body member keeps its callers beside a same-named extension membe
 callers_of_def "$TMP/ov" init Cap.swift:3 init
 callers_of_def "$TMP/ov" run  Cap.swift:4 typedRun selfRun
 callers_of_def "$TMP/ov" mk   Cap.swift:5 staticMk
+
+echo "=== K. a bare call reaches an out-of-tree type's extension member only from that type or a subclass ==="
+callers_are "$TMP/oot" Array.pairsCount usesPairs
+# Unrelated.run's bare `pairsCount()` names Other's and Array's member and can reach neither: a hedged row at most, never one edge
+out="$( rw "$TMP/oot" --callers=Array.pairsCount )"
+row="$( printf '%s' "$out" | grep -oE '<s [^>]*n="run"[^>]*>' | head -1 )"
+if printf '%s' "$out" | grep -q '<s [^>]*n="usesPairs"' && { [ -z "$row" ] || printf '%s' "$row" | grep -q 'via="name"'; }; then
+    ok "--callers=Array.pairsCount: Unrelated.run is no confident caller ($( [ -n "$row" ] && echo 'a via="name" row' || echo 'no row' ))"
+else
+    no "--callers=Array.pairsCount: Unrelated.run is a confident caller: $row"
+fi
+callers_are "$TMP/oot" UIView.addBadge setup
 
 echo "=== S2. --impact through a protocol-extension default reaches the callers, and never claims coverage while missing them ==="
 out="$( rw "$TMP/s2" --impact=MemoryCache.lookup )"
