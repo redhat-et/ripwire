@@ -771,7 +771,7 @@ function storyCards(s, { kick, head, stories, footText }){
     ]);
     y += 0.68;
   }
-  foot(s, "ripwire --metrics prints cx= ccx= tangle= on every function row; --quality-delta gates a new function at tangle 6 or more");
+  foot(s, "--metrics: cx= ccx= on every function row, tangle= when nonzero · --quality-delta gates a new function at tangle 6 or more");
   notes(s, [
     "SOURCES — every figure is ripwire --metrics output: cx= (cyclomatic), ccx= (cognitive), tangle=, nest=, loc=, steer=, locals= on the function's <s> row.",
     "- Binary: ripwire built from main 745bcf133 (2026-12-28; no change to the C/C++ metric walk between it and main cff13912c). Command: ripwire --no-cache --metrics --top-k=1000000 <root>.",
@@ -811,19 +811,18 @@ function storyCards(s, { kick, head, stories, footText }){
       ],
       why: "Each step is local: you can read one without holding the others. encryption_enabled is tested five times, but it is set once and never rewritten, so it steers nothing." },
     { x: MX + CW + 0.2, color: RED, tag: "ripwire · src/resolveworker.h — our own worst", name: "ResolveWorker::resolveRange",
-      line: "2,035 lines resolving each call to its definition. One loop body carries the decision in a few dozen bool and size_t flags.",
+      line: "2,035 lines resolving each call to its definition. One loop body carries the decision in 27 steering locals.",
       stats: [["2,035", "lines"], ["756", "cx"], ["1,268", "ccx"], ["8", "nest"], ["27", "steering"], ["56.1", "tangle"]],
       code: [
         "bool scipPinned = false;",
-        "bool bindingPinned  = false;",
-        "bool bindingLowConf = false;",
+        "bool bindingPinned = false;",
         "bool narrowed = false;       bool macroBound = false;",
-        "bool importPinned = false;   bool ifaceImpl  = false;",
+        "bool ifaceImpl = false;",
         "bool nameOnly = rustPathHedge;",
-        "std::size_t keepCount = 0;   std::size_t bestShare = 0;",
-        "...  each written in one rule, tested 10+ statements later",
+        "...  each rewritten after its declaration, then tested",
+        "     in a branch 10+ statements after its last write",
       ],
-      why: "173 locals, 27 of them steering: written in one place and tested in a branch far away. The names are good; the count and the distance are what you have to hold in your head." },
+      why: "173 locals, 27 of them steering: rewritten after the declaration, then tested in a branch 10+ statements after the last write. The names are good; the count and the distance are what you have to hold in your head." },
   ];
   for (const sd of sides){
     card(s, sd.x, 1.62, CW, 5.22);
@@ -845,7 +844,7 @@ function storyCards(s, { kick, head, stories, footText }){
   notes(s, [
     "SOURCES — ripwire --metrics rows (same binary and command as the previous slide's notes).",
     "- duckdb 84c19397, root src/: SingleFileBlockManager::CreateNewDatabase cx=10 ccx=11 nest=2 loc=111 locals=6 out=33, no steer=, no tangle= (0). The code lines on the card are abridged from its body; '...' marks the cuts. encryption_enabled: one auto declaration, then five if conditions read it.",
-    "- ripwire main cff13912c (2026-12-31): ResolveWorker::resolveRange cx=756 ccx=1268 nest=8 loc=2035 locals=173 steer=27 deep=558 tangle=56.1 tangle_raw=63.2 (the block cap lowered it). The highest tangle of any function in ripwire's src/. The declarations on the card are copied from its body, several per line, in source order.",
+    "- ripwire main cff13912c (2026-12-31): ResolveWorker::resolveRange cx=756 ccx=1268 nest=8 loc=2035 locals=173 steer=27 deep=558 tangle=56.1 tangle_raw=63.2 (the block cap lowered it). The highest tangle of any function in ripwire's src/. The declarations on the card are copied from its body, several per line, in source order (lines 1911 to 3015). Each is rewritten after its declaration and later read in a branch condition far from its last write: macroBound, for one, is set at line 2152 and tested in an if condition at line 2945.",
     "- encryption_enabled: declared with auto from options and never assigned again, so it is not a steering local (a steering local is written again after its declaration).",
     "WHY THIS PAIR: the motivating case for tangle is the right-hand shape, a 1000-line function with about 50 weakly named primitive locals. Length alone is not what hurts; length times tangle is. tangle encodes exactly that: S = T × log2(loc / 50), so a long body of named steps (T = 0) scores 0 at any length, and a short nested helper (loc ≤ 50) scores 0 at any depth.",
     "README.md, the nest= section, keeps the same distinction in its own table: humps= / deep= separate a long blocked-sequential body from a tangle that holds depth for hundreds of lines.",
@@ -904,7 +903,7 @@ function storyCards(s, { kick, head, stories, footText }){
     { text: "cx and ccx count the branches; neither sees the data flowing between them. ", options: { color: TEXT, bold: true } },
     { text: "tangle counts the primitive locals that carry a decision from one block to a branch far away, and its fix names the write line and the read line.", options: { color: MUTED } },
   ], { x: RX+0.22, y: 5.32, w: RW-0.44, h: 1.42, fontFace: SANS, fontSize: 12, valign: "middle", margin: 0 });
-  foot(s, "--quality-delta: exit 2 on a new function at tangle 6 or more · --metrics: tangle= and steer= on every row");
+  foot(s, "--quality-delta: exit 2 on a new function at tangle 6 or more · --metrics: tangle= and steer= on each row where they are nonzero");
   notes(s, [
     "SOURCE — the function is ILLUSTRATIVE, written for this deck; the slide says so. It is the smallest shape where tangle fires and cx and ccx do not, because no real function measured for the previous slides is tangle 6+ while under both other bars.",
     "- Measured with ripwire built from main 745bcf133 (2026-12-28; no change to the C/C++ metric walk between it and main cff13912c): --metrics row cx=10 ccx=10 loc=113 nest=2 steer=7 tangle=7.3 locals=7.",
