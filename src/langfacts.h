@@ -292,10 +292,8 @@ struct LangFacts
     /// declared inheritance chain (graph.h).
     bool mixinAncestry = false;
 
-    /// C++ and Java (#446): a class definition reads its base-clause types as @reference.base tags captures
-    /// (queries/cpp/tags.scm, queries/java/tags.scm), not through captureBases' kind chain — C++'s
-    /// captureSpecializationHeader still walks for template specializations. The languages this port has
-    /// not reached yet keep the walk.
+    /// A class definition reads its base-clause types as @reference.base captures in tags.scm (#446).
+    /// Other languages retain the captureBases walk, as do C++ template specializations.
     bool basesAsCaptures = false;
 
     /// Ruby: an element access `recv[ k ]` whose receiver the shape rules cannot classify (a call result, a richer expression) is
@@ -1004,7 +1002,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Java, .basesAsCaptures = true, .samLambdas = true, .samIgnoredMembers = kJavaObjectMethods, .anonymousImplementors = true, .baseImportEvidence = BaseImportEvidence::JvmImport,
       .writtenModule = WrittenModuleRule::DirsOnly,
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .assertionCalls = kJavaAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kJavaSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiJvmWords, .privateWords = kApiPrivateWords, .packageDirs = kApiInternalDirs }, .decoratorForm = DecoratorForm::AtSigil },
-    { .lang = Lang::Ruby, .classObjectLookup = true, .mixinAncestry = true, .keepsUnshapedSubscript = true, .constantPathReceiver = true,
+    { .lang = Lang::Ruby, .classObjectLookup = true, .mixinAncestry = true, .basesAsCaptures = true, .keepsUnshapedSubscript = true, .constantPathReceiver = true,
       .memberSeparator = "#", .writtenModule = WrittenModuleRule::ConstantPath, .instanceReceiver = "self",
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kRubySubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiRubyPrivate, .privateSections = kApiRubyPrivate, .publicSections = kApiRubyPublic }, .docBlocks = DocBlockForm::RubyBeginEnd },
     { .lang = Lang::Unknown, .notCode = true, .fileEdges = FileEdges::NotApplicable },
@@ -1019,7 +1017,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls, .evCounted = true, .subjectDeclKeywords = kLuaSubjectKeywords, .api = { .mark = ApiMark::Default, .privateWords = kApiLuaPrivate }, .docBlocks = DocBlockForm::LuaLongComment },
     { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls, .subjectDeclKeywords = kElixirSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiElixirPrivate }, .docBlocks = DocBlockForm::ElixirDocAttribute },
     { .lang = Lang::Dart, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true, .subjectDeclKeywords = kDartSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" }, .decoratorForm = DecoratorForm::AtSigil, .attributesAboveDef = true },
-    { .lang = Lang::Kotlin, .defScopeWalker = DefScopeWalker::Kotlin, .samFromJavaLambdas = true, .trailingLambdaScopeFns = true, .interfaceReadsAsClass = true, .anonymousImplementors = true, .overloadsWithoutArity = true,
+    { .lang = Lang::Kotlin, .defScopeWalker = DefScopeWalker::Kotlin, .basesAsCaptures = true, .samFromJavaLambdas = true, .trailingLambdaScopeFns = true, .interfaceReadsAsClass = true, .anonymousImplementors = true, .overloadsWithoutArity = true,
       .baseImportEvidence = BaseImportEvidence::JvmImport, .renamedImport = RenamedImport::DeclaredContainer, .renamedImportCallee = true, .writtenModule = WrittenModuleRule::DirsOnly,
       .implicitReceiver = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .edgeFamily = Lang::Java, .assertionCalls = kKotlinAssertionCalls, .subjectDeclKeywords = kKotlinSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords, .packageWords = kApiInternalWords, .packageDirs = kApiInternalDirs }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls, .subjectDeclKeywords = kGdSubjectKeywords, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" }, .decoratorForm = DecoratorForm::AtSigil },

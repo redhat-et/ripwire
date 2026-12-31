@@ -1,0 +1,3 @@
+### Added — a hostile-input gate for the optional SystemVerilog grammar (#1181, thanks @Henry-lge)
+
+`test/svhostilecheck.sh` feeds a build with `-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON` the input SystemVerilog trees really hold: Latin-1 bytes in comments, escaped identifiers made of XML metacharacters, 250-deep nesting, a 10,000-line macro, unclosed comments and strings, and a 2 MB netlist on one line. It checks that the XML stays well-formed and scrubbed, that `--json`, an MCP call and the `--html` data parse, that `--skipped` names every file the grammar could not vouch for, and that a warm run answers byte for byte what the cold run did. CI runs it on the leg that builds the grammar. No output changes.

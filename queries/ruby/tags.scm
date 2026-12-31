@@ -105,6 +105,13 @@
 ; class/module-nest gate — the schema is the ONE source of column names; add_column/remove_column/
 ; change_column are argument data and read nowhere (a column added then dropped never registers).
 
+; A superclass names its whole constant path, including the leading :: in `class B < ::Base`.
+; Only match a direct child of the clause. In `class C < Factory.make` the receiver is a constant
+; inside a call and says nothing about the resulting base (test/rubyinheritcheck.sh, #1125).
+(class
+  name: [(constant) (scope_resolution)]
+  superclass: (superclass [(constant) (scope_resolution)] @name) @reference.base)
+
 ; ---- mixin directives (family 4, slice 4a) ----
 ; `include M` / `extend M` / `prepend M` make M an ANCESTOR of the enclosing class or module: the class's own
 ; method lookup reaches M's methods, which is the edge `class C < B` mints. Each constant argument is captured

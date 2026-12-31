@@ -89,3 +89,29 @@
 (import_header
   (identifier
     (simple_identifier) @name .)) @reference.import
+
+; #1122 / #446: bases of the same named declarations that captureBases walked. The whole user_type
+; is @name (qualified names and generic arguments still go through emitBaseRef). @reference.base
+; sits on the specifier so its parent remains the owning declaration. Only constructor invocation
+; and explicit delegation wrap bases; a function_type's return type is not a base. Requiring the
+; declaration's name excludes anonymous companions; object expressions keep their separate path.
+(class_declaration
+  (type_identifier)
+  (delegation_specifier
+    [ (user_type) @name
+      (constructor_invocation (user_type) @name)
+      (explicit_delegation (user_type) @name) ]) @reference.base)
+
+(object_declaration
+  (type_identifier)
+  (delegation_specifier
+    [ (user_type) @name
+      (constructor_invocation (user_type) @name)
+      (explicit_delegation (user_type) @name) ]) @reference.base)
+
+(companion_object
+  (type_identifier)
+  (delegation_specifier
+    [ (user_type) @name
+      (constructor_invocation (user_type) @name)
+      (explicit_delegation (user_type) @name) ]) @reference.base)
