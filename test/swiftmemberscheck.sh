@@ -292,7 +292,8 @@ f6 --impact=Outer.swift:2     "$TMP/f6_impact"
 f6 --callers=Host.swift:7     "$TMP/f6_part"
 f6 --callers=TopPart.swift:1  "$TMP/f6_toppart"
 # rowAt FILE NAME P: the <s> row of NAME at p=P (empty when absent)
-rowAt(){ grep -o "<s [^>]*n=\"$2\" p=\"$3\"[^>]*>" "$1" | head -1; }
+# an extension member's row prints its owner (n="Outer.extBuildsInner", memberowner.h): the owner prefix is optional
+rowAt(){ grep -oE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$2\" p=\"$3\"[^>]*>" "$1" | head -1; }
 # the nested type lists every bare use inside its owner (any provenance), counted so a fixture nobody read fails
 want_listed(){ local file="$1" what="$2"; shift 2; local seen=0 miss=""
     while [ $# -ge 2 ]; do if [ -n "$( rowAt "$file" "$1" "$2" )" ]; then seen=$(( seen + 1 )); else miss="$miss $1@$2"; fi; shift 2; done
@@ -312,7 +313,7 @@ want_listed "$TMP/f6_inner" "--callers of Outer.Inner keeps its use directly in 
 want_unclaimed "$TMP/f6_top" "--callers of the top-level Inner takes none of Outer's bare uses unhedged" freeBuildsTopInner TopInner.swift:5 $INNER_USES
 # --impact: stop="covered" claims every reaching file is listed; it may say so only when those callers are in it
 if grep -q 'stop="covered' "$TMP/f6_impact"; then
-    imiss=""; for n in make siblingBuildsInner held extBuildsInner extTypeBuildsInner; do grep -q "<s [^>]*n=\"$n\"" "$TMP/f6_impact" || imiss="$imiss $n"; done
+    imiss=""; for n in make siblingBuildsInner held extBuildsInner extTypeBuildsInner; do grep -qE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$n\"" "$TMP/f6_impact" || imiss="$imiss $n"; done
     grep -q '<rf p="OuterExt.swift"' "$TMP/f6_impact" || imiss="$imiss OuterExt.swift"
     if [ -z "$imiss" ]; then ok "F6: --impact of Outer.Inner says stop=\"covered\" with every caller and OuterExt.swift listed"
     else no "F6: --impact of Outer.Inner says stop=\"covered\" but misses [$imiss ]"; fi

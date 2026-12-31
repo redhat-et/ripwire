@@ -99,8 +99,9 @@ enum class DefScopeWalker : std::uint8_t
     Zig,      // methods and nested types inside const-bound struct/enum/union/opaque containers (zigEnclosingScopeOf)
     SystemVerilog,   // the enclosing class/package/module/interface/program, or an out-of-body `Cls::m`'s class (svEnclosingScopeOf)
     SwiftTypes,      // #1153: a nested TYPE's immediate owner (a type, the extended type of an extension, a function), so an
-                     //   `extension A.B: P` names it (graph.h siblingPathAdmits); a member records none, so P2-D and the other scope
-                     //   readers see Swift members as before (an empty scope proves no package level: Swift records no filePackage)
+                     //   `extension A.B: P` names it (graph.h siblingPathAdmits); an EXTENSION member the extended type's last segment
+                     //   (audit S1: `T.m` selects it, a receiver call binds it); a type-body member records none and keeps its owner by
+                     //   containment, as before (an empty scope proves no package level: Swift records no filePackage)
 };
 
 /// How a bare call written through a RENAMED import (`import a.f as g; g()`) is pinned to what it imports (graph.h, #487). None: the

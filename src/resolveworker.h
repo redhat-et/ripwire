@@ -3112,8 +3112,12 @@ struct ResolveWorker : ResolveRefs
                     const bool goTypes      = std::ranges::find( kSelectorTypeOnlyByModule, r.lang ) != kSelectorTypeOnlyByModule.end();
                     const auto unreachable = [ & ]( NodeId c )
                     {
-                        const SymKind k = ing.symbols[ c ].kind;
-                        return ownerIsClass( c ).empty()
+                        const Symbol& candSym = ing.symbols[ c ];
+                        const SymKind k       = candSym.kind;
+                        // a Swift function with a scope is an extension member (DefScopeWalker::SwiftTypes scopes no other function):
+                        // a member of its type even when the tree defines no such class (`extension Array { func m() }`, audit S1)
+                        const bool extensionMember = !candSym.scope.empty() && langFacts( candSym.lang ).defScopeWalker == DefScopeWalker::SwiftTypes;
+                        return ownerIsClass( c ).empty() && !extensionMember
                             && ( k == SymKind::Function || ( goTypes && namespaceCompatible( RefRole::Type, k ) ) );
                     };
                     std::erase_if( cand, unreachable );

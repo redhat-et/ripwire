@@ -2162,15 +2162,66 @@ inline bool swiftLayoutClosesBefore( std::string_view src, std::size_t ownerStar
 inline constexpr std::array<std::string_view, 4> kSwiftTypeDeclKinds = { "class_declaration", "protocol_declaration", "typealias_declaration",
                                                                         "associatedtype_declaration" };
 
+// The member definitions an `extension T { … }` body can hold (queries/swift/tags.scm captures each).
+inline constexpr std::array<std::string_view, 5> kSwiftMemberDeclKinds = { "function_declaration", "property_declaration", "init_declaration",
+                                                                          "deinit_declaration", "subscript_declaration" };
+
+// The type the sugared extended type of `extension [T]` / `extension [K: V]` / `extension T?` names; "" for any other name node.
+inline std::string_view swiftSugarTypeOf( TSNode name ) noexcept
+{
+    const char* t = ts_node_type( name );
+    return kindIs( t, "array_type" ) ? "Array" : kindIs( t, "dictionary_type" ) ? "Dictionary" : kindIs( t, "optional_type" ) ? "Optional" : "";
+}
+
+// Swift (lang-apple audit S1): the type an EXTENSION member belongs to, read off its nearest owner: the last segment of the
+// extended type as written (`extension A.B where …: P` → "B", the immediate-segment contract of swiftTypeOwnerOf), or the
+// sugar's type (`extension [Int]` → "Array"). The type need not be in the tree (`extension Array`): the scope names it, and nothing
+// defines it. "" when the nearest owner is a type BODY (that member's owner is its container, as before), a function or closure
+// (a local), none (top level), or an ERROR node, and for an unindented member the layout closed the extension above
+// (swiftLayoutClosesBefore, the rule swiftTypeOwnerOf applies to a recovered type).
+inline std::string swiftExtensionMemberOwnerOf( TSNode def, TSNode nameNode, std::string_view src )
+{
+    for( TSNode p = parentOf( def ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        if( ts_node_is_error( p ) )
+        {
+            return {};
+        }
+        const bool typeDecl = kindIs( ts_node_type( p ), "class_declaration" );
+        if( !typeDecl && !swiftOwnerNameOf( p, src ) )
+        {
+            continue;   // a body, a statement, an `#if` block: no owner of its own
+        }
+        const TSNode name = typeDecl ? fieldChild( p, NodeField::Name ) : TSNode{};
+        if( ts_node_is_null( name ) || kindIs( ts_node_type( name ), "type_identifier" ) )
+        {
+            return {};   // a type body, a function, init, subscript or closure: not an extension
+        }
+        const std::size_t at = ts_node_start_byte( nameNode );
+        if( ts_node_has_error( p ) && lineIndentAt( src, at ).indent == 0 && swiftLayoutClosesBefore( src, ts_node_start_byte( p ), at ) )
+        {
+            return {};
+        }
+        const std::string_view sugar = swiftSugarTypeOf( name );
+        return !sugar.empty() ? std::string( sugar )
+             : kindIs( ts_node_type( name ), "user_type" ) ? finalSegment( swiftWrittenTypePath( name, src ) ) : std::string();
+    }
+    return {};
+}
+
 // Swift (DefScopeWalker::SwiftTypes, #1153 review): a nested TYPE's immediate owner (swiftOwnerNameOf of the nearest owner above it,
 // or, under an ERROR node the parse recovered, the header the layout shows: swiftOwnerFromLayout),
 // the IMMEDIATE-segment contract every scope walker keeps (`struct A { struct B { struct C {} } }` → C's "B"). graph.h
 // siblingPathAdmits reads it to match an `extension A.B: P` against the type it names. A function-local type scopes to its
-// function and a closure-local one to "{closure}", so neither reads as top-level. "" for a top-level type and for every definition
-// that is no type: a member keeps no scope, as before.
+// function and a closure-local one to "{closure}", so neither reads as top-level. "" for a top-level type. A member of an
+// extension scopes to the extended type (swiftExtensionMemberOwnerOf); a member of a type body keeps no scope, as before.
 inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
 {
     const TSNode def = parentOf( nameNode );
+    if( !ts_node_is_null( def ) && isOneOf( ts_node_type( def ), kSwiftMemberDeclKinds ) )
+    {
+        return swiftExtensionMemberOwnerOf( def, nameNode, src );
+    }
     if( ts_node_is_null( def ) || !isOneOf( ts_node_type( def ), kSwiftTypeDeclKinds ) )
     {
         return {};
