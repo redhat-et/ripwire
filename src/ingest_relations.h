@@ -31,9 +31,7 @@ inline bool isBaseTypeNode( const char* nt ) noexcept
         "user_type",              // Swift base/protocol type
         "generic_type",           // Java/TS `implements List<T>` — final segment is still the raw name
         "generic_name",           // C# `class Foo : IList<T>` — final segment is still the raw name
-        "qualified_name",         // C# `class Foo : Ns.Base` — dotted base/interface name; PHP `extends \Ns\Base`
-        "name",                   // PHP's identifier node kind — `class Foo extends Bar implements Baz`
-        "relative_name",          // PHP `extends namespace\Base` (namespace-relative)
+        "qualified_name",         // C# `class Foo : Ns.Base` — dotted base/interface name
     };
     for( const char* k : kBaseTypeKinds )
     {
@@ -1105,7 +1103,7 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 // Capture base classes for the inheritance/Lego view: walk a class node's base clause and emit an
 // inherit RawRef per base (derived → base). startByte sits inside the class header, so the enclosing
 // attribution assigns fromSymbol = the derived class. Explicit-syntax langs: C++/Java/Swift/
-// C#/PHP/Kotlin/Ruby. Ruby reuses the `superclass` clause name Java's extends clause already has, and
+// C#/Kotlin/Ruby. Ruby reuses the `superclass` clause name Java's extends clause already has, and
 // names its base with (constant)/(scope_resolution) — see isBaseTypeNodeIn. A Ruby MIXIN
 // (`include M` / `extend M` / `prepend M`) is a call in the class BODY, not a clause, so it is captured where
 // the call is read instead: the @reference.mixin capture (parser version 131; test/rubyreachcheck.sh). Lua is deliberately absent and it is a DISCLOSED non-goal, not an omission: Lua inheritance IS
@@ -1117,11 +1115,6 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 //               C++ base_class_clause → type_identifier ; Swift inheritance_specifier → user_type ;
 //               Java superclass → type_identifier ;
 //               C# base_list → identifier/generic_name/qualified_name (`class Foo : Base, IBar`) ;
-//               PHP base_clause / class_interface_clause → name/qualified_name/relative_name. PHP is the
-//               only language here whose EXTENDS and IMPLEMENTS clauses are two distinct node kinds that
-//               are both DIRECT children of the class node, so both are named above and neither wraps.
-//               A trait acquired with `use SomeTrait;` INSIDE the class body is NOT an inheritance edge
-//               here — it is a use_declaration under declaration_list, a different shape (disclosed).
 //   WRAPPED — the clause holds a wrapper that in turn holds the type node(s):
 //               Java super_interfaces → type_list → type_identifier
 //               C# base_list → primary_constructor_base_type → (its `type` field child) — a record's
@@ -1151,8 +1144,6 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
                                 || kindIs( ct, "super_interfaces" )      // Java   implements I, J   (wraps type_list)
                                 || kindIs( ct, "inheritance_specifier" ) // Swift  : Protocol
                                 || kindIs( ct, "base_list" )             // C#     : Base, IBar
-                                || kindIs( ct, "base_clause" )           // PHP    extends Base
-                                || kindIs( ct, "class_interface_clause" ) // PHP  implements I, J
                                 || kindIs( ct, "delegation_specifier" ); // Kotlin : Base(), Interface (one per base)
         if( !isClause )
         {
