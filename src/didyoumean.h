@@ -212,6 +212,12 @@ inline std::string_view foldedKey( std::string_view text, std::string& scratch )
     std::erase_if( scratch, []( char c ) { return c == '_' || c == '-'; } );
     return scratch;
 }
+
+// Separators the fold would remove, without the scratch copy: the bound rawDistance's band widens to.
+inline std::size_t foldedKeySize( std::string_view text ) noexcept
+{
+    return text.size() - static_cast<std::size_t>( std::ranges::count_if( text, []( char c ) { return c == '_' || c == '-'; } ) );
+}
 }   // namespace dym_detail
 
 struct NameQuery
@@ -255,8 +261,11 @@ struct NameQuery
         return cost <= budget ? std::min( raw, cost ) : raw;
     }
 
-    // A folded match can be many separators away. Trim equal ends and widen the band only
-    // until the true distance fits or the candidate loses to the last retained raw distance.
+    // A folded match can be many separators away, and the true raw distance is bounded by the
+    // separators the fold removed on both sides: every other edit would change the folded key and
+    // take the candidate out of this tier. That count caps the band, so the DP is linear in the
+    // name length even when the tie-break cap is unlimited (CodeRabbit on #1104: 100 folded-equal
+    // 2,000-character names cost ~0.5 s when the band widened to the full length).
     int rawDistance( std::string_view cand, std::size_t prefix, int cap ) const
     {
         std::string_view target = typed.lower;
@@ -269,7 +278,8 @@ struct NameQuery
         }
         const auto delta = dym_detail::lengthDelta( cand, target );
         if( delta > std::size_t( cap ) ) { return dym_detail::tooFar( cap ); }
-        int band = std::min( cap, std::max( 4, int( delta ) ) );
+        const auto separators = ( cand.size() - dym_detail::foldedKeySize( cand ) ) + ( target.size() - dym_detail::foldedKeySize( target ) );
+        int band = std::min( cap, std::max( { 4, int( delta ), int( std::min<std::size_t>( separators, std::numeric_limits<int>::max() ) ) } ) );
         for( ;; )
         {
             const int dist = dym_detail::boundedOsa( cand, target, band );
