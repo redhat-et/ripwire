@@ -45,16 +45,16 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-12-22 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-12-31 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 616 | 213 | 333 | **283** |
+| 624 | 215 | 336 | **288** |
 
-Plus 17 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 616 + 17 is the 633 constants this generator parses out of `src/`.
+Plus 24 ranking and apportionment parameters, in their own table below: they are not caps, they
+are not counted as caps, and 624 + 24 is the 648 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 616 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 463 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 624 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 471 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -105,7 +105,7 @@ measurement that chose it; listing them beside truncation caps invites tuning th
 
 The **anchor** column is read from each constant's own trailing comment. **unsourced** means the
 comment cites no measurement — the value came from somewhere, but not from anything a reader can
-check. All 18 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
+check. All 24 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
 the widest measured blast radius of any constant in this tree (14 invocations across 9 verbs, per
 `docs/TUNING.md`) and its entire stated provenance is the parenthetical `(aider's)`. Sourcing them
 means editing `src/`; a cited anchor that `docs/EVALS.md` does not contain makes this generator
@@ -130,6 +130,12 @@ refuse to write, so the column cannot be satisfied by pointing at nothing.
 | `kStage2MaxWeightX10` | `1000` | `src/forstage2.h` | **unsourced** | — |
 | `kStage2ShareMinRows` | `4` | `src/forstage2learn.h` | **unsourced** | in-file share needs a file of 4+ bodies |
 | `kStemTokMaxShare` | `2` | `src/mention.h` | **unsourced** | code files sharing one folded stem |
+| `kWorktreePriorCapPct` | `45.0` | `src/forworktreeprior.h` | **unsourced** | max edited-site bonus as % of top score (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorFileWindowRows` | `25` | `src/forworktreeprior.h` | **unsourced** | leading code rows checked for dirty-file overlap (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorMaxPeers` | `24` | `src/forworktreeprior.h` | **unsourced** | cap lifted non-site peers so large dirty files do not crowd page 1 (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorMinWordLen` | `4` | `src/forworktreeprior.h` | **unsourced** | minimum task subtoken length for dirty-file word gate (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorNamedRows` | `10` | `src/forworktreeprior.h` | **unsourced** | leading code rows checked for a task-spelled name or call-hop overlap (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorPeerCapPct` | `30.0` | `src/forworktreeprior.h` | **unsourced** | max 1-hop/same-file peer bonus as % of top score (bench/learned/worktree_prior/replay.py) |
 | `kZoneDistanceThreshold` | `0.5` | `src/arch.h` | **unsourced** | \|A+I-1\| past this → classify into pain/useless |
 
 ## Caps, by file
@@ -1055,6 +1061,16 @@ Discloses: `capped`, `bytes_capped`
 | `kForUnusedSitesShown` | `2` | — | at= sites on one row |
 | `kMaxLinesUp` | `24` | — | — |
 | `kMaxLinesUp` | `400` | — | — |
+
+### `src/forworktreeprior.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kWorktreeDiffMaxBytes` | `8388608` | — | cap streamed git diff bytes before degrading to unavailable |
+| `kWorktreeDiffMaxHunks` | `4096` | — | cap streamed git diff hunks before degrading to unavailable |
+| `kWorktreeMaxSpellingProbes` | `64` | — | bound Git children even when the read deadline is disabled |
 
 ### `src/gitmine.h`
 
