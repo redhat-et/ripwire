@@ -10,17 +10,21 @@
 #include "gitmine.h"
 #include "ingest.h"   // canonicalCrawlRoot, withinCanonicalRoot
 #include "infra/Diagnostics.h"
+#include "infra/emit.h"
 #include "infra/namesplit.h"
 #include "infra/sortutil.h"
+#include "infra/workcount.h"
 #include "lexical.h"
 #include "mention.h"
 #include "packtask.h"
 #include "situ.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cctype>
+#include <cstdlib>
 #include <ranges>
 #include <tuple>
 #include <filesystem>
@@ -102,24 +106,53 @@ struct WorktreePatch
 
 enum class PatchReadStatus : std::uint8_t { Ok, NoDiff, CapExceeded };
 
+// Test-only work counter (test/worktreepriorcheck.sh): the KMP search's character steps. A count, never a clock,
+// so the linearity arm cannot flake on a loaded host (the house rule, test/defsdeclfoldlinearcheck.sh).
+struct WorktreeKmpCounters
+{
+    std::atomic<std::uint64_t> passes { 0 };
+    std::atomic<std::uint64_t> compared { 0 };
+};
+
+inline WorktreeKmpCounters g_worktreeKmpCounters;
+
+// Reported at static destruction, after the verb that ran the search has returned; silent without the variable.
+struct WorktreeKmpCounterReporter
+{
+    ~WorktreeKmpCounterReporter()
+    {
+        if( std::getenv( "RIPWIRE_TEST_WORKTREE_KMP_COUNTERS" ) == nullptr ) { return; }
+        rw::emitTo( stderr, "ripwire: worktreekmp passes={} compared={}\n", g_worktreeKmpCounters.passes.load( std::memory_order_relaxed ),
+                    g_worktreeKmpCounters.compared.load( std::memory_order_relaxed ) );
+    }
+};
+
+inline WorktreeKmpCounterReporter g_worktreeKmpCounterReporter;
+
 // Linear-time KMP substring search: guarantees O(|hay| + |needle|) even on adversarial repeated-character lines.
 inline bool deletedCDeclPrefix( std::string_view oldLine, std::string_view needle )
 {
     if( needle.empty() || oldLine.find_first_of( ";}" ) == oldLine.npos ) { return false; }
+    std::uint64_t            compared = 0;
     std::vector<std::size_t> lps( needle.size() );
     const auto advance = [ & ]( std::size_t n, char c ) {
-        while( n && needle[n] != c ) { n = lps[n - 1]; }
+        while( n && needle[n] != c ) { ++compared; n = lps[n - 1]; }
+        ++compared;   // the step that decides whether the pattern advances
         return n + std::size_t( needle[n] == c );
     };
     for( std::size_t i = 1; i < needle.size(); ++i ) { lps[i] = advance( lps[i - 1], needle[i] ); }
+    bool hit = false;
     for( std::size_t i = 0, n = 0; i < oldLine.size(); ++i )
     {
         n = advance( n, oldLine[i] );
         if( n != needle.size() ) { continue; }
         const auto prefix = trimWs( oldLine.substr( 0, i + 1 - n ) );
-        return prefix.ends_with( ';' ) || prefix.ends_with( '}' );
+        hit = prefix.ends_with( ';' ) || prefix.ends_with( '}' );
+        break;
     }
-    return false;
+    g_worktreeKmpCounters.passes.fetch_add( 1, std::memory_order_relaxed );
+    g_worktreeKmpCounters.compared.fetch_add( compared, std::memory_order_relaxed );
+    return hit;
 }
 
 // Detect deleted same-line neighbor declarations or an edit preceding an unchanged trailing comment.

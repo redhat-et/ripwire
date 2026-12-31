@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/test/lib/clean-env.sh"; unset
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"; [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"; [ -x "$BIN" ] || { echo "no ripwire binary at $BIN"; exit 2; }
 fail=0
 if ! python3 -E - "$BIN" <<'PY'
-import json, os, shutil, signal, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
+import json, os, shutil, signal, subprocess, sys, tempfile, xml.etree.ElementTree as ET
 from pathlib import Path
 
 BIN, Q = sys.argv[1], "delayed parcel never reaches the depot"
@@ -328,7 +328,18 @@ with tempfile.TemporaryDirectory() as tmp:
     g(wt, "init", "-q"); commit(wt, "base"); g(wt, "config", "extensions.worktreeConfig", "true"); (wt / ".git/config.worktree").write_text('[remote "origin"]\n\tpromisor = true\n'); (wt / "store.c").write_text(single.replace("1;", "4;") + "\n")
     compare(wt, state="unavailable")
     src.write_text("int x; " + ("a" * 262144) + "\nint depot_load(void) { return 1; }\n"); commit(sp, "c"); src.write_text(("a" * 131072) + "b\nint depot_load(void) { return 4; }\n")
-    t_adv = time.monotonic(); adv_out = rw(sp, TASK, CAND, env=ON).stdout; assert time.monotonic() - t_adv < 5.0 and ET.fromstring(adv_out).get("worktree_prior") == "applied"
+    # A count, not a clock: the KMP search must stay linear on the repeated-character line, so the assertion cannot
+    # flake on a loaded host (the house rule, test/defsdeclfoldlinearcheck.sh). The naive search measured ~17e9 steps here.
+    adv_env = dict(ON, RIPWIRE_TEST_WORKTREE_KMP_COUNTERS="1")
+    adv_run = rw(sp, TASK, CAND, env=adv_env)
+    assert ET.fromstring(adv_run.stdout).get("worktree_prior") == "applied"
+    adv_line = [l for l in adv_run.stderr.splitlines() if "ripwire: worktreekmp " in l]
+    assert len(adv_line) == 1, adv_line
+    adv_counts = dict(part.split("=") for part in adv_line[0].split("ripwire: worktreekmp ", 1)[1].split())
+    assert int(adv_counts["passes"]) >= 1, adv_counts          # the search ran: a zero count would pass vacuously
+    adv_steps = 262151 + 131073
+    assert 0 < int(adv_counts["compared"]) <= 4 * adv_steps, (adv_counts, adv_steps)
+    assert "worktreekmp" not in rw(sp, TASK, CAND, env=ON).stderr   # the seam is test-only
     src.unlink(); (sp / "impl.c").write_text(single + "\n"); src.symlink_to("impl.c"); commit(sp, "c"); src.unlink(); src.symlink_to("./impl.c"); chk("symlink", False)
 
     # An ordinary method in a staged class survives the constructor; deleting only constructor code is not a site.
