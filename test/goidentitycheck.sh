@@ -19,7 +19,8 @@
 #      embedder's name records — never the whole tree's homes of a name.
 #   G0 (resolve.h appendGoPackageEdges): every Go import spec draws an edge to every non-test .go file of the ONE in-tree
 #      directory whose import path (nearest go.mod's module + the directory below it, or a local replace's) it names.
-#      Two directories carrying one path: no edge. A path outside the tree, a blank `_` import: no edge. Dependency views
+#      Two directories carrying one path: no edge, unless the go.work above the importer uses the module of one of them (#999,
+#      goModuleCensus's GoWorkspaces): that one, for the edge and for the call. A path outside the tree, a blank `_` import: no edge. Dependency views
 #      only: the call narrow reads none of these edges.
 #
 # ARMS (fixture test/goidentityfix; --no-cache runs)
@@ -39,7 +40,7 @@
 #   (E) G0: --dump-graph --role=import has the c.go → iface package edges, both files of the package    [FAILs on 7828c4fa4]
 #   (F) G0 near misses: iface_test.go is never a target; the blank import of pkg/b, `fmt`, the k8s.io path and the
 #       duplicated module path example.com/dup/x (two directories) draw no edge
-#   (G) G0 several modules in one tree (#999's layout, no go.work): moda's import of modb/pkg/client reaches both its files
+#   (G) G0 several modules in one tree (no go.work; W has #999's stale copy): moda's import of modb/pkg/client reaches both its files
 #   (Q) a FIFO named sub/go.mod: --callers=Leaf answers under a 20 s alarm and lists Top (the census refuses the FIFO as
 #       unreadable instead of blocking in open)                                                          [FAILs on 1a12b711e]
 #   (R1) two modules each replace example.com/lib with their own in-tree copy: each import reaches its own copy     [FAILs on 1a12b711e]
@@ -48,6 +49,15 @@
 #                                                                                                               [FAILs on 8d478dc8b]
 #   (R5) self-test: the R arms require the graph command's own exit status (a stub that prints a graph and exits 7);
 #        8d478dc8b's reppairs returned the JSON parser's status and accepted it
+#   (W1) #999: mod-b and a stale mod-b-old declare one module path, and go.work uses ./mod-a and ./mod-b: mod-a's import reaches
+#       both files of mod-b, its client.Dial() is a proven call of mod-b's Dial alone                       [FAILs on cff13912c]
+#   (W2) guard: the same tree with no go.work, with one that uses neither copy, or with one that uses both: declined, as before
+#   (W3) go.work wins over mod-a's own `replace example.com/org/mod-b => ../mod-b-old`, as `go list` answers  [FAILs on cff13912c]
+#   (W4) the go.work is a monorepo's own, below the crawl root, beside a standalone clone: its modules take its copy, and the
+#       clone (no go.work above it) is answered as before                                                   [FAILs on cff13912c]
+#   (W5) go.work spellings: `use ./dir` lines, comments, a quoted directory; a `use` in a comment and a `replace` are not read
+#   (W6) warm: editing, adding and removing go.work each change the next cached answer                      [FAILs on cff13912c]
+#   (W7) two workspace roots that both hold a mod-b: one root's go.work uses its own mod-b, never the other's  [FAILs on cff13912c]
 #   (M) G0 replace evidence: modc's go.mod replaces example.com/org/modb with a directory the tree lacks, so its import of
 #       modb/pkg/client draws NO edge (the in-tree modb is not what modc builds against); its `replace example.com/ext =>
 #       ./ext` reaches ext/ext.go
@@ -247,6 +257,80 @@ printf '#!/bin/sh\n"%s" "$@"\nexit 7\n' "$BIN" >"$TMP/failbin"; chmod +x "$TMP/f
 r5="$( BIN="$TMP/failbin" reppairs "$TMP/r2" )"
 if [ "$r5" = "RC=7" ]; then ok "(R5) a graph command exiting 7 after printing a graph is a failure: $r5"
 else no "(R5) reppairs accepted a failing graph command: [${r5}]"; fi
+
+echo "=== (W) a go.work names which copy of a module the build uses (#999) ==="
+# mkwork DIR: mod-a imports example.com/org/mod-b/pkg/client and calls client.Dial(); mod-b and mod-b-old both declare that module
+mkwork(){
+    local d="$1" copy; mkdir -p "$d/mod-a/cmd/app" "$d/mod-b/pkg/client" "$d/mod-b-old/pkg/client"
+    printf 'module example.com/org/mod-a\n\ngo 1.22\n\nrequire example.com/org/mod-b v0.0.0\n' >"$d/mod-a/go.mod"
+    printf 'package main\n\nimport "example.com/org/mod-b/pkg/client"\n\nfunc main() { client.Dial() }\n' >"$d/mod-a/cmd/app/main.go"
+    for copy in mod-b mod-b-old; do
+        printf 'module example.com/org/mod-b\n\ngo 1.22\n' >"$d/$copy/go.mod"
+        printf 'package client\n\nfunc Dial() int { return 1 }\n' >"$d/$copy/pkg/client/client.go"
+    done
+    printf 'package client\n\ntype Options struct{ Addr string }\n' >"$d/mod-b/pkg/client/options.go"
+}
+gowork(){ local d="$1"; shift; printf 'go 1.22\n\nuse (\n' >"$d/go.work"; printf '\t%s\n' "$@" >>"$d/go.work"; printf ')\n' >>"$d/go.work"; }
+# dialrow DIR FILE [cache dir]: main's row among the callers of FILE's Dial ("RC=<n>" when the command fails)
+dialrow(){
+    local rc cache=(--no-cache); [ $# -gt 2 ] && cache=(--cache="$3")
+    ( cd "$1" && "$BIN" . "${cache[@]}" --callers="$2:Dial" ) >"$TMP/w" 2>/dev/null; rc=$?
+    [ "$rc" -eq 0 ] || { printf 'RC=%s' "$rc"; return; }
+    sed 's/<!--[^>]*-->//g' "$TMP/w" | grep -o '<s t="[a-z]*" n="main"[^>]*>' | tr '\n' ' '
+}
+# work_arm ARM DIR PREFIX WHAT: mod-a under PREFIX reaches PREFIX's mod-b, both files, and is a proven caller of its Dial only
+work_arm(){
+    local arm="$1" d="$2" pre="$3" what="$4" edges want new old
+    edges="$( reppairs "$d" )"; want="${pre}mod-a/cmd/app/main.go->${pre}mod-b/pkg/client/client.go ${pre}mod-a/cmd/app/main.go->${pre}mod-b/pkg/client/options.go"
+    new="$( dialrow "$d" "${pre}mod-b/pkg/client/client.go" )"; old="$( dialrow "$d" mod-b-old/pkg/client/client.go )"
+    if [ "$edges" = "$want" ] && [ -n "$new" ] && [ -z "$old" ] && ! grep -q 'RC=\|via=\|prov=' <<<"$new"; then ok "$arm $what: $edges; proven caller $new"
+    else no "$arm $what: edges=[$edges] want=[$want]; callers of mod-b's Dial=[${new:-none}], of mod-b-old's=[${old:-none}]"; fi
+}
+# declined_arm DIR WHAT: neither copy is chosen, for the import or for the call
+declined_arm(){
+    local edges new old; edges="$( reppairs "$1" )"
+    new="$( dialrow "$1" mod-b/pkg/client/client.go )"; old="$( dialrow "$1" mod-b-old/pkg/client/client.go )"
+    if [ -z "$edges$new$old" ]; then ok "(W2) $2: no edge and no caller, as before"
+    else no "(W2) $2: edges=[$edges] callers of mod-b's Dial=[$new], of mod-b-old's=[$old]"; fi
+}
+W="$TMP/w1"; mkwork "$W"
+declined_arm "$W" "no go.work"
+gowork "$W" ./mod-a;                          declined_arm "$W" "a go.work that uses neither copy"
+gowork "$W" ./mod-a ./mod-b ./mod-b-old;      declined_arm "$W" "a go.work that uses both (Go refuses it)"
+gowork "$W" ./mod-b;                          declined_arm "$W" "a go.work that leaves the importer's module out"
+gowork "$W" ./mod-a ../elsewhere/mod-b;       declined_arm "$W" "a used directory outside the tree"
+gowork "$W" ./mod-a ./mod-b;                  work_arm "(W1)" "$W" "" "the used copy answers"
+printf '\nreplace example.com/org/mod-b => ../mod-b-old\n' >>"$W/mod-a/go.mod"
+work_arm "(W3)" "$W" "" "go.work wins over the importer's go.mod replace"
+
+W="$TMP/w4"; mkwork "$W/mono"; mv "$W/mono/mod-b-old" "$W/mod-b-old"; gowork "$W/mono" ./mod-a ./mod-b
+mkdir -p "$W/mod-b-old/cmd/tool"; printf 'package main\n\nimport "example.com/org/mod-b/pkg/client"\n\nfunc tool() { client.Dial() }\n' >"$W/mod-b-old/cmd/tool/tool.go"
+work_arm "(W4)" "$W" mono/ "a monorepo's go.work below the crawl root"
+
+W="$TMP/w5"; mkwork "$W"
+printf 'go 1.22\n\n// use ./mod-b-old\nuse ./mod-a // the app\nuse "./mod-b"\n' >"$W/go.work"; work_arm "(W5)" "$W" "" "one-line use, a comment and a quoted directory"
+printf 'go 1.22\n\nuse (\n\t// ./mod-b-old\n\t"./mod-a"\n\n\t./mod-b/ // the client\n)\n' >"$W/go.work"; work_arm "(W5)" "$W" "" "a block with comments, a quoted directory and a trailing slash"
+# a go.work replace is not read: `go build` takes mod-b here, and this tree still declines (under-counts, never guesses)
+printf 'go 1.22\n\nuse ./mod-a\n\nreplace example.com/org/mod-b => ./mod-b\n' >"$W/go.work"; declined_arm "$W" "a go.work that names the copy only in a replace"
+
+W="$TMP/w6"; mkwork "$W"; C="$TMP/w6cache"
+now="$( dialrow "$W" mod-b/pkg/client/client.go "$C" )/$( dialrow "$W" mod-b-old/pkg/client/client.go "$C" )"
+gowork "$W" ./mod-a ./mod-b;     used="$( dialrow "$W" mod-b/pkg/client/client.go "$C" )/$( dialrow "$W" mod-b-old/pkg/client/client.go "$C" )"
+gowork "$W" ./mod-a ./mod-b-old; swap="$( dialrow "$W" mod-b/pkg/client/client.go "$C" )/$( dialrow "$W" mod-b-old/pkg/client/client.go "$C" )"
+rm "$W/go.work";                 gone="$( dialrow "$W" mod-b/pkg/client/client.go "$C" )/$( dialrow "$W" mod-b-old/pkg/client/client.go "$C" )"
+if [ "$now" = / ] && [[ "$used" == "<s "*/ ]] && [[ "$swap" == "/<s "* ]] && [ "$gone" = / ]; then ok "(W6) a cached run follows go.work as it is added, edited and removed"
+else no "(W6) cached callers of mod-b's Dial / mod-b-old's: none=[$now] uses mod-b=[$used] uses mod-b-old=[$swap] removed=[$gone]"; fi
+
+# the roots' spelling, and two roots of one name (labelled apart), do not matter
+W="$TMP/w7"; mkwork "$W/one"; mkwork "$W/two"; gowork "$W/one" ./mod-a ./mod-b; rm -r "$W/two/mod-a" "$W/two/mod-b-old"
+mkdir "$W/x"; cp -r "$W/two" "$W/x/one"
+for roots in "one two" "./one $W/two" "$W/one $W/two" "one x/one"; do
+    # shellcheck disable=SC2086  # two roots, split on purpose
+    ( cd "$W" && "$BIN" $roots --no-cache --callees=main ) 2>/dev/null >"$TMP/w"; rc=$?
+    got="$( sed 's/<!--[^>]*-->//g' "$TMP/w" | grep -o '<s t="[a-z]*" n="Dial"[^>]*>' | tr '\n' ' ' )"
+    if [ "$rc" -eq 0 ] && grep -qx '<s t="fn" n="Dial" p="\(w7/\)\?one/mod-b/pkg/client/client.go:3"/> ' <<<"$got"; then ok "(W7) roots $roots: main reaches its own root's used copy: $got"
+    else no "(W7) roots $roots: rc=$rc, main's Dial=[$got] want the first root's mod-b/pkg/client/client.go:3 alone"; fi
+done
 
 if [ "$fail" -eq 0 ]; then echo "goidentitycheck: PASS"; else echo "goidentitycheck: FAIL"; fi
 exit "$fail"

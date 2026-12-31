@@ -2482,6 +2482,35 @@ inline std::uint32_t resolveGoImport( std::string_view target, const WsIncludeCt
 // Moved from graph.h (FE-A / FE-B) and receiverevidence.h for GO-IDENTITY: the include adjacency below reads the same package
 // paths the false-edge rules and receiver evidence read, so one census serves all three.
 
+// #999: which in-tree copy of a package a go.work selects. Two go.mod files may declare one module path (a stale copy, a clone
+// beside a monorepo); the build of a module that a go.work `use`s takes the copy that go.work `use`s too, and takes it even over
+// a replace in the importer's own go.mod (`go list` does). go.mod files are numbered in the order the census meets them.
+struct GoWorkspaces
+{
+    std::vector<std::uint32_t>                       moduleOf;       // fileId → its go.mod (kNoFile: none)
+    std::vector<std::uint32_t>                       workspaceOf;    // go.mod → the go.work nearest above it, when that uses it (kNoFile: none)
+    std::vector<HashMap<std::string, std::uint32_t>> packageModule;  // go.work → import path → the used go.mod holding that package (kNoFile: two do)
+
+    // the go.mod whose copy of package `path` the build of file `importer` takes; kNoFile when no go.work decides it
+    std::uint32_t selected( std::uint32_t importer, std::string_view path ) const
+    {
+        const std::uint32_t module = importer < moduleOf.size() ? moduleOf[ importer ] : kNoFile;
+        const std::uint32_t work   = module != kNoFile ? workspaceOf[ module ] : kNoFile;
+        if( work == kNoFile )
+        {
+            return kNoFile;
+        }
+        const auto it = packageModule[ work ].find( std::string( path ) );
+        return it == packageModule[ work ].end() ? kNoFile : it->second;
+    }
+    // is file `f`, whose package carries `path`, in a copy that the build of file `importer` does not take
+    bool passesOver( std::uint32_t importer, std::uint32_t f, std::string_view path ) const
+    {
+        const std::uint32_t taken = selected( importer, path );
+        return taken != kNoFile && moduleOf[ f ] != taken;
+    }
+};
+
 // FE-B: each Go file's package import paths, built by goModuleCensus below — the nearest go.mod's module path plus the
 // directory below it, and the path a LOCAL `replace L => ./D` gives a file under D (L plus the directory below D). A
 // module-alias call proves a candidate by one of these paths EXACTLY. The directory-tail rule is left only for a candidate
@@ -2491,6 +2520,7 @@ struct GoPackagePaths
     std::vector<std::string>   nearest;    // fileId → "" when no go.mod with a module line sits at or above the file
     std::vector<std::string>   replaced;   // fileId → "" when no local replace maps the file's directory
     HashMap<std::string, char> known;      // every non-empty path in either table
+    GoWorkspaces               workspaces; // #999: which copy answers when two go.mod files declare one module path
 
     // file `f`'s entry in `table` ("" when none)
     static std::string_view pathIn( const std::vector<std::string>& table, std::uint32_t f ) noexcept
@@ -2505,6 +2535,11 @@ struct GoPackagePaths
     bool names( std::uint32_t f, std::string_view path ) const noexcept
     {
         return !path.empty() && ( pathIn( nearest, f ) == path || pathIn( replaced, f ) == path );
+    }
+    // does `path`, imported by file `importer`, name file `f`'s package: as above, less a copy the importer's go.work passes over
+    bool namesFor( std::uint32_t importer, std::uint32_t f, std::string_view path ) const
+    {
+        return names( f, path ) && !workspaces.passesOver( importer, f, path );
     }
     void note( std::vector<std::string>& table, std::uint32_t f, std::string path )
     {
@@ -2569,6 +2604,25 @@ inline std::vector<std::pair<std::string, std::string>> goLocalReplaces( std::st
         }
     }
     return out;
+}
+
+// #999: the directory one go.work line uses, as written, its comment cut and its ends trimmed: `use ./dir`, or a line of a `use ( … )`
+// block, which `inBlock` follows from line to line. "" for any other line.
+inline std::string_view goWorkUseOf( std::string_view line, bool& inBlock )
+{
+    if( inBlock )
+    {
+        inBlock = !line.starts_with( ')' );
+        return inBlock ? goModToken( line ) : std::string_view{};
+    }
+    if( !line.starts_with( "use" ) )
+    {
+        return {};
+    }
+    line.remove_prefix( 3 );
+    inBlock = trimWs( line ) == "(";
+    const bool oneLine = !inBlock && ( line.starts_with( ' ' ) || line.starts_with( '\t' ) );   // `used` is another word
+    return oneLine ? goModToken( line ) : std::string_view{};
 }
 
 // The module paths a go.mod puts in the tree: its `module` line, and the left side of every local replace.
@@ -2685,6 +2739,130 @@ struct GoModReads
     }
 };
 
+// #999: disk directory `base` followed by the go.work path `written`, kept in base's spelling (the census's keys). nullopt: `written`
+// is absolute, or climbs above the first directory of `base`
+inline std::optional<std::string> goWorkDirAt( std::string base, std::string_view written )
+{
+    if( written.starts_with( '/' ) )
+    {
+        return std::nullopt;
+    }
+    for( const auto part : written | std::views::split( '/' ) )
+    {
+        const std::string_view seg( part.begin(), part.end() );
+        if( seg.empty() || seg == "." )
+        {
+            continue;
+        }
+        if( seg != ".." )
+        {
+            base.append( 1, '/' ).append( seg );
+            continue;
+        }
+        const std::size_t cut = base.rfind( '/' );
+        if( cut == std::string::npos || std::string_view( base ).substr( cut + 1 ) == ".." )
+        {
+            return std::nullopt;
+        }
+        base.resize( cut );
+    }
+    return base;
+}
+
+// #999: the disk directories that go.work `text`, in disk directory `disk`, uses
+inline HashSet<std::string> goWorkUsedDirs( std::string_view text, const std::string& disk )
+{
+    HashSet<std::string> used;
+    bool                 inBlock = false;
+    for( std::size_t at = 0; at < text.size(); )
+    {
+        const std::size_t      end     = std::min( text.find( '\n', at ), text.size() );
+        const std::string_view line    = text.substr( at, end - at );
+        const std::string_view written = goWorkUseOf( trimWs( line.substr( 0, line.find( "//" ) ) ), inBlock );
+        at = end + 1;
+        if( std::optional<std::string> dir = written.empty() ? std::nullopt : goWorkDirAt( disk, written ) )
+        {
+            used.insert( std::move( *dir ) );
+        }
+    }
+    return used;
+}
+
+// #999: the go.mod files the census met, numbered, and the go.work files found above them, each read once. Directories are spelled
+// as on disk: two workspace roots may hold one root-relative path.
+struct GoWorkReads
+{
+    HashMap<std::string, std::uint32_t> moduleAt;   // go.mod directory → its number
+    HashMap<std::string, std::uint32_t> workAt;     // directory → its go.work's number (kNoFile: it holds none)
+    std::vector<HashSet<std::string>>   usedDirs;   // go.work → the directories it uses
+
+    // the go.work in directory `disk`, read on first use
+    std::uint32_t workIn( const std::string& disk )
+    {
+        const auto [ it, fresh ] = workAt.try_emplace( disk, kNoFile );
+        const std::optional<std::string> text = fresh ? docparse::detail::readWholeFile( disk + "/go.work" ) : std::nullopt;
+        if( text )
+        {
+            it->second = std::uint32_t( usedDirs.size() );
+            usedDirs.push_back( goWorkUsedDirs( *text, disk ) );
+        }
+        return it->second;
+    }
+
+    // the go.work that governs a build in directory `moduleDisk` (`dir` below its root): the nearest one at or above it inside the
+    // root, and only when it uses that directory (Go refuses to build a module its go.work leaves out). kNoFile: none
+    std::uint32_t workspaceFor( const std::string& moduleDisk, std::string_view dir )
+    {
+        std::string disk = moduleDisk;
+        while( true )
+        {
+            if( const std::uint32_t work = workIn( disk ); work != kNoFile )
+            {
+                return usedDirs[ work ].contains( moduleDisk ) ? work : kNoFile;
+            }
+            const std::size_t diskCut = disk.rfind( '/' );
+            if( dir.empty() || diskCut == std::string::npos )
+            {
+                return kNoFile;
+            }
+            disk.resize( diskCut );
+            const std::size_t cut = dir.rfind( '/' );
+            dir = dir.substr( 0, cut == std::string_view::npos ? 0 : cut );
+        }
+    }
+
+    // file `f`'s go.mod sits in directory `disk` (root-relative `modDir`): the file gets its number, and a new go.mod its workspace
+    void noteModule( const IngestResult& ing, GoWorkspaces& out, std::uint32_t f, const std::string& disk, std::string_view modDir )
+    {
+        std::uint32_t& module = moduleAt.try_emplace( disk, kNoFile ).first->second;
+        if( module == kNoFile )
+        {
+            module = std::uint32_t( out.workspaceOf.size() );
+            // a workspace of several roots leads modDir with the root's label, which is no directory
+            out.workspaceOf.push_back( workspaceFor( disk, ing.fileRoot.empty() ? modDir : stripRootLabel( modDir, ing.rootLabels[ ing.fileRoot[ f ] ] ) ) );
+        }
+        out.moduleOf.resize( f, kNoFile );   // the files before it that sit under no go.mod
+        out.moduleOf.push_back( module );
+    }
+
+    // go.mod → the go.work files that use it
+    std::vector<std::vector<std::uint32_t>> worksUsing() const
+    {
+        std::vector<std::vector<std::uint32_t>> works( moduleAt.size() );
+        for( std::uint32_t work = 0; work < std::uint32_t( usedDirs.size() ); ++work )
+        {
+            for( const std::string& dir : usedDirs[ work ] )
+            {
+                if( const auto module = moduleAt.find( dir ); module != moduleAt.end() )
+                {
+                    works[ module->second ].push_back( work );
+                }
+            }
+        }
+        return works;
+    }
+};
+
 // The Go module census of one ingest (goModuleCensus below): every in-tree go.mod's module path (sorted), which files sit
 // under a go.mod inside the root, and each Go file's package import paths.
 struct GoModuleCensus
@@ -2776,6 +2954,29 @@ inline void noteGoReplaceSet( GoModuleCensus& census, const GoModReads& reads, H
     census.replaceSetOf[ fileId ] = at->second;
 }
 
+// #999: per go.work, the module that holds each package of the modules it uses. A `_test.go` file makes no importable package
+inline void noteGoWorkspacePackages( const IngestResult& ing, GoPackagePaths& packages, const GoWorkReads& reads )
+{
+    GoWorkspaces& out = packages.workspaces;
+    out.moduleOf.resize( ing.files.size(), kNoFile );
+    out.packageModule.resize( reads.usedDirs.size() );
+    const std::vector<std::vector<std::uint32_t>> worksUsing = reads.worksUsing();
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ) && !reads.usedDirs.empty(); ++f )
+    {
+        const std::string&  path   = packages.nearest[ f ];
+        const std::uint32_t module = out.moduleOf[ f ];
+        if( path.empty() || rootRelPath( ing, f ).ends_with( "_test.go" ) )
+        {
+            continue;
+        }
+        for( const std::uint32_t work : worksUsing[ module ] )
+        {
+            const auto [ it, fresh ] = out.packageModule[ work ].try_emplace( path, module );
+            it->second = fresh || it->second == module ? module : kNoFile;   // two used modules hold it: Go refuses that go.work
+        }
+    }
+}
+
 // FE-A's Go module census: for every Go file (by its .go name, so a doc.go of only `package x` and its comment counts too),
 // the go.mod at or above its directory INSIDE the root (read once per directory); every module path found joins `modules`.
 // A file with none above it is unknown (underModule 0). graph.h's false-edge rules keep it (collectGoModules), and
@@ -2788,6 +2989,7 @@ inline GoModuleCensus goModuleCensus( const IngestResult& ing )
     census.packages.replaced.assign( ing.files.size(), std::string{} );
     census.replaceSetOf.assign( ing.files.size(), kNoFile );
     GoModReads                          reads;
+    GoWorkReads                         works;
     HashMap<std::string, char>          seenModule;
     HashMap<std::string, std::uint32_t> replaceSetAt;   // go.mod disk directory → its replaceSets entry
     std::vector<char>          isGoFile( ing.files.size(), 0 );
@@ -2817,6 +3019,7 @@ inline GoModuleCensus goModuleCensus( const IngestResult& ing )
                 census.underModule[ f ] = 1;
                 noteGoPackagePath( ing, census, reads, disk, f, modDir );
                 noteGoReplaceSet( census, reads, replaceSetAt, disk, f );
+                works.noteModule( ing, census.packages.workspaces, f, disk, modDir );
                 for( const std::string& m : paths )
                 {
                     if( seenModule.try_emplace( m, '\0' ).second )
@@ -2836,6 +3039,7 @@ inline GoModuleCensus goModuleCensus( const IngestResult& ing )
     std::sort( census.modules.begin(), census.modules.end() );         // determinism: discovery order follows file order
     std::sort( reads.replacedDirs.begin(), reads.replacedDirs.end() );   // ... and so would a tie between two replaces of one dir
     noteGoReplacedPaths( ing, census, isGoFile, reads.replacedDirs );
+    noteGoWorkspacePackages( ing, census.packages, works );
     return census;
 }
 
@@ -2918,7 +3122,8 @@ inline std::span<const std::uint32_t> replacedPackageFiles( const GoReplace& r, 
 // goModuleCensus gives every Go file (the nearest go.mod's module path plus the directory below it, or a local replace's
 // path). Each spec a file writes (its ModuleAlias binding: aliased, dot and plain alike; a blank `_` import binds nothing
 // and draws nothing) draws an edge to every file of the package that path names, when exactly ONE in-tree directory
-// carries the path (two directories: no edge, never a guess). A path no in-tree package carries (`fmt`,
+// carries the path (two directories: no edge, never a guess, unless the importer's go.work uses exactly one of the two: that
+// one, #999). A path no in-tree package carries (`fmt`,
 // `k8s.io/api/core/v1`, an in-module path whose directory holds no Go file) draws none. A path a local replace in the
 // importer's own go.mod maps is that replace's: only the directory it names in the tree answers (a sibling root's is
 // resolveGoImport's, a missing one draws nothing), never a namesake module's. A `_test.go` file is never one of a
@@ -2944,15 +3149,28 @@ inline void appendGoPackageEdges( const IngestResult& ing, std::vector<std::uint
     {
         drawn.insert( hashutil::packPair( edgeFrom[ k ], edgeTo[ k ] ) );
     }
+    // the files that carry `path` for file `importer`: the package its own go.mod's local replace names, else the one package of that path,
+    // or both copies of it where its go.work takes one of the two (#999: before a replace; passesOver then drops the other)
+    const auto importedFiles = [ & ]( std::uint32_t importer, std::string_view path ) -> std::span<const std::uint32_t>
+    {
+        const bool       used  = census.packages.workspaces.selected( importer, path ) != kNoFile;
+        const GoReplace* local = used ? nullptr : census.replaceFor( importer, path );
+        const auto       it    = packageOf.find( path );
+        if( local != nullptr )
+        {
+            return replacedPackageFiles( *local, path, packageInDir );
+        }
+        return it != packageOf.end() && ( used || !packages[ it->second ].twoDirs ) ? std::span<const std::uint32_t>( packages[ it->second ].files )
+                                                                                    : std::span<const std::uint32_t>{};
+    };
     for( const Binding& b : ing.bindings | std::views::filter( goSpec ) )
     {
         const std::string_view path  = b.typeName;
-        const GoReplace*       local = census.replaceFor( b.fileId, path );
-        const auto             it    = packageOf.find( path );
-        const std::span<const std::uint32_t> files = local != nullptr ? replacedPackageFiles( *local, path, packageInDir )
-                                                   : it == packageOf.end() || packages[ it->second ].twoDirs
-                                                   ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( packages[ it->second ].files );
-        for( const std::uint32_t to : files | std::views::filter( [ & ]( std::uint32_t t ) { return t != b.fileId && drawn.insert( hashutil::packPair( b.fileId, t ) ).second; } ) )
+        const auto             draws = [ & ]( std::uint32_t t )
+        {
+            return t != b.fileId && !census.packages.workspaces.passesOver( b.fileId, t, path ) && drawn.insert( hashutil::packPair( b.fileId, t ) ).second;
+        };
+        for( const std::uint32_t to : importedFiles( b.fileId, path ) | std::views::filter( draws ) )
         {
             edgeFrom.push_back( b.fileId );
             edgeTo.push_back( to );
