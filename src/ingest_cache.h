@@ -434,7 +434,11 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 484;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 496;          // bump on any grammar/.scm/extraction change
+                                                      // 496 = 2026-12-31, lane SWIFT-EXT, audit S1 (PLACEHOLDER above main's 484; 486-494 are held by open PRs and other
+                                                      //   lanes; the landing renumbers; rich 497): a member of a Swift `extension T { }` records Symbol::scope = the extended
+                                                      //   type's last written segment (ingest_names.h swiftExtensionMemberOwnerOf). No record format moves (scope was already
+                                                      //   cached); a 484 cache holds those members scope-less, and a warm run would serve them. kCacheVersion unchanged (66).
                                                       // 484 = 2026-12-29, fix/swift-params (S4, port of lane swift-params-073; PLACEHOLDER above main's 480 and the
                                                       //   open PR's 482 (#1190); the landing renumbers; rich file tag 485): a Swift callable's params=
                                                       //   counts the def's own `parameter` children (LangFacts::defChildParams, ingest_metrics.h countDefChildParams) —
