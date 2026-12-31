@@ -1405,6 +1405,7 @@ struct CallResultTypes
         }
         return f < rust.crateOf.size() ? rust.crateOf[ f ] : kNoCrate;
     }
+    mutable bool pathByCrateName = false;   // did the last rustModuleOf path start, aliases followed, at a crate's name (so in its library)?
     // the (crate, module) `modPath` (`crate::model`, `super::x`, `mdbook_core::book`, a `use`d `model`) names at byte `at` of
     // file `f` — relative to the module `at` sits in, an inline `mod` included (fix round 3: `super::` inside `mod m` is the
     // file's module, `self::` is m); a segment that is a `use`d module, not a child one, is followed (rustAliasedModuleOf)
@@ -1429,7 +1430,8 @@ struct CallResultTypes
             }
             at = sep + 2;
         }
-        crate = rust.crateOf[ f ];
+        crate           = rust.crateOf[ f ];
+        pathByCrateName = pathByCrateName && depth > 0;   // once a path is in a crate it reached by name, that crate's `use`s stay in it
         rustModuleAt( f, at, module );
         std::size_t i = 1;
         if( segs[ 0 ] == "crate" )
@@ -1474,7 +1476,8 @@ struct CallResultTypes
             }
             else if( byName != rust.crateByName.end() && byName->second != kNoCrate )
             {
-                crate = byName->second;
+                crate           = byName->second;
+                pathByCrateName = true;
                 module.clear();
             }
             else if( rustModuleExists( crate, joinModule( module, segs[ 0 ] ) ) )
@@ -1553,6 +1556,7 @@ struct CallResultTypes
         std::span<const NodeId>  fns;         // empty: a class-like item; else the Rust free functions of the name asked for (graph.h's candidates)
         std::vector<std::string> seen;        // the "<crate>#<module>#<item>" questions already asked: asked again (a cycle, a diamond), one brings nothing new
         std::uint32_t            reasked = 0; // how often that happened: a step that found nothing below a re-asked question says nothing either way
+        bool                     cut = false; // the depth cap stopped a hop: an item this walk did not find may still be there
     };
     // What a module answers for an item name: the ONE in-tree item (kNoNode: outside the tree, ambiguous, an alias), and
     // whether the module has the name at all (`found` false: it declares, re-exports and globs in no such item).
@@ -1595,6 +1599,7 @@ struct CallResultTypes
         std::uint32_t crate = kNoCrate;
         std::string   module;
         RustItem      hit;
+        walk.cut = walk.cut || walk.depth > 4;
         if( walk.depth <= 4 && rustModuleOf( site.file, site.at, modPath, crate, module, 0 ) )
         {
             hit.id = rustModuleItem( crate, module, item, walk, hit.found );
@@ -1809,6 +1814,7 @@ struct CallResultTypes
         std::string   gm;
         for( const Binding* g : pick.globs )
         {
+            walk.cut = walk.cut || walk.depth >= 4;
             if( walk.depth >= 4 || !rustModuleOf( g->fileId, g->startByte, g->importedName, gc, gm, 0 ) )
             {
                 pick.globbed = true;
@@ -1849,11 +1855,59 @@ struct CallResultTypes
         std::uint32_t    fileId    = kNoFile;
         std::uint32_t    startByte = 0;
         bool             named     = false;
+        bool             renamed   = false;   // the root is a `use … as` alias (RUST-MOD-ALIAS), no keyword
+        bool             outside   = false;   // … whose path provably leaves the tree
+        bool             byLibName = false;   // … whose path starts, aliases followed, at a crate's name: that crate's library, whichever target the call is in
         bool             byLayout  = false;
         std::uint32_t    crate     = kNoFile;
         std::string      module;
     };
     mutable KeywordPathSite keywordSite;
+    // RUST-MOD-ALIAS (#445): what the written path of a qualified Rust call says of `target`, or nullopt where the scope and module NAMES
+    // decide. An alias a `use … as` in force at the call binds (`use crate::widget as w;` … `w::build()`) is no module's own name, so a
+    // module spelled `w` elsewhere is a stranger: the call means a free item of the module the `use` names and of no other, and no free
+    // item of the tree when that path leaves it (`use other_crate as w;`). Undecided: a `use` that renames a type, two `use`s of one
+    // alias (`cfg` arms), a caller the layout places in no crate, a re-export chain longer than the walk follows. A keyword path only
+    // ever adds a candidate.
+    std::optional<bool> rustWrittenPathHolds( const Reference& r, NodeId target ) const
+    {
+        if( callResultFamilyOf( r.lang ) != CallResultFamily::Rust )
+        {
+            return std::nullopt;
+        }
+        const KeywordPathSite& site = keywordPathSite( r );
+        if( site.renamed )
+        {
+            const bool freeItem = rustFreeItem( target );
+            if( site.named )
+            {
+                return freeItem ? rustAliasReaches( r, target ) : std::optional<bool>( false );
+            }
+            return site.outside && freeItem ? std::optional<bool>( false ) : std::nullopt;
+        }
+        return rustKeywordPathHolds( r, target ) ? std::optional<bool>( true ) : std::nullopt;
+    }
+    // RUST-MOD-ALIAS: is `target` the item the call's path names in the module behind its alias, re-exports followed (rustItemOfPath)? Each
+    // Cargo target is a crate of its own (keywordSameTarget): a path from a crate's name means that crate's library, never its main.rs.
+    // nullopt: the walk was cut before it found an item.
+    std::optional<bool> rustAliasReaches( const Reference& r, NodeId target ) const
+    {
+        const std::uint32_t tf        = ing.symbols[ target ].fileId;
+        const bool          sameCrate = tf < rust.crateOf.size() && rust.crateOf[ tf ] == rust.crateOf[ r.fileId ];
+        const bool          compiled  = keywordPathSite( r ).byLibName ? rw::namesplit::afterLast( rootRelPath( ing, tf ), "/" ) != "main.rs"
+                                                                       : !sameCrate || keywordSameTarget( r.fileId, tf );
+        RustItemWalk        walk{ 0, { &target, 1 }, {}, 0 };
+        const NodeId        item = rustItemOfPath( { r.fileId, r.startByte }, rustWrittenQualifierOf( r ), r.calleeName, walk ).id;
+        return item == kNoNode && walk.cut ? std::nullopt : std::optional<bool>( compiled && item == target );
+    }
+    // is `target` a free item: a top-level one (no scope), or the inline `mod`'s own member (its scope is the module's last segment)? A type's method never
+    bool rustFreeItem( NodeId target ) const
+    {
+        const Symbol& t = ing.symbols[ target ];
+        std::string   module;
+        rustModuleAt( t.fileId, t.sigStartByte, module );
+        return t.scope.empty() || t.scope == rw::namesplit::afterLast( module, "::" );
+    }
     // RUST-PATH-KEYWORD: does a Rust call whose written path starts at a module keyword — `crate::f()`, `self::f()`, `super::f()`,
     // `super::super::f()`, `crate::a::f()` — name the module holding `target` as one of its FREE items (a top-level item, or a member of
     // the inline `mod` that module is), in the caller's own crate? Read against the module layout (rustModuleOf); for a caller the layout
@@ -2033,7 +2087,7 @@ struct CallResultTypes
         site                           = KeywordPathSite{ &r, r.fileId, r.startByte };
         const std::string_view written = rustWrittenQualifierOf( r );
         const std::string_view root    = written.substr( 0, written.find( "::" ) );
-        if( callResultFamilyOf( r.lang ) != CallResultFamily::Rust || ( root != "crate" && root != "self" && root != "super" ) )
+        if( callResultFamilyOf( r.lang ) != CallResultFamily::Rust || written.empty() )
         {
             return site;
         }
@@ -2045,10 +2099,45 @@ struct CallResultTypes
         {
             return site;
         }
+        if( root != "crate" && root != "self" && root != "super" )
+        {
+            return renamedPathSite( r, written, root );
+        }
         site.byLayout = rust.crateOf[ r.fileId ] != kNoCrate;
         site.named    = site.byLayout ? rustModuleOf( r.fileId, r.startByte, written, site.crate, site.module, 0 )
                                       : rustManifestModuleAt( r.fileId, r.startByte, site.crate, site.module ) && rustApplyKeywordPath( written, site.module );
         return site;
+    }
+    // RUST-MOD-ALIAS: keywordPathSite's answer for a path whose root is no keyword: named by the renaming `use` in force at the call, if any
+    const KeywordPathSite& renamedPathSite( const Reference& r, std::string_view written, std::string_view root ) const
+    {
+        KeywordPathSite& site = keywordSite;
+        forEachRustUseAt( r.fileId, r.startByte, root, [ & ]( const Binding& b )
+        {
+            site.renamed = b.var != b.typeName && !rustItemShadowsUse( r, root, levelAt( r.fileId, b.startByte ) );
+        } );
+        site.byLayout  = site.renamed && rust.crateOf[ r.fileId ] != kNoCrate;
+        site.named     = site.byLayout && rustModuleOf( r.fileId, r.startByte, written, site.crate, site.module, 0 );
+        site.byLibName = site.named && pathByCrateName;
+        site.outside   = site.byLayout && !site.named && rustPathProvablyOutside( r.fileId, r.startByte, std::string( written ) + "::" + r.calleeName );
+        return site;
+    }
+    // does a module or a type named `name`, declared at the level of the `use` binding it or at one nearer to the call, take the name
+    // there? `mod w { .. }` in the fn body that calls `w::build()` hides a file-level `use crate::widget as w;`
+    bool rustItemShadowsUse( const Reference& r, std::string_view name, const Level& useLevel ) const
+    {
+        const auto [ lo, hi ] = symbolsOf( r.fileId );
+        bool shadows = false;
+        forEachRustScopeAt( r.fileId, r.startByte, [ & ]( const Level& lv )
+        {
+            for( NodeId s = lo; s < hi && !shadows; ++s )
+            {
+                const Symbol& o = ing.symbols[ s ];
+                shadows         = o.name == name && ( o.kind == SymKind::Other || classKind( o.kind ) ) && enclosingSymbol( s ) == lv.sym;
+            }
+            return shadows || lv == useLevel;
+        } );
+        return shadows;
     }
     // RUST-PATH-KEYWORD: the run's manifest crate-root table (resolve.h rustCrateRootsOf) when an earlier pass built it — the include
     // graph does, before the resolve pool starts, whenever the tree has an include record — else this object's own copy: a resolve

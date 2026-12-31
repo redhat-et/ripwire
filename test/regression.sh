@@ -1209,6 +1209,7 @@ for _g in \
     routingreportcheck \
     rowlinescheck \
     rowsignalcheck \
+    rsmodaliascheck \
     rubyargcheck \
     rubyattrscheck \
     rubybarecallcheck \
