@@ -2178,12 +2178,13 @@ inline std::string_view swiftSugarTypeOf( TSNode name ) noexcept
 // sugar's type (`extension [Int]` → "Array"). The type need not be in the tree (`extension Array`): the scope names it, and nothing
 // defines it. "" when the nearest owner is a type BODY (that member's owner is its container, as before), a function or closure
 // (a local), none (top level), or an ERROR node, and for an unindented member the layout closed the extension above
-// (swiftLayoutClosesBefore, the rule swiftTypeOwnerOf applies to a recovered type).
+// (swiftLayoutClosesBefore, the rule swiftTypeOwnerOf applies to a recovered type). A property is no owner of its own, but a
+// definition inside one (a `func` in a computed getter, a setter or an observer body) is a local of that body, never a member.
 inline std::string swiftExtensionMemberOwnerOf( TSNode def, TSNode nameNode, std::string_view src )
 {
     for( TSNode p = parentOf( def ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
-        if( ts_node_is_error( p ) )
+        if( ts_node_is_error( p ) || kindIs( ts_node_type( p ), "property_declaration" ) )
         {
             return {};
         }
