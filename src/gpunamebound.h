@@ -9,7 +9,8 @@
 // WHAT. When a definition the selector matched is a GPU entry point (testmap.h gpuEntryPoint: the one test --affected's
 // name_bound= uses), --callers, --uses and --safe-delete carry name_bound="1" and one legend clause, whatever else is found.
 // --uses / --safe-delete also count, as a use (role="string" rows on --uses), each string literal that is PLAUSIBLY A BY-NAME LOAD:
-//   1. its whole text is the name (`"blurKernelV2"`, `"use blurKernel here"`, a comment, `"a" "blurKernel"` are not);
+//   1. its whole text is the name (`"blurKernelV2"`, `"use blurKernel here"`, a comment, `"a" "blurKernel"` are not), and it is a
+//      string: `'k'` counts in Python only — in C, C++, ObjC and Rust it is a character literal (`log('k')` for a kernel `k`);
 //   2. it sits in a non-test file (filter.h isTestPath) of a language that hosts GPU loading (kNameLoadCallShapes below);
 //   3. it is ONE WHOLE ARGUMENT OF A CALL (nameLoadArgumentAt): the next code byte closes or continues the argument list, the
 //      previous one opens or continues it (after the language's own label: Swift `name:`, Python `name=`, an ObjC selector
@@ -117,14 +118,15 @@ struct NameLoadCallShape
     char label        = 0;       // the byte between an argument's label and its value: Python `name="k"`, Swift `name: "k"`, ObjC `sel:@"k"`
     bool messageSend  = false;   // the label may be a selector keyword inside `[receiver …]` (ObjC message send)
     bool macroCallees = false;   // the C preprocessor: an ALL-CAPS callee is a macro (a dispatch / check label), never a loader
+    bool singleQuoted = false;   // `'k'` is a string (Python); elsewhere it is a character literal (C, C++, ObjC, Rust) or no literal (Swift)
 };
 inline constexpr NameLoadCallShape kNameLoadCallShapes[] = {
-    { Lang::Cpp, 0, false, true },          // C++ / CUDA / Metal / .h: cuModuleGetFunction( &f, mod, "k" ), hipModuleGetFunction, cuLibraryGetKernel
-    { Lang::C, 0, false, true },            // the same driver API from C
-    { Lang::ObjC, ':', true, true },        // .m / .mm: [library newFunctionWithName:@"k"], and the C calls above
-    { Lang::Swift, ':', false, false },     // library.makeFunction( name: "k" ), makeFunction( name: "k", constantValues: v )
-    { Lang::Python, '=', false, false },    // PyCUDA mod.get_function( "k" ), CuPy RawKernel( code, "k" ) / RawKernel( code, name="k" )
-    { Lang::Rust, 0, false, false },        // cudarc module.load_function( "k" ), metal-rs library.get_function( "k", None )
+    { Lang::Cpp, 0, false, true, false },          // C++ / CUDA / Metal / .h: cuModuleGetFunction( &f, mod, "k" ), hipModuleGetFunction, cuLibraryGetKernel
+    { Lang::C, 0, false, true, false },            // the same driver API from C
+    { Lang::ObjC, ':', true, true, false },        // .m / .mm: [library newFunctionWithName:@"k"], and the C calls above
+    { Lang::Swift, ':', false, false, false },     // library.makeFunction( name: "k" ), makeFunction( name: "k", constantValues: v )
+    { Lang::Python, '=', false, false, true },     // PyCUDA mod.get_function( "k" ), CuPy RawKernel( code, "k" ) / RawKernel( code, name="k" )
+    { Lang::Rust, 0, false, false, false },        // cudarc module.load_function( "k" ), metal-rs library.get_function( "k", None )
 };
 
 namespace detail
@@ -298,8 +300,8 @@ inline std::vector<std::uint32_t> quotedNameFiles( const IngestResult& ing, std:
     return files;
 }
 
-// One file's literals whose whole text is `name` (quoted the same on both sides, a literal of its own) and that are one whole
-// argument of a call (nameLoadArgumentAt), in byte order with their lines.
+// One file's literals whose whole text is `name` (quoted the same on both sides, a literal of its own; single quotes only where
+// they make a string) and that are one whole argument of a call (nameLoadArgumentAt), in byte order with their lines.
 inline std::vector<GrepRawHit> nameLoadLiterals( std::uint32_t fileId, std::string_view text, const SpanTierMap& spans, std::string_view name,
                                                  const NameLoadCallShape& shape )
 {
@@ -309,7 +311,8 @@ inline std::vector<GrepRawHit> nameLoadLiterals( std::uint32_t fileId, std::stri
     for( std::size_t pos = strkern::find( text, name ); pos != std::string_view::npos; pos = strkern::find( text, name, pos + 1 ) )
     {
         const std::size_t close = pos + name.size();
-        if( pos == 0 || close >= text.size() || ( text[ pos - 1 ] != '"' && text[ pos - 1 ] != '\'' ) || text[ close ] != text[ pos - 1 ] )
+        if( pos == 0 || close >= text.size() || ( text[ pos - 1 ] != '"' && ( !shape.singleQuoted || text[ pos - 1 ] != '\'' ) )
+            || text[ close ] != text[ pos - 1 ] )
         {
             continue;
         }

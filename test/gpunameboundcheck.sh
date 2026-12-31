@@ -237,6 +237,27 @@ check "I: --uses=HedgeBlob string rows (last at $lastString) precede the hedged 
 c="$( attr uses count <"$TMP/h" )"
 check "I: --uses=HedgeBlob count=$c = rows $nall minus hedged $nh" "I: --uses=HedgeBlob count=${c:-?}, want $(( nall - nh ))" [ "${c:-x}" = "$(( nall - nh ))" ]
 
+# ── J) a character literal is no string (PR #1193 review): C++ `log('k')`, Rust `log('k')`, ObjC `report('k')` name nothing ──
+# cr/k.cu's kernel `k` is named only by those three character literals, each a whole call argument: none counts, none is listed.
+# Python's single-quoted string still counts (arm A: py/load.py:5 'addKernel').
+jseen=0
+for site in cr/log.cpp:5 cr/note.rs:2 cr/note.m:3; do
+    f="${site%%:*}"; l="${site##*:}"
+    if sed -n "${l}p" "$FIX/$f" | grep -q "('k')"; then ok "J: premise $f:$l holds the character literal 'k'"; jseen=$(( jseen + 1 ))
+    else no "J: premise $f:$l does not hold 'k' (fixture moved?)"; fi
+done
+check "J: read $jseen character literals" "J: read no character literal — the arm proves nothing" [ "$jseen" -ge 1 ]
+rw --safe-delete=k >"$TMP/sd"
+risk="$( attr safe-delete risk <"$TMP/sd" )"; nb="$( attr safe-delete name_bound <"$TMP/sd" )"; u="$( attr safe-delete uses <"$TMP/sd" )"
+check "J: --safe-delete=k risk=$risk uses=$u name_bound=$nb (no character literal counted)" \
+      "J: --safe-delete=k risk=${risk:-?} uses=${u:-?} name_bound=${nb:-absent}, want none-found 0 1" \
+      eval '[ "$risk" = "none-found" ] && [ "$u" = "0" ] && [ "$nb" = "1" ]'
+rw --uses=k >"$TMP/u"
+ns="$( nstring "$TMP/u" )"
+check "J: --uses=k string rows=$ns" "J: --uses=k string rows=${ns:-?}, want 0 (a character literal listed)" eval '[ -s "$TMP/u" ] && [ "$ns" = "0" ]'
+rw --uses=addKernel >"$TMP/u"
+check "J: --uses=addKernel keeps Python's single-quoted py/load.py:5" "J: --uses=addKernel lost the Python single-quoted string" srow py/load.py 5 "$TMP/u"
+
 # ── F) MCP `uses` parity: the same root attribute and the same string rows ────────────────────────────────────────────────
 for s in blurKernel addKernel; do
     mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$FIX"'","symbol":"'"$s"'","legend":"full"}}}' >"$TMP/m"
