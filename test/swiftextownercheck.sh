@@ -660,6 +660,34 @@ callers_are "$TMP/bare7" Store.token check
 # an enum case in a switch arm's pattern (`case .tick:`, `case (.stop, .tick):`) binds no name; `case let .wrap(tick)` does
 callers_are "$TMP/bare7" Store.tick handle pair -- unwrap
 
+echo "=== N. a local hides a bare call only where Swift reads it (CodeRabbit round on #1197) ==="
+# sites_are ROOT CALLEE CALLER LINES — the call sites of CALLEE in CALLER that bind (a --pin-census C row with a target) are exactly LINES
+# (space-separated, ascending). Per site: --callers' sites_at= lists every line that spells the call once any site binds, so it cannot
+# tell the else branch's call from the then branch's.
+sites_are(){
+    local root="$1" callee="$2" caller="$3" lines="$4" got
+    rm -f "$TMP/census.tsv"
+    "$BIN" "$root" --pin-census="$TMP/census.tsv" >/dev/null 2>&1
+    if [ ! -s "$TMP/census.tsv" ]; then
+        no "--pin-census on $root wrote nothing (premise)"
+        return
+    fi
+    got="$( awk -F'\t' -v c="$caller" -v n="$callee" '$1 == "C" && $7 == n && $8 != "" && index( $6, "::" c "#" ) { print $9 }' "$TMP/census.tsv" | sort -nu | tr '\n' ' ' | sed 's/ $//' )"
+    if [ -n "$got" ] && [ "$got" = "$lines" ]; then
+        ok "$caller's call(s) of $callee bind at line(s) $lines only (pin-census)"
+    else
+        no "$caller's call(s) of $callee: want bound at line(s) $lines, pin-census says: ${got:-none}"
+    fi
+}
+# N4 (5111752770): a parameter is visible in its function's body, not in its own default value
+mkdir -p "$TMP/n4"
+cat > "$TMP/n4/a.swift" <<'EOF'
+func value() -> Int { 1 }
+func consume(value: Int = value()) { print(value) }
+func hides(value: () -> Void) { value() }
+EOF
+callers_are "$TMP/n4" value consume -- hides
+
 echo
 echo "$pass passed"
 if [ "$fail" -eq 0 ]; then

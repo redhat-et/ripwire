@@ -6188,10 +6188,13 @@ inline void captureSwiftDeclEvidence( BindCtx& cx, TSNode n, const char* t, std:
 {
     if( kindIs( t, "parameter" ) )
     {
-        // `label p: T`: the LAST identifier is the parameter's own name
+        // `label p: T`: the LAST identifier is the parameter's own name. It is visible in its callable's body only: a default value
+        // (`func consume(value: Int = value())`) still reads the outer name
         const TSNode callable = ancestorOfKind( n, { "function_declaration", "init_declaration", "subscript_declaration", "lambda_literal" } );
+        const TSNode body     = ts_node_is_null( callable ) ? TSNode{} : fieldChild( callable, NodeField::Body );
+        const BindSite site   = ts_node_is_null( body ) ? siteIn( at, callable ) : BindSite{ at, ts_node_start_byte( body ), ts_node_end_byte( callable ) };
         pushDeclaratorEvidence( cx, LocalBindKind::RecvType, namedChildOfKind( n, { "user_type", "optional_type" }, true ),
-                                namedChildOfKind( n, { "simple_identifier" }, true ), TSNode{}, siteIn( at, callable ) );
+                                namedChildOfKind( n, { "simple_identifier" }, true ), TSNode{}, site );
         return;
     }
     if( kindIs( t, "lambda_parameter" ) )
