@@ -124,7 +124,8 @@ bind   cpp 'Conn::Pool::drain' cppDrainHelper
 bind   py 'Dup.run' py_dup_a_helper            # KEEP: an earlier tier's union stays (skip-the-guard mutant turns this red)
 
 echo "-- review rv-qn-input-delta (C5): a file stem is not a namespace where a file is never one (Swift, Kotlin, Java)"
-refuse swift 'Foo.bar'                          # the extension member is owner-less in the index; Foo.swift's top-level bar is not Foo.bar
+bind   swift 'Foo.bar' swRealHelper swWrongHelper   # #1197: `extension Foo { func bar() }` IS Foo.bar (the extended type owns it); Foo.swift's top-level bar never is
+refuse swift 'Foo.baz'                          # Foo.swift's top-level baz: a file stem is no namespace, even where a type and an extension share the stem
 bind   swift 'Kls.go' swGoHelper
 refuse kt 'Reg.top'                             # a Kotlin top-level fun in Reg.kt is not Reg.top
 refuse java 'Outer.Loose.m'                     # a second top-level class in Outer.java is com.x.Loose, never Outer.Loose
