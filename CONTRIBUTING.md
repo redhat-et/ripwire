@@ -996,6 +996,12 @@ a green TSan night could close an issue the full matrix had opened while the mat
 the reverse. With two labels and two issues, a green run in one workflow can only ever touch the issue
 carrying its own second label, so it can no longer close the other workflow's still-open failure.
 
+The advisory clang-tidy (`tidy-advisory`, about 5.5 hours, never gates) is **not** part of `ci.yml`. It runs
+from `.github/workflows/tidy-advisory.yml` on the same nightly schedule and on its own `workflow_dispatch`.
+GitHub re-runs a failed job only after its whole run has finished, so while the advisory job lived in
+`ci.yml` a flaky shard could not be re-run for hours. A dispatch of `ci.yml` does not start it; run
+`gh workflow run tidy-advisory.yml --ref <branch>` when a branch needs the advisory report.
+
 ### What runs nightly instead of on every pull request
 
 `.github/workflows/nightly.yml` runs the slower checks once a day, at 07:17 UTC, against `main`. Today
