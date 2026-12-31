@@ -1065,7 +1065,9 @@ ls /tmp/tsanlog.*     # one file per process that raced; none means no report
    refuses a tag whose snapshot is not exact. A feature PR that turns (D) red does not carry the refresh: each
    refresh counts the tree it runs in, so two feature PRs that refresh would publish different totals. A refresh
    touches only total lines and `docs/counts.tsv`, so it conflicts with no feature PR that leaves them alone.
-   Leave the snapshot alone in a feature change.
+   Leave the snapshot alone in a feature change. The one exception: a PR that by itself adds more gates or caps
+   than the bound can never pass against main's snapshot, so a maintainer lands it in a train (or adds the refresh
+   as its last commit, rebased on current main) and merges no other change to the totals in between.
 6. If your change alters emitted output, regenerate the goldens as their **own** commit with the
    diff reviewed by eye — never bundled with logic.
 7. Keep formatting churn out of logic commits.
