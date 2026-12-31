@@ -321,6 +321,25 @@ jobs:
       # second hand-typed copy of the full 24-row list would drift from the one `plan` generates.
       matrix: ${{ fromJSON(needs.plan.outputs.release_matrix) }}
     runs-on: ${{ matrix.os }}
+    # TIMEOUTS (CI-FAST, 2026-12-31). A shard on a slow runner used to run to GitHub's 360-minute job limit: in the last
+    # week of 2026-12 "release (ubuntu-24.04, plain, gcc, shard 2/4)" sat six hours (its HEAD-binary build alone took 54
+    # min) where a healthy shard takes 70-90 min, and nothing could be re-run until it was cancelled. Each long step now
+    # has its own limit and the job a backstop, all set from 10,875 jobs of the 353 completed ci.yml runs of 12-19..12-31
+    # plus every attempt of the re-run ones and today's in-progress dispatch runs (every event; durations from jobs that
+    # concluded success; the full table is in the PR that added them). Rule: about 2x the 95th percentile, cut nearer the
+    # slowest success where 2x would let a stalled ubuntu shard run well past ~2.5 h, and never below 1.25x the slowest
+    # success seen. A STEP limit fails the step (a failed job, re-runnable at once now that the hours-long advisory
+    # clang-tidy is its own workflow); the JOB limit only catches a stall in a step without one (checkout, apt, configure).
+    #   minutes                  p95    slowest ok   limit   (the six-hour shard, 52564593038 attempt 1)
+    #   Build, ubuntu            15.0   17.8         30      53.9 -> now fails at 30
+    #   Build, macOS             36.4   57.8         75
+    #   Stage HEAD binary, both  13.6   17.4         30      54.2
+    #   gate suite, ubuntu       93.3   106.9        135     249.6 when the job limit cancelled it
+    #   gate suite, macOS        106.3  117.2        150
+    #   whole job, ubuntu        118.6  133.6        180     360.3
+    #   whole job, macOS         150.7  168.1        215
+    # Do not lower a per-gate budget in test/pargates.py to fit these; raise these instead.
+    timeout-minutes: ${{ matrix.os == 'macos-26' && 215 || 180 }}
     # The macOS legs test the toolchain release.yml's macos-arm64 leg ships: the same runner, Xcode 26.6 and the pinned
     # minimum macOS 14.0 (test/portablebuildcheck.sh #2i holds all three against release.yml). Xcode 26.6's Apple clang
     # 21 is LLVM 18+, so its loop vectorizer reads ASSUME_NO_ALIAS's separate-storage promise (test/noaliascheck.sh arm
@@ -402,6 +421,7 @@ jobs:
           fi
 
       - name: Build
+        timeout-minutes: ${{ matrix.os == 'macos-26' && 75 || 30 }}   # see the job's TIMEOUTS comment
         run: cmake --build build -j
 
       # The floor this matrix exists to hold, read off the BINARY rather than inferred from the compiler
@@ -440,6 +460,7 @@ jobs:
       # never builds and never waits, and a missing or wrong binary FAILS the gate instead of rebuilding inside its
       # budget. test/headbinstagecheck.sh gates that this step exists, precedes the suite, verifies and exports.
       - name: Stage the HEAD comparison binary (once per job, before the suite, outside every gate budget)
+        timeout-minutes: 30   # see the job's TIMEOUTS comment: p95 13.6 min, slowest success 17.4; the six-hour shard's took 54
         run: |
           export RIPWIRE_HEADBIN_BUILD_LOG="$RUNNER_TEMP/headbin-build.log"
           . test/lib/headbinlib.sh
@@ -470,6 +491,7 @@ jobs:
         # one since the macOS plain leg (its only user) was dropped 2026-12-02; the hook stays for the next one.
         # --no-alone-retry: pargates' alone retry (default on for --shard) stays off on CI until the owner opts CI in.
         # BINOVERRIDE_JOBS: binoverridecheck's own pool, 6 on CI as it always was (its default is 2 since 2026-12-10).
+        timeout-minutes: ${{ matrix.os == 'macos-26' && 150 || 135 }}   # see the job's TIMEOUTS comment
         env:
           BINOVERRIDE_JOBS: "6"
         run: python3 test/pargates.py . build/ripwire -j 3 --shard ${{ matrix.shard }}/${{ matrix.shards }} --budget-scale ${{ matrix.budget || 4 }} --no-alone-retry ${{ matrix.skiplist && format('--exclude-list {0}', matrix.skiplist) || '' }}

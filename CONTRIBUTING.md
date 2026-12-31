@@ -1002,6 +1002,12 @@ GitHub re-runs a failed job only after its whole run has finished, so while the 
 `ci.yml` a flaky shard could not be re-run for hours. A dispatch of `ci.yml` does not start it; run
 `gh workflow run tidy-advisory.yml --ref <branch>` when a branch needs the advisory report.
 
+Each `release` shard has time limits set from measured durations (the release job's TIMEOUTS comment holds the
+table): Build 30 min on ubuntu and 75 on macOS, the HEAD comparison binary 30, the gate suite 135 and 150, and the
+whole job 180 and 215. A shard on a stalled runner now fails in about two and a half hours on ubuntu instead of
+running to GitHub's six-hour job limit. If a slower runner image makes a healthy shard hit one, raise the limit;
+never lower a per-gate budget in `test/pargates.py` to fit under it.
+
 ### What runs nightly instead of on every pull request
 
 `.github/workflows/nightly.yml` runs the slower checks once a day, at 07:17 UTC, against `main`. Today
