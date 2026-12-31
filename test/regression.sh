@@ -1242,6 +1242,7 @@ for _g in \
     rustqualcheck \
     rustrootscheck \
     rustturbofishcheck \
+    safedeleteagreecheck \
     safedeletecheck \
     sarifcheck \
     savecachecheck \
