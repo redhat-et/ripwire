@@ -1336,6 +1336,7 @@ for _g in \
     svectorcheck \
     svhostilecheck \
     swiftcheck \
+    swiftextownercheck \
     swiftmemberscheck \
     swiftparamscheck \
     swiftshapecheck \

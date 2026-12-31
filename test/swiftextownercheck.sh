@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+# swiftextownercheck.sh — a Swift extension member belongs to the type it extends (lang-apple audit S1, S2).
+#
+# Before: `extension T { func m() }` minted no owner (an extension's name is a user_type, so no @definition.class row holds its
+# members, and DefScopeWalker::SwiftTypes scoped TYPES only). Its members were scope-less free functions: `T.m` selected nothing,
+# and LangFacts::memberNeverReachesFreeFunction erased every receiver-written call to them (`w.m()`, `T.m()`), so --callers said
+# 0, --impact reached 0 and still printed stop="covered". 55 % of the Apple SDK interface funcs sit in extensions.
+# After: ingest_names.h swiftExtensionMemberOwnerOf gives such a member Symbol::scope = the extended type's last written segment
+# (`extension A.B` → "B"; `[T]` → "Array"), the scope every other walker's member carries. A member of a type BODY (including a
+# type declared inside an extension) keeps no scope and its owner by containment, as before.
+#
+# Every arm counts what it saw and fails on zero. Red on the base binary (main cff13912c), green on the fix.
+# Usage: test/swiftextownercheck.sh [BIN]   (honors RIPWIRE_BIN; default build/ripwire)
+
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+export RIPWIRE_CACHE_DIR="$TMP/cache"
+fail=0
+pass=0
+ok(){ printf '  PASS  %s\n' "$*"; pass=$(( pass + 1 )); }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
+
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+
+FX="$TMP/fx"
+mkdir -p "$FX" "$TMP/s2"
+cat > "$FX/Widget.swift" <<'EOF'
+final class Widget {
+    func inBody() -> Int { 1 }
+}
+
+extension Widget {
+    func inExt() -> Int { 2 }
+    static func makeExt() -> Widget { Widget() }
+    var doubled: Int { inExt() * 2 }
+    convenience init(seed: Int) { self.init() }
+    subscript(i: Int) -> Int { i }
+}
+
+func freeNextToExt() -> Int { 3 }
+EOF
+cat > "$FX/WidgetMore.swift" <<'EOF'
+extension Widget: CustomStringConvertible {
+    var description: String { "w" }
+    func crossFile() -> Int { inBody() }
+}
+EOF
+cat > "$FX/Nested.swift" <<'EOF'
+struct Outer {
+    struct Inner {
+        func innerBody() {}
+    }
+}
+
+extension Outer.Inner {
+    func innerExt() -> Int { 4 }
+}
+
+extension Outer {
+    struct Held {
+        func heldBody() -> Int { 5 }
+    }
+    func outerExt() {}
+}
+EOF
+cat > "$FX/Generic.swift" <<'EOF'
+struct Box<Element> {
+    var items: [Element] = []
+}
+
+extension Box where Element: Equatable {
+    func hasDup() -> Bool { false }
+}
+EOF
+cat > "$FX/Dup.swift" <<'EOF'
+struct Alpha {}
+struct Beta {}
+extension Alpha { func dup() -> Int { 1 } }
+extension Beta { func dup() -> Int { 2 } }
+EOF
+cat > "$FX/OutOfTree.swift" <<'EOF'
+extension Array {
+    func chunkPairs() -> Int { count / 2 }
+}
+
+extension String {
+    func shout() -> String { uppercased() }
+}
+
+extension [Int] {
+    func sumAll() -> Int { reduce(0, +) }
+}
+EOF
+cat > "$FX/Shape.swift" <<'EOF'
+protocol Shape {
+    func area() -> Double
+}
+
+extension Shape {
+    func describe() -> String { "area \(area())" }
+}
+
+struct Square: Shape {
+    func area() -> Double { 4 }
+}
+EOF
+cat > "$FX/Use.swift" <<'EOF'
+func useTyped(w: Widget) -> Int {
+    return w.inBody() + w.inExt()
+}
+func useStatic() -> Widget {
+    return Widget.makeExt()
+}
+func useLocal() -> Int {
+    let w = Widget()
+    return w.inExt()
+}
+func useInner(i: Outer.Inner) -> Int {
+    return i.innerExt()
+}
+func useHeld(h: Outer.Held) -> Int {
+    return h.heldBody()
+}
+func useBox(b: Box<Int>) -> Bool {
+    return b.hasDup()
+}
+func useAlpha(a: Alpha) -> Int {
+    return a.dup()
+}
+func useBeta(b: Beta) -> Int {
+    return b.dup()
+}
+func useArray(xs: Array<Int>) -> Int {
+    return xs.chunkPairs()
+}
+func useSugar(xs: [Int]) -> Int {
+    return xs.chunkPairs()
+}
+func useShout(s: String) -> String {
+    return s.shout()
+}
+func useProto(s: any Shape) -> String {
+    return s.describe()
+}
+func useConcrete(q: Square) -> String {
+    return q.describe()
+}
+func useCross(w: Widget) -> Int {
+    return w.crossFile()
+}
+func useFree() -> Int {
+    return freeNextToExt()
+}
+EOF
+# S2: a protocol-extension default (`contains`) is the only path from a conformer's `lookup` up to probe → submit → buy
+cat > "$TMP/s2/Cache.swift" <<'EOF'
+protocol Cache {
+    func lookup(_ key: String) -> Int?
+}
+
+extension Cache {
+    func contains(_ key: String) -> Bool {
+        return lookup(key) != nil
+    }
+}
+
+struct MemoryCache: Cache {
+    func lookup(_ key: String) -> Int? { nil }
+}
+EOF
+cat > "$TMP/s2/Flow.swift" <<'EOF'
+func probe(_ cache: any Cache, key: String) -> Bool {
+    return cache.contains(key)
+}
+
+func submit(cache: MemoryCache) -> Bool {
+    return probe(cache, key: "last")
+}
+
+func buy() -> Bool {
+    return submit(cache: MemoryCache())
+}
+EOF
+
+# the answer without its legend comment (the legend spells `<d n= …>` too)
+rw(){ "$BIN" "$@" 2>/dev/null | perl -pe 's/<!--.*?-->//g'; }
+
+# def_at SEL FILE:LINE — `--defs=SEL` answers exactly one definition, at FILE:LINE
+def_at(){
+    local sel="$1" want="$2" out n
+    out="$( rw "$FX" --defs="$sel" )"
+    n="$( printf '%s' "$out" | grep -o '<d ' | wc -l | tr -d ' ' )"
+    if [ "$n" = 1 ] && printf '%s' "$out" | grep -q "p=\"$want\""; then
+        ok "--defs=$sel → 1 definition at $want"
+    else
+        no "--defs=$sel: want 1 definition at $want, saw $n: $( printf '%s' "$out" | grep -o '<defs[^>]*>\|<d [^>]*>' | head -3 | tr '\n' ' ' )"
+    fi
+}
+# def_none SEL — `--defs=SEL` finds nothing (found="0"), after a premise that the bare leaf has a definition
+def_none(){
+    local sel="$1" leaf="${1##*.}" out
+    if [ "$( rw "$FX" --defs="$leaf" | grep -o '<d ' | wc -l | tr -d ' ' )" -lt 1 ]; then
+        no "premise: --defs=$leaf found no definition at all"
+        return
+    fi
+    out="$( rw "$FX" --defs="$sel" )"
+    if printf '%s' "$out" | grep -q 'found="0"' && ! printf '%s' "$out" | grep -q '<d '; then
+        ok "--defs=$sel → found=0 (the leaf exists, the owner does not hold it)"
+    else
+        no "--defs=$sel: want found=0, got: $( printf '%s' "$out" | grep -o '<d [^>]*>' | head -2 | tr '\n' ' ' )"
+    fi
+}
+# callers_are ROOT SEL WANT... -- NOT... — `--callers=SEL` lists every WANT caller name (n="…") and none of the NOT names
+callers_are(){
+    local root="$1" sel="$2"; shift 2
+    local out want=() not=() seen=0 missing="" extra="" c
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do want+=( "$1" ); shift; done
+    [ $# -gt 0 ] && shift
+    not=( "$@" )
+    out="$( rw "$root" --callers="$sel" )"
+    for c in "${want[@]}"; do
+        if printf '%s' "$out" | grep -qE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$c\""; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
+    done
+    for c in ${not[@]+"${not[@]}"}; do
+        printf '%s' "$out" | grep -qE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$c\"" && extra="$extra $c"
+    done
+    if [ "$seen" -gt 0 ] && [ -z "$missing" ] && [ -z "$extra" ]; then
+        ok "--callers=$sel lists ${want[*]}${not[*]:+ and not ${not[*]}} ($seen seen)"
+    else
+        no "--callers=$sel: saw $seen of ${#want[@]}; missing:${missing:- none}; wrongly listed:${extra:- none}; head: $( printf '%s' "$out" | grep -o '<callers [^>]*>' | head -1 )"
+    fi
+}
+
+echo "=== A. a member of \`extension T { }\` is selected as T.member (func, static func, property, init, subscript) ==="
+def_at Widget.inExt     Widget.swift:6
+def_at Widget.makeExt   Widget.swift:7
+def_at Widget.doubled   Widget.swift:8
+def_at Widget.init      Widget.swift:9
+def_at Widget.subscript Widget.swift:10
+
+echo "=== B. receiver calls bind to the extension member (typed parameter, local, static) ==="
+callers_are "$FX" Widget.inExt useTyped useLocal -- useCross useFree
+callers_are "$FX" Widget.makeExt useStatic -- useTyped
+callers_are "$FX" inExt useTyped useLocal
+# control: the body member, which already worked
+callers_are "$FX" Widget.inBody useTyped crossFile -- useLocal
+
+echo "=== C. cross-file: an extension in another file, with a conformance clause ==="
+def_at Widget.description WidgetMore.swift:2
+def_at Widget.crossFile   WidgetMore.swift:3
+callers_are "$FX" Widget.crossFile useCross -- useTyped
+
+echo "=== D. \`extension A.B\` owns by the nested type; a type declared inside an extension owns its own members ==="
+def_at Inner.innerExt Nested.swift:8
+callers_are "$FX" Inner.innerExt useInner -- useHeld
+def_at Outer.outerExt Nested.swift:15
+def_at Held.heldBody  Nested.swift:13
+def_none Outer.heldBody
+def_none Outer.innerExt
+
+echo "=== E. \`extension T where …\` ==="
+def_at Box.hasDup Generic.swift:6
+callers_are "$FX" Box.hasDup useBox
+
+echo "=== F. the same member name in extensions of two types stays two symbols ==="
+def_at Alpha.dup Dup.swift:3
+def_at Beta.dup  Dup.swift:4
+callers_are "$FX" Alpha.dup useAlpha -- useBeta
+callers_are "$FX" Beta.dup useBeta -- useAlpha
+
+echo "=== G. an extension of a type not in the tree owns its members without inventing the type ==="
+def_at Array.chunkPairs OutOfTree.swift:2
+def_at String.shout     OutOfTree.swift:6
+def_at Array.sumAll     OutOfTree.swift:10
+# typed `Array<Int>` binds by type; `[Int]` is no written class to the receiver reader, so it binds by name — but it binds: before,
+# a member of a type the tree does not define read as a free function, and a receiver call never reaches one
+callers_are "$FX" Array.chunkPairs useArray useSugar -- useShout
+callers_are "$FX" String.shout useShout
+out="$( rw "$FX" --defs=Array )"
+if printf '%s' "$out" | grep -q 'found="0"' && [ "$( rw "$FX" --defs=Array.chunkPairs | grep -o '<d ' | wc -l | tr -d ' ' )" = 1 ]; then
+    ok "--defs=Array finds no definition of Array (none invented) while Array.chunkPairs has one"
+else
+    no "--defs=Array: want found=0 beside a selectable Array.chunkPairs, got: $( printf '%s' "$out" | grep -o '<d [^>]*>' | head -2 )"
+fi
+
+echo "=== H. a protocol-extension default is called through an existential and through a conformer ==="
+def_at Shape.describe Shape.swift:6
+callers_are "$FX" Shape.describe useProto useConcrete
+
+echo "=== I. a free function beside an extension is no member ==="
+def_none Widget.freeNextToExt
+callers_are "$FX" freeNextToExt useFree
+out="$( rw "$FX" --defs=freeNextToExt )"
+if printf '%s' "$out" | grep -q '<d [^>]*n="freeNextToExt"' && ! printf '%s' "$out" | grep -q '<d [^>]*sel="Widget\.'; then
+    ok "--defs=freeNextToExt prints it unqualified (sel= names no owner)"
+else
+    no "--defs=freeNextToExt: want an unqualified row, got: $( printf '%s' "$out" | grep -o '<d [^>]*>' | head -2 )"
+fi
+
+echo "=== S2. --impact through a protocol-extension default reaches the callers, and never claims coverage while missing them ==="
+out="$( rw "$TMP/s2" --impact=MemoryCache.lookup )"
+seen=0; missing=""
+for c in contains probe submit buy; do
+    if printf '%s' "$out" | grep -q "n=\"$c\"\|n=\"Cache.$c\""; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
+done
+if [ "$seen" = 4 ]; then
+    ok "--impact=MemoryCache.lookup reaches contains, probe, submit, buy ($seen seen)"
+else
+    no "--impact=MemoryCache.lookup: saw $seen of 4; missing:$missing; head: $( printf '%s' "$out" | grep -o '<impact [^>]*>' | head -1 | cut -c1-300 )"
+fi
+if printf '%s' "$out" | grep -q 'stop="covered' && [ -n "$missing" ]; then
+    no "--impact=MemoryCache.lookup prints stop=\"covered\" while missing:$missing"
+elif [ -n "$out" ]; then
+    ok "--impact=MemoryCache.lookup claims coverage only with every true caller listed"
+else
+    no "--impact=MemoryCache.lookup printed nothing"
+fi
+
+echo
+echo "$pass passed"
+if [ "$fail" -eq 0 ]; then
+    echo "ALL PASS"
+    exit 0
+fi
+echo "SOME CHECKS FAILED"
+exit 1
