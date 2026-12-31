@@ -161,16 +161,33 @@ grammarCount="$( printf '%s' "$grammarList" | wc -w | tr -d ' ' )"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/build/.cmake/api/v1/query"
-touch "$TMP/build/.cmake/api/v1/query/codemodel-v2"
-if cmake -S "$ROOT" -B "$TMP/build" -DRIPWIRE_FUZZ=ON >"$TMP/configure.log" 2>&1; then
-    if python3 - "$TMP/build/.cmake/api/v1/reply" "$CMAKE" "$grammarList" <<'PY'
-import json, pathlib, sys
-reply = pathlib.Path(sys.argv[1])
+# Compare the runner and the actual CMake model with the declared grammars in both configurations.
+# No executables exist yet: filtering by what happens to be built would hide a missing target.
+for sv in OFF ON; do
+    build="$TMP/build-$sv"
+    mkdir -p "$build/.cmake/api/v1/query"
+    touch "$build/.cmake/api/v1/query/codemodel-v2"
+    if ! cmake -S "$ROOT" -B "$build" -DRIPWIRE_FUZZ=ON -DRIPWIRE_GRAMMAR_SYSTEMVERILOG="$sv" >"$TMP/configure.log" 2>&1; then
+        if grep -Eq 'RIPWIRE_FUZZ requires (Clang|a Clang toolchain)' "$TMP/configure.log"; then
+            printf '  SKIP  configured fuzz targets require a Clang toolchain with libFuzzer\n'
+            break
+        fi
+        cat "$TMP/configure.log"
+        no "fuzzer CMake configuration failed (SystemVerilog $sv)"
+        continue
+    fi
+    if python3 - "$build" "$CMAKE" "$grammarList" "$sv" "$RUNNER" <<'PYMODEL'
+import json, pathlib, subprocess, sys
+reply = pathlib.Path(sys.argv[1]) / ".cmake/api/v1/reply"
 index = json.loads(next(reply.glob('index-*.json')).read_text())
 model = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
 expected = {'ripwire_fuzz_' + name for name in sys.argv[3].split()}
+assert 'ripwire_fuzz_systemverilog' in expected
+if sys.argv[4] == 'OFF':
+    expected.remove('ripwire_fuzz_systemverilog')
 assert len(expected) >= 25, expected
+sweep = subprocess.check_output(['bash', sys.argv[5], '--list', sys.argv[1]], text=True).splitlines()
+assert sorted('ripwire_fuzz_' + name for name in sweep) == sorted(expected), (sweep, expected)
 cmake_text = pathlib.Path(sys.argv[2]).read_text()
 readers = cmake_text.split('set(RIPWIRE_FUZZ_READERS', 1)[1].split(')', 1)[0].split()
 expected_readers = {'ripwire_fuzz_reader_' + name for name in readers}
@@ -183,19 +200,13 @@ for config in model['configurations']:
     assert actual == expected, (actual, expected)
     actual_readers = {n for n in executables if n.startswith('ripwire_fuzz_reader_')}
     assert actual_readers == expected_readers, (actual_readers, expected_readers)
-print(len(readers))
-PY
+PYMODEL
     then
-        ok "configured model contains all $grammarCount grammar fuzz executables and one ripwire_fuzz_reader_<name> per RIPWIRE_FUZZ_READERS entry"
+        ok "grammar sweep and configured grammar and reader targets match (SystemVerilog $sv)"
     else
-        no "configured grammar or reader fuzz executable set differs from the grammar list / RIPWIRE_FUZZ_READERS"
+        no "grammar sweep or configured target set differs (SystemVerilog $sv)"
     fi
-elif grep -Eq 'RIPWIRE_FUZZ requires (Clang|a Clang toolchain)' "$TMP/configure.log"; then
-    printf '  SKIP  configured fuzz targets require a Clang toolchain with libFuzzer\n'
-else
-    cat "$TMP/configure.log"
-    no "fuzzer CMake configuration failed"
-fi
+done
 if grep -q 'EXCLUDE_FROM_ALL' "$CMAKE"; then ok "fuzz targets excluded from normal builds"; else no "fuzz targets can enter normal builds"; fi
 
 grep -q 'LLVMFuzzerTestOneInput' "$HARNESS" && grep -q 'ts_parser_parse_string' "$HARNESS" \
@@ -204,6 +215,28 @@ grep -q 'LLVMFuzzerTestOneInput' "$HARNESS" && grep -q 'ts_parser_parse_string' 
 grep -q 'max_total_time=' "$RUNNER" && grep -q 'max_len=65536' "$RUNNER" && grep -q 'RIPWIRE_FUZZ_JOBS:-4' "$RUNNER" \
     && grep -q 'DETECT_LEAKS=0' "$RUNNER" && grep -q 'DETECT_LEAKS=1' "$RUNNER" \
     && ok "fuzz runner is time-, input-, and concurrency-bounded" || no "bounded fuzz runner contract missing"
+
+# A stale executable left by a previous ON build must not be run after switching OFF.
+mkdir -p "$TMP/stale"
+printf 'RIPWIRE_GRAMMAR_SYSTEMVERILOG:BOOL=OFF\n' >"$TMP/stale/CMakeCache.txt"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/stale/ripwire_fuzz_systemverilog"
+chmod +x "$TMP/stale/ripwire_fuzz_systemverilog"
+bash "$RUNNER" "$TMP/stale" 1 systemverilog >"$TMP/disabled.log" 2>&1
+if [ "$?" -eq 2 ] && grep -q 'systemverilog' "$TMP/disabled.log"; then
+    ok "disabled SystemVerilog override refused even with a stale executable"
+else
+    no "disabled SystemVerilog override must be refused before running any binary"
+fi
+
+# With the option enabled, a missing binary must fail the sweep. Keep failure artifacts in this gate's scratch tree.
+printf 'RIPWIRE_GRAMMAR_SYSTEMVERILOG:BOOL=ON\n' >"$TMP/stale/CMakeCache.txt"
+rm -f "$TMP/stale/ripwire_fuzz_systemverilog"
+TMPDIR="$TMP" RIPWIRE_FUZZ_GRAMMARS=systemverilog bash "$RUNNER" "$TMP/stale" 1 >"$TMP/missing.log" 2>&1
+if [ "$?" -eq 1 ] && grep -q 'FAIL  fuzz/systemverilog' "$TMP/missing.log"; then
+    ok "missing enabled SystemVerilog executable fails the sweep"
+else
+    no "missing enabled SystemVerilog executable was skipped or rejected as disabled"
+fi
 
 # The sweep runs every registered grammar fuzzer (#765). Ask the runner which grammars it would sweep (`--list` needs no
 # fuzz build) and compare the set with the add_ripwire_fuzzer lines; the premise (>= 25 lines) keeps an empty parse
