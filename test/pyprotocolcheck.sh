@@ -31,6 +31,14 @@
 #       TYPE_CHECKING) are (A)'s list; `super().draw()`, `Drawable.draw( c )` and a Drawable imported from another package keep
 #       today's one answer                                                                 [H1, H2 FAIL on c9bc86e23]
 #   (I) determinism: two --callees=load runs are byte-identical
+#   (J) which Protocol: `from typing import Protocol as P` is typing's; an `import` inside a function leaves the module's name alone,
+#       so `from asyncio import Protocol` stays asyncio's                                            [J1 FAILs on c9bc86e23]
+#   (K) what a body binds: a name rebound under an `if` or in `a = b = None` is no method, a decorator is `final` only when the file
+#       binds it to typing's, and a keyword does not reach a parameter before `/`                    [FAILs on c9bc86e23]
+#   (L) awaited or iterated: a `yield` of a nested function is not the method's, and `Awaitable` counts under the name the file
+#       imports it by; concurrent.futures' Future is not awaited                                     [FAILs on c9bc86e23]
+#   (M) inherited methods come in Python's C3 order: a shared ancestor after the classes overriding it, nothing past a base outside
+#       the tree, no answer for a class no order exists for                                          [FAILs on c9bc86e23]
 #
 # Usage: test/pyprotocolcheck.sh [BIN]   (BIN defaults to RIPWIRE_BIN, then build/ripwire)
 
@@ -108,6 +116,20 @@ echo "=== (I) determinism ==="
 ( cd "$FIX" && "$BIN" . --no-cache --callees=load ) >"$TMP/d2" 2>/dev/null
 if [ -s "$TMP/d1" ] && cmp -s "$TMP/d1" "$TMP/d2"; then ok "(I) two --callees=load runs are byte-identical ($( wc -c <"$TMP/d1" | tr -d ' ' ) B)"
 else no "(I) --callees=load differs between runs (or is empty)"; fi
+
+echo "=== (J) which Protocol a base clause names ==="
+callees_is "(J1)" feed aliased.py:Sink.push aliased.py:FileSink.push
+callees_is "(J2)" use_conn localimport.py:Conn.open_conn
+
+echo "=== (K) what a class body binds, and which parameters a keyword reaches ==="
+callees_is "(K)" show_pane panes.py:Pane.paint_pane panes.py:PlainPane.paint_pane panes.py:TypingFinalPane.paint_pane \
+    panes.py:SpillPane.paint_pane panes.py:DebugPane.paint_pane
+
+echo "=== (L) how a result is consumed ==="
+callees_is "(L)" run_all tasks.py:Task.run_task tasks.py:NestedTask.run_task tasks.py:AliasTask.run_task
+
+echo "=== (M) inherited methods in C3 order ==="
+callees_is "(M)" show_it diamond.py:Panel.show_panel diamond.py:RightPanel.show_panel diamond.py:ShowMixin.show_panel diamond.py:SizedFirst.show_panel
 
 if [ "$fail" -ne 0 ]; then echo "pyprotocolcheck: FAIL"; exit 1; fi
 echo "pyprotocolcheck: PASS"

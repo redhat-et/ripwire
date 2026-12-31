@@ -3197,13 +3197,27 @@ inline bool isPythonBaseClause( const IngestResult& ing, const Reference& r )
     return r.isInherit && r.fileId < ing.files.size() && isPythonSourcePath( rootRelPath( ing, r.fileId ) );
 }
 
-// the name of every Python class with `Protocol` among its direct bases: typing's, by that name alone (pymethodset.h checks the import)
+// the name of every Python class with `Protocol` among its direct bases: typing's, by that name or the one `from m import Protocol as P`
+// gives it in the class's file (pymethodset.h checks which module's it is)
 inline HashSet<std::string> pythonProtocolClassNames( const IngestResult& ing )
 {
+    HashMap<std::string, std::vector<std::uint32_t>> renamed;   // P → the files with such an import
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::Import && b.importedName.str().starts_with( kPythonFromMemberMark ) && b.importedName.str().substr( kPythonFromMemberMark.size() ) == "Protocol" )
+        {
+            renamed[ std::string( b.var ) ].push_back( b.fileId );
+        }
+    }
+    const auto isProtocol = [ & ]( const Reference& r )
+    {
+        const auto as = renamed.empty() ? renamed.end() : renamed.find( std::string( r.calleeName ) );
+        return r.calleeName == "Protocol" || r.calleeName.str().ends_with( ".Protocol" ) || ( as != renamed.end() && std::ranges::contains( as->second, r.fileId ) );
+    };
     HashSet<std::string> names;
     for( const Reference& r : ing.references )
     {
-        if( ( r.calleeName == "Protocol" || r.calleeName.str().ends_with( ".Protocol" ) ) && isPythonBaseClause( ing, r ) && r.fromSymbol < ing.symbols.size() )
+        if( r.isInherit && isProtocol( r ) && isPythonBaseClause( ing, r ) && r.fromSymbol < ing.symbols.size() )
         {
             names.insert( ing.symbols[ r.fromSymbol ].name );
         }

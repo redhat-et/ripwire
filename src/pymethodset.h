@@ -16,10 +16,11 @@
 // member this reader does not compare, and leaves the set open. A closed set of ONE method answers nothing either: `close()` or
 // `run()` alone is satisfied by half a tree, by accident. No closed set, or no class covering it: the answer is today's.
 //
-// COVERS (coversSet). Every name of the set is a method the class holds, its own or the first one of its in-tree bases left to right,
-// that takes every call P's takes (pyTakes): no more required positional parameters and no fewer in all, P's keyword-only names, `*args`
-// and `**kwargs` where P has them, and a result awaited the same way. Parameter and result TYPES are not compared. An abstract method,
-// an unread decorator, or a base outside the tree ahead of the name drops the class: the list is a floor, never a guess.
+// COVERS (coversSet). Every name of the set is a method the class holds, its own or the one Python's lookup order over its in-tree bases
+// reaches first (mroOf), that takes every call P's takes (pyTakes): no more required positional parameters and no fewer in all, P's
+// keyword-only names, `*args` and `**kwargs` where P has them, and a result awaited the same way. Parameter and result TYPES are not
+// compared. An abstract method, an unread decorator, a name some branch of the body may rebind, or a base outside the tree ahead of the
+// name drops the class: the list is a floor, never a guess.
 
 #include "defectshape.h"   // detail::lexPython — the Python tokens; splitArgs / matchClose over them
 #include "docparse.h"      // detail::readWholeFile — a file's classes are read off its source
@@ -46,7 +47,8 @@ enum class PyResult : std::uint8_t { Value, Awaitable, AsyncIterator };
 struct PyParam
 {
     std::string name;
-    bool        required = false;   // no default
+    bool        required       = false;   // no default
+    bool        positionalOnly = false;   // written before a `/`: no keyword reaches it
 };
 
 // one method's parameters after `self` / `cls`
@@ -83,8 +85,8 @@ inline bool pyTakes( const PyMember& have, const PyMember& want )
 {
     const PyParams& h     = have.params;
     const PyParams& w     = want.params;
-    const auto      named = []( const std::vector<PyParam>& list, const PyParam& p, bool requiredOnly )
-    { return std::ranges::any_of( list, [ & ]( const PyParam& q ) { return q.name == p.name && ( q.required || !requiredOnly ); } ); };
+    const auto      named = []( const std::vector<PyParam>& list, const PyParam& p, bool requiredOnly )   // a keyword one of `list` and `p` share
+    { return !p.positionalOnly && std::ranges::any_of( list, [ & ]( const PyParam& q ) { return q.name == p.name && !q.positionalOnly && ( q.required || !requiredOnly ); } ); };
     if( !have.method || have.result != want.result || ( h.positional.size() < w.positional.size() && !h.rest ) )
     {
         return false;
@@ -181,12 +183,33 @@ private:
         return out;
     }
 
+    // a `def` or a `class` statement starts at token k: the token of its keyword; the token count for any other statement
+    std::size_t definitionAt( std::size_t k ) const
+    {
+        const std::size_t head = is( k, "async" ) ? k + 1 : k;
+        return is( head, "def" ) || is( head, "class" ) ? head : toks_.size();
+    }
+
     // ---- imports -----------------------------------------------------------------------------------------------------
-    // every `import a.b as c` / `from m import x as y` of the file, at any depth (typing sits under `if TYPE_CHECKING:` too)
+    // every `import a.b as c` / `from m import x as y` of module scope, in a branch too (typing sits under `if TYPE_CHECKING:`): an
+    // import in a `def` or a class body binds no name of the module's. A module's own unconditional `def x`, `class x` or `x = …`
+    // takes the name from an import above it: ".x", which is no path an import binds.
     void readImports()
     {
-        for( std::size_t k = 0; k < toks_.size(); k = lineEnd( k ) + 1 )
+        for( std::size_t k = 0; k < toks_.size(); )
         {
+            const std::size_t def = definitionAt( k );
+            const std::size_t own = def < toks_.size() ? def + 1 : is( k + 1, "=" ) ? k : toks_.size();
+            if( !nameAt( own ).empty() && column( k ) == 0 )
+            {
+                imported_.insert_or_assign( std::string( word( own ) ), std::string( 1, '.' ).append( word( own ) ) );
+            }
+            if( def < toks_.size() )
+            {
+                k = statementEnd( k, column( k ) );
+                continue;
+            }
+            const std::size_t next = lineEnd( k ) + 1;
             if( is( k, "import" ) )
             {
                 readImportedNames( k + 1, {} );
@@ -203,6 +226,7 @@ private:
                     readImportedNames( k + 1, module + "." );
                 }
             }
+            k = next;
         }
     }
     void readImportedNames( std::size_t k, const std::string& prefix )
@@ -228,6 +252,14 @@ private:
         return hit == imported_.end() ? path : hit->second + ( dot == std::string::npos ? std::string{} : path.substr( dot ) );
     }
 
+    // the name typing gives what the file writes as `path`; "" for a name the file binds to anything else
+    std::string typingName( const std::string& path ) const
+    {
+        const std::string whole = importedPath( path );
+        const std::size_t dot   = whole.find( '.' );
+        return dot != std::string::npos && rw::isOneOf( std::string_view( whole ).substr( 0, dot ), { "typing", "typing_extensions" } ) ? whole.substr( dot + 1 ) : std::string{};
+    }
+
     // ---- the base clause ---------------------------------------------------------------------------------------------
     void readBases( std::size_t open, std::size_t close, PyClass& out ) const
     {
@@ -244,13 +276,13 @@ private:
                 out.bases.emplace_back();
                 continue;
             }
-            static constexpr std::array<std::string_view, 4> kMemberless = { "object", "typing.Generic", "typing_extensions.Generic", "abc.ABC" };
-            const std::string whole = importedPath( path );
-            if( whole == "typing.Protocol" || whole == "typing_extensions.Protocol" )
+            const std::string whole  = importedPath( path );
+            const std::string typing = typingName( path );
+            if( typing == "Protocol" )
             {
                 out.protocol = true;
             }
-            else if( !std::ranges::contains( kMemberless, whole ) )
+            else if( typing != "Generic" && !rw::isOneOf( whole, { "object", "abc.ABC" } ) )   // these hold no member
             {
                 out.bases.emplace_back( namesplit::afterLast( whole, "." ) );
             }
@@ -317,13 +349,17 @@ private:
     }
     void noteDecorator( std::size_t k, Decorators& marks ) const
     {
-        const std::string      path = dotted( k );
-        const std::string_view name = namesplit::afterLast( path, "." );
-        marks.isAbstract |= name == "abstractmethod";
-        marks.isStatic |= name == "staticmethod";
-        marks.bound |= name == "staticmethod" || name == "classmethod";
-        marks.overload |= name == "overload";
-        marks.unread |= !is( k, "\n" ) || !rw::isOneOf( name, { "abstractmethod", "staticmethod", "classmethod", "overload", "override", "final" } );
+        const std::string path     = dotted( k );
+        const std::string whole    = importedPath( path );
+        const std::string typing   = typingName( path );
+        const bool        isStatic = whole == "staticmethod";
+        const bool        isClass  = whole == "classmethod";
+        const bool        abstract = whole == "abc.abstractmethod";
+        marks.isAbstract |= abstract;
+        marks.isStatic |= isStatic;
+        marks.bound |= isStatic || isClass;
+        marks.overload |= typing == "overload";
+        marks.unread |= !is( k, "\n" ) || !( abstract || isStatic || isClass || rw::isOneOf( typing, { "overload", "override", "final" } ) );
     }
     void readStatement( std::size_t k, std::size_t end, const Decorators& marks, PyClass& out ) const
     {
@@ -334,30 +370,84 @@ private:
         {
             return;
         }
+        if( !is( def, "def" ) || nameAt( def + 1 ).empty() )
+        {
+            const bool counts = !std::ranges::contains( kNoMember, nameAt( k ) );
+            out.plainBody     = out.plainBody && !counts;
+            if( counts )
+            {
+                bindOthers( k, end, out );
+            }
+            return;
+        }
         PyMember m;
-        if( is( def, "def" ) && !nameAt( def + 1 ).empty() )
-        {
-            m.name.assign( word( def + 1 ) );
-            m.at         = toks_[ def + 1 ].begin;
-            m.isAbstract = marks.isAbstract;
-            m.method     = !marks.unread && readSignature( def, end, marks.isStatic, m );
-        }
-        else if( !nameAt( k ).empty() )   // `size: int`, `name = …`, `class Meta:`; an `if` block's names stay unread
-        {
-            const std::size_t at = is( k, "class" ) && !nameAt( k + 1 ).empty() ? k + 1 : k;
-            m.name.assign( word( at ) );
-            m.at = toks_[ at ].begin;
-        }
+        m.name.assign( word( def + 1 ) );
         if( std::ranges::contains( kNoMember, m.name ) )
         {
             return;
         }
+        m.at          = toks_[ def + 1 ].begin;
+        m.isAbstract  = marks.isAbstract;
+        m.method      = !marks.unread && readSignature( def, end, marks.isStatic, m );
         out.plainBody = out.plainBody && m.method && !marks.bound && !marks.overload && m.name != "__call__";
         if( !marks.overload )   // an `@overload` line types the body that follows it
         {
-            std::erase_if( out.members, [ & ]( const PyMember& o ) { return o.name == m.name; } );
-            out.members.push_back( std::move( m ) );
+            bind( std::move( m ), out );
         }
+    }
+    static void bind( PyMember m, PyClass& out )
+    {
+        std::erase_if( out.members, [ & ]( const PyMember& o ) { return o.name == m.name; } );
+        out.members.push_back( std::move( m ) );
+    }
+    void bindOther( std::size_t k, PyClass& out ) const   // token k, when it is a name: bound to something that is no method read here
+    {
+        if( !nameAt( k ).empty() )
+        {
+            bind( PyMember{ .name = std::string( word( k ) ), .at = toks_[ k ].begin }, out );
+        }
+    }
+    // the names a statement other than a `def` may bind: `size: int` and `class Meta:` their own, `a = b = …` its targets, and any other
+    // one that can (an `if` and every other block, `del`, an import) each name written in it outside the `def`s and classes under it
+    void bindOthers( std::size_t k, std::size_t end, PyClass& out ) const
+    {
+        const bool isClass = is( k, "class" );
+        if( isClass || is( k + 1, ":" ) )
+        {
+            bindOther( isClass ? k + 1 : k, out );
+            return;
+        }
+        const std::size_t targets = lastAssign( k );
+        if( targets > k )
+        {
+            for( ; k < targets; ++k ) { bindOther( k, out ); }
+            return;
+        }
+        while( k < end )
+        {
+            if( const std::size_t def = definitionAt( k ); def < toks_.size() )
+            {
+                bindOther( def + 1, out );
+                k = statementEnd( k, column( k ) );
+                continue;
+            }
+            for( const std::size_t stop = lineEnd( k ); k < stop; ++k ) { bindOther( k, out ); }
+            ++k;   // the "\n"
+        }
+    }
+    std::size_t lastAssign( std::size_t k ) const   // the last `=` of token k's line outside every bracket; k itself when it has none
+    {
+        std::size_t last = k;
+        for( const std::size_t stop = lineEnd( k ); k < stop; ++k )
+        {
+            last = is( k, "=" ) ? k : last;
+            k    = pastBrackets( k );
+        }
+        return last;
+    }
+    std::size_t pastBrackets( std::size_t k ) const   // the bracket closing the one token k opens, else k
+    {
+        return rw::isOneOf( word( k ), { "(", "[", "{" } ) ? defectshape::detail::matchClose( text_, toks_, k ) : k;
     }
 
     // ---- a signature -------------------------------------------------------------------------------------------------
@@ -398,9 +488,13 @@ private:
                 out.anyKeyword |= stars;
                 anyTyped = anyTyped && ( arg.last <= arg.first + 1 || ( arg.last == arg.first + 3 && is( arg.last, "Any" ) ) );
             }
-            else if( !arg.empty() && !nameAt( arg.first ).empty() )   // not the `/`
+            else if( !arg.empty() && is( arg.first, "/" ) )
             {
-                ( keywordOnly ? out.keywordOnly : out.positional ).push_back( { std::string( word( arg.first ) ), !hasDefault( arg ) } );
+                std::ranges::for_each( out.positional, []( PyParam& p ) { p.positionalOnly = true; } );
+            }
+            else if( !arg.empty() && !nameAt( arg.first ).empty() )
+            {
+                ( keywordOnly ? out.keywordOnly : out.positional ).push_back( { .name = std::string( word( arg.first ) ), .required = !hasDefault( arg ) } );
             }
         }
         out.untyped = out.rest && out.anyKeyword && anyTyped;
@@ -413,7 +507,7 @@ private:
             {
                 return true;
             }
-            k = rw::isOneOf( word( k ), { "(", "[", "{" } ) ? defectshape::detail::matchClose( text_, toks_, k ) : k;
+            k = pastBrackets( k );
         }
         return false;
     }
@@ -422,14 +516,7 @@ private:
     {
         if( def > 0 && is( def - 1, "async" ) )
         {
-            for( ; k < end; ++k )
-            {
-                if( is( k, "yield" ) )
-                {
-                    return PyResult::AsyncIterator;
-                }
-            }
-            return PyResult::Awaitable;
+            return yields( k, end ) ? PyResult::AsyncIterator : PyResult::Awaitable;
         }
         std::string head;
         if( is( k, "->" ) && k + 1 < end )
@@ -438,10 +525,31 @@ private:
             head         = t.kind == TokKind::String ? std::string( defectshape::detail::tokContent( text_, t ) ) : dotted( k );
             head.erase( std::min( head.find( '[' ), head.size() ) );   // `"Awaitable[None]"`
         }
-        const std::string_view name = namesplit::afterLast( head, "." );
-        return rw::isOneOf( name, { "Awaitable", "Coroutine", "Future", "Task" } )                 ? PyResult::Awaitable
-               : rw::isOneOf( name, { "AsyncIterator", "AsyncIterable", "AsyncGenerator" } ) ? PyResult::AsyncIterator
-                                                                                             : PyResult::Value;
+        const std::string whole = importedPath( head );
+        const std::string name  = whole.starts_with( "collections.abc." ) ? whole.substr( std::string_view( "collections.abc." ).size() ) : typingName( head );
+        return rw::isOneOf( name, { "Awaitable", "Coroutine" } ) || rw::isOneOf( whole, { "asyncio.Future", "asyncio.Task" } ) ? PyResult::Awaitable
+               : rw::isOneOf( name, { "AsyncIterator", "AsyncIterable", "AsyncGenerator" } )                                   ? PyResult::AsyncIterator
+                                                                                                                                 : PyResult::Value;
+    }
+    bool yields( std::size_t k, std::size_t end ) const   // a `yield` in [ k, end ) outside the functions and classes defined there
+    {
+        while( k < end )
+        {
+            if( definitionAt( k ) < toks_.size() )
+            {
+                k = statementEnd( k, column( k ) );
+                continue;
+            }
+            for( const std::size_t stop = std::min( lineEnd( k ), end ); k < stop; ++k )
+            {
+                if( is( k, "yield" ) )
+                {
+                    return true;
+                }
+            }
+            ++k;   // the "\n"
+        }
+        return false;
     }
 
     std::string_view                  text_;
@@ -487,12 +595,14 @@ private:
         std::vector<Held> members;   // one per name
     };
 
-    // cheap: does a base clause of a class so named end in `Protocol`; the file's imports decide it (PyClassReader)
+    // cheap: is `type` one of the classes graph.h buildPythonProtocolNames found; its file's imports decide it (PyClassReader)
     bool mayBeProtocol( NodeId type ) const
     {
-        bool named = false;
-        recvEv_.forEachBase( ing_.symbols[ type ].name, [ & ]( std::string_view b ) { named = named || b == "Protocol" || b.ends_with( ".Protocol" ); } );
-        return named && ReceiverEvidence::classLike( ing_.symbols[ type ].kind );
+        if( recvEv_.types.pyProtocolNames != nullptr && protocols_.empty() )
+        {
+            for( const auto& named : *recvEv_.types.pyProtocolNames ) { protocols_.insert( named.second ); }
+        }
+        return protocols_.contains( type );
     }
 
     std::vector<NodeId> bodiesOf( NodeId type, std::string_view callee ) const
@@ -521,29 +631,23 @@ private:
     // the method set of Protocol `type`, its in-tree Protocol bases' members after its own; open for anything else
     const MethodSet& setOf( NodeId type ) const
     {
-        if( const auto hit = sets_.find( type ); hit != sets_.end() )
+        const auto [ slot, isNew ] = sets_.try_emplace( type );
+        MethodSet& set             = slot->second;
+        set.closed                 = set.closed || isNew;
+        for( std::size_t i = 0; isNew && set.closed && i < mroOf( type ).size(); ++i )
         {
-            return hit->second;
+            const NodeId   at = mroOf( type )[ i ];
+            const PyClass* c  = at == kNoNode ? nullptr : &classOf( at );
+            set.closed        = c != nullptr && c->protocol && c->plainBody;
+            for( std::size_t m = 0; set.closed && m < c->members.size(); ++m )
+            {
+                if( std::ranges::none_of( set.members, [ & ]( const Held& h ) { return h.member->name == c->members[ m ].name; } ) )
+                {
+                    set.members.push_back( { &c->members[ m ], at } );
+                }
+            }
         }
-        sets_.emplace( type, MethodSet{} );   // open while it is built: a base cycle reads it open
-        MethodSet      built;
-        const PyClass& c = classOf( type );
-        built.closed     = c.protocol && c.plainBody;
-        for( const PyMember& m : c.members )
-        {
-            built.members.push_back( { &m, type } );
-        }
-        for( std::size_t i = 0; i < c.bases.size() && built.closed; ++i )
-        {
-            const NodeId    base = baseOf( type, c.bases[ i ] );
-            const MethodSet up   = base == kNoNode ? MethodSet{} : setOf( base );
-            built.closed         = up.closed;
-            std::ranges::copy_if( up.members, std::back_inserter( built.members ),
-                                  [ & ]( const Held& h ) { return std::ranges::none_of( built.members, [ & ]( const Held& own ) { return own.member->name == h.member->name; } ); } );
-        }
-        MethodSet& kept = sets_[ type ];
-        kept            = std::move( built );
-        return kept;
+        return set;
     }
 
     // the body of `callee` an instance of `cls` runs when `cls` covers `set`; kNoNode when it does not. A Protocol has no instances.
@@ -556,8 +660,7 @@ private:
         }
         for( const Held& want : set.members )
         {
-            std::vector<NodeId>       seen;
-            const std::optional<Held> have = memberOf( cls, want.member->name, seen );
+            const std::optional<Held> have = memberOf( cls, want.member->name );
             if( !have || have->member == nullptr || have->member->isAbstract || !pyTakes( *have->member, *want.member ) )
             {
                 return kNoNode;
@@ -567,33 +670,62 @@ private:
         return body;
     }
 
-    // what `cls` binds `name` to: its own body, then its bases left to right. A null member: nothing does. nullopt: a base outside the
-    // tree (or one no evidence binds) comes first, and may.
-    std::optional<Held> memberOf( NodeId cls, std::string_view name, std::vector<NodeId>& seen ) const
+    // what a lookup of `name` on `cls` finds. A null member: nothing binds it. nullopt: a class this tree does not show comes first, and may.
+    std::optional<Held> memberOf( NodeId cls, std::string_view name ) const
     {
-        if( std::ranges::contains( seen, cls ) )
+        for( const NodeId at : mroOf( cls ) )
         {
-            return Held{};
-        }
-        seen.push_back( cls );
-        const PyClass& c = classOf( cls );
-        if( const auto own = std::ranges::find( c.members, name, []( const PyMember& m ) { return std::string_view( m.name ); } ); own != c.members.end() )
-        {
-            return Held{ &*own, cls };
-        }
-        for( const std::string& written : c.bases )
-        {
-            const NodeId base = baseOf( cls, written );
-            if( base == kNoNode )
+            if( at == kNoNode )
             {
                 return std::nullopt;
             }
-            if( const std::optional<Held> up = memberOf( base, name, seen ); !up || up->member != nullptr )
+            const PyClass& c = classOf( at );
+            if( const auto own = std::ranges::find( c.members, name, []( const PyMember& m ) { return std::string_view( m.name ); } ); own != c.members.end() )
             {
-                return up;
+                return Held{ &*own, at };
             }
         }
         return Held{};
+    }
+    // The classes a lookup on `cls` asks, in Python's order (C3): `cls`, then again and again the first head of its bases' own orders, and
+    // of the base list itself, that no other one of them still holds further down. kNoNode ends it where a base outside the tree (or one
+    // no evidence binds) is next: that one is taken to have no ancestor in the tree. It stands alone when no order holds: a base cycle, or
+    // bases Python refuses.
+    const std::vector<NodeId>& mroOf( NodeId cls ) const
+    {
+        if( const auto hit = orders_.find( cls ); hit != orders_.end() )
+        {
+            return hit->second;
+        }
+        orders_.emplace( cls, std::vector<NodeId>{ kNoNode } );   // while it is built: a base cycle has no order
+        std::vector<std::vector<NodeId>> rest;
+        std::vector<NodeId>              direct;
+        for( const std::string& written : classOf( cls ).bases )
+        {
+            direct.push_back( baseOf( cls, written ) );
+            rest.push_back( direct.back() == kNoNode ? std::vector<NodeId>{ kNoNode } : mroOf( direct.back() ) );
+        }
+        rest.push_back( std::move( direct ) );
+        std::vector<NodeId> order = { cls };
+        for( ;; )
+        {
+            std::erase_if( rest, []( const auto& r ) { return r.empty(); } );
+            if( rest.empty() || order.back() == kNoNode )
+            {
+                break;
+            }
+            const auto blocked = [ & ]( NodeId c ) { return c != kNoNode && std::ranges::any_of( rest, [ & ]( const auto& r ) { return std::find( r.begin() + 1, r.end(), c ) != r.end(); } ); };
+            const auto first   = std::ranges::find_if( rest, [ & ]( const auto& r ) { return !blocked( r.front() ); } );
+            if( first == rest.end() )
+            {
+                order.assign( 1, kNoNode );
+                break;
+            }
+            const NodeId next = first->front();
+            order.push_back( next );
+            std::ranges::for_each( rest, [ & ]( auto& r ) { r.erase( r.begin(), r.begin() + ( r.front() == next ) ); } );
+        }
+        return orders_.insert_or_assign( cls, std::move( order ) ).first->second;
     }
 
     // ---- the tree's classes ------------------------------------------------------------------------------------------
@@ -730,6 +862,8 @@ private:
     mutable std::deque<PyClass>                            read_;      // a deque: members are pointed at while more classes are read
     mutable HashMap<NodeId, std::uint32_t>                 slot_;      // class id → its entry of read_
     mutable HashMap<NodeId, MethodSet>                     sets_;      // Protocol id → its method set
+    mutable HashMap<NodeId, std::vector<NodeId>>           orders_;    // class id → mroOf's answer
+    mutable HashSet<NodeId>                                protocols_; // the classes buildPythonProtocolNames found
     mutable HashMap<std::string, std::vector<NodeId>>      answers_;   // "type#callee" → dispatch's answer, empty for none
     mutable HashMap<std::string_view, std::vector<NodeId>> methods_;   // name → the Python callables so named
     mutable HashMap<NodeId, std::vector<NodeId>>           bases_;     // class id → the in-tree bases its clause is bound to
