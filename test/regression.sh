@@ -1337,6 +1337,7 @@ for _g in \
     substrfiltercheck \
     subtokencheck \
     svcheck \
+    svdecisioncheck \
     svectorcheck \
     svhostilecheck \
     svsupercheck \
