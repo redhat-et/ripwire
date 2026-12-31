@@ -546,6 +546,11 @@ struct LangFacts
     /// records of ingest_jsimports.h captureJsRebindFacts, read by graph.h buildGraph).
     bool writtenBindingUndecided = false;
 
+    /// Swift: a bare call by a name a parameter, closure parameter or local declares where the call sits (`run { send in send(1) }`,
+    /// `func f(make: () -> T) { make() }`, `let g = …; g()`) calls that value — never a same-spelled definition — so it binds nothing
+    /// (unresolved=). Read off FE-B's spanned local evidence (receiverevidence.h localSeenAt) in resolveworker.h.
+    bool localHidesBareCall = false;
+
     /// How a written seed prefix names this language's module (WrittenModuleRule above).
     WrittenModuleRule writtenModule = WrittenModuleRule::FilePath;
 
@@ -998,7 +1003,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Rust, .defScopeWalker = DefScopeWalker::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
       .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
       .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords, .packageWords = kApiRustPackage, .packageDirs = kApiRustBinDirs, .programFiles = kApiRustProgramFiles, .libraryTarget = true }, .decoratorForm = DecoratorForm::HashBracket, .attributesAboveDef = true },
-    { .lang = Lang::Swift, .defScopeWalker = DefScopeWalker::SwiftTypes, .implementorTieNeedsSameFile = true, .implementorWrittenPath = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
+    { .lang = Lang::Swift, .defScopeWalker = DefScopeWalker::SwiftTypes, .implementorTieNeedsSameFile = true, .implementorWrittenPath = true, .localHidesBareCall = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .defChildParams = "parameter", .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C,

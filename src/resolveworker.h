@@ -2191,6 +2191,21 @@ struct ResolveWorker : ResolveRefs
                 disposition = CallDisposition::Unresolved;
                 continue;
             }
+            // Swift: a bare call by a name a parameter, closure parameter or local declares at this byte calls that value (FE-B's spanned
+            // local evidence), never a same-spelled definition: no edge — unresolved= when a definition carries the spelling, as for the
+            // written binding above, else undefined as before
+            if( !scipPinned && langFacts( r.lang ).localHidesBareCall && r.role == RefRole::Call && r.recv == RecvKind::None && r.qualifier.empty()
+                && !r.memberCall && recvEv.localSeenAt( r.fromSymbol, r.calleeName, r.startByte ).has_value() )
+            {
+                if( it == byName.end() )
+                {
+                    disposition = CallDisposition::Undefined;
+                    continue;
+                }
+                ++out.unresolvedOut[ r.fromSymbol ];
+                disposition = CallDisposition::Unresolved;
+                continue;
+            }
             // …and a MEMBER call through a written root is not receiver-typed by its spelling (jsMemberRootWritten): it goes on to the by-name ladder
             const JsWrittenRoot writtenRoot = !scipPinned && !jsImports.rebinds.empty() && langFacts( r.lang ).writtenBindingUndecided
                                                   ? jsMemberRootWritten( jsImports, r ) : JsWrittenRoot::None;

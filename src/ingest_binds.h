@@ -6102,18 +6102,38 @@ inline void captureSwiftDeclEvidence( BindCtx& cx, TSNode n, const char* t, std:
     }
     if( kindIs( t, "if_statement" ) || kindIs( t, "guard_statement" ) || kindIs( t, "while_statement" ) )
     {
-        // `if let x = …`: the bound name is the statement's own `bound_identifier` child
-        const BindSite site = kindIs( t, "guard_statement" ) ? BindSite{ at, at, ts_node_end_byte( parentOf( n ) ) } : siteIn( at, n );
+        // `if let x = …`: the bound name is the statement's own `bound_identifier` child. It is visible from the end of its clause
+        // (the field-less comma, or the last condition child): in `if let x = x()` the value still names the outer `x` (#873's rule)
+        const std::uint32_t end = kindIs( t, "guard_statement" ) ? ts_node_end_byte( parentOf( n ) ) : ts_node_end_byte( n );
+        rw::SmallVec<TSNode, 2> pending;
+        std::uint32_t           clauseEnd = at;
+        const auto flush = [ & ]( std::uint32_t from )
+        {
+            for( const TSNode name : pending )
+            {
+                pushLocalEvidence( cx, name, {}, BindSite{ at, from, end } );
+            }
+            pending.clear();
+        };
         ChildCursor cursor( n );
         forEachChild( n, cursor.cur, [ & ]( TSNode c )
         {
             const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
-            if( field != nullptr && kindIs( field, "bound_identifier" ) )
+            if( field == nullptr && !ts_node_is_named( c ) && kindIs( ts_node_type( c ), "," ) )
             {
-                pushLocalEvidence( cx, c, {}, site );
+                flush( ts_node_start_byte( c ) );
+            }
+            else if( field != nullptr && ( kindIs( field, "bound_identifier" ) || kindIs( field, "condition" ) ) )
+            {
+                if( kindIs( field, "bound_identifier" ) )
+                {
+                    pending.push_back( c );
+                }
+                clauseEnd = ts_node_end_byte( c );
             }
             return true;
         } );
+        flush( clauseEnd );
         return;
     }
     if( !kindIs( t, "property_declaration" ) )
@@ -6124,9 +6144,11 @@ inline void captureSwiftDeclEvidence( BindCtx& cx, TSNode n, const char* t, std:
     const bool     field   = !ts_node_is_null( up ) && ( kindIs( ts_node_type( up ), "class_body" ) || kindIs( ts_node_type( up ), "enum_class_body" ) );
     const TSNode   pattern = fieldChild( n, NodeField::Name );
     const TSNode   ann     = namedChildOfKind( n, { "type_annotation" } );
+    // a local is visible from the end of its declaration: its own value still reads the outer name (`let send = send()`)
+    const BindSite local = ts_node_is_null( up ) ? BindSite{ at, 0u, 0u } : BindSite{ at, ts_node_end_byte( n ), ts_node_end_byte( up ) };
     pushDeclaratorEvidence( cx, field ? LocalBindKind::MemberType : LocalBindKind::RecvType, ts_node_is_null( ann ) ? TSNode{} : namedChildOfKind( ann, { "user_type", "optional_type" } ),
                             ts_node_is_null( pattern ) ? TSNode{} : namedChildOfKind( pattern, { "simple_identifier" } ), fieldChild( n, NodeField::Value ),
-                            field ? BindSite{ at, 0u, 0u } : siteFrom( at, up ) );
+                            field ? BindSite{ at, 0u, 0u } : local );
 }
 
 // FE-B (review B3): a declaration's evidence in Java, C#, Kotlin and Swift — a typed parameter, a typed or constructed
