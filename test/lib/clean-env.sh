@@ -51,3 +51,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY G
 unset RIPWIRE_NO_WORKFLOW_HOOK
 # (7) CACHE OVERRIDES (#303): gates must control their cache directories and eviction limits.
 unset RIPWIRE_CACHE_DIR RIPWIRE_CACHE_MAX_AGE_DAYS RIPWIRE_CACHE_MAX_BLOBS RIPWIRE_CACHE_MAX_BYTES
+# (8) THE WORKING-TREE PRIOR (forworktreeprior.h RIPWIRE_WORKTREE_PRIOR=1): exported in the caller's shell it
+#     switches the row dump to the v2/48 schema (forrowfeatures.h:153), so every gate that asserts the default
+#     v1/47 columns fails against a correct binary. An arm that wants the prior on sets it per command.
+unset RIPWIRE_WORKTREE_PRIOR
