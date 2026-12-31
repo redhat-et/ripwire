@@ -1340,6 +1340,7 @@ for _g in \
     svdecisioncheck \
     svectorcheck \
     svhostilecheck \
+    svlocbarcheck \
     svsupercheck \
     swiftcheck \
     swiftextownercheck \
