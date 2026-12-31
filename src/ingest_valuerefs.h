@@ -695,10 +695,14 @@ struct VrUsings
         }
     }
     // The target of the alias `seg` names, the latest declared first; "" when `seg` is no alias.
-    std::string_view aliasTarget( std::string_view seg ) const
+    std::string_view aliasTarget( std::string_view seg ) const noexcept
     {
-        const auto latest = std::ranges::find( nsAliases | std::views::reverse, seg, &std::pair<std::string, std::string>::first );
-        return latest == ( nsAliases | std::views::reverse ).end() ? std::string_view() : std::string_view( latest->second );
+        std::string_view target;
+        for( const auto& [ alias, path ] : nsAliases )
+        {
+            target = alias == seg ? std::string_view( path ) : target;   // the latest declaration wins
+        }
+        return target;
     }
 };
 
