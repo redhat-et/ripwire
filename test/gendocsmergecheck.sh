@@ -232,7 +232,7 @@ else no "(N9) undated site: exit $rc (injection $( cmp -s "$M/README.md" "$TMP/n
 # ── (D) the drift bound ─────────────────────────────────────────────────────────────────────────────
 out="$( cd "$ROOT" && python3 docs/counts_snapshot.py check --max-drift 2>&1 )"; rc=$?
 if [ "$rc" = 0 ]; then ok "(D) this tree: ${out#counts_snapshot: }"
-else no "(D) this tree's counts snapshot lags past the bound (exit $rc) — run: python3 docs/counts_snapshot.py refresh in this PR: $out"; fi
+else no "(D) this tree's counts snapshot lags past the bound (exit $rc) — a maintainer refreshes main in a PR of its own and this PR re-runs on it (CONTRIBUTING.md, the counts snapshot): $out"; fi
 out="$( cd "$M" && python3 docs/counts_snapshot.py check --max-drift 2>&1 )"; rc=$?
 if [ "$rc" = 0 ]; then ok "(D twin) the merged fixture (2 gates and 2 caps behind) is within the bound"
 else no "(D twin) the merged fixture, 2 behind, exit $rc: $out"; fi
