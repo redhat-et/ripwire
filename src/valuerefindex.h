@@ -1872,7 +1872,8 @@ private:
         }
         if( fam == VrLangFamily::C )
         {
-            return memberOf( owner, fns, module );
+            std::vector<NodeId> members = memberOf( owner, fns, module );
+            return members.empty() && classDefsNamed( owner ) == 0 ? namespaceMembersOf( r, owner, fns ) : members;
         }
         std::vector<NodeId> out;
         for( const NodeId id : fns )
@@ -1927,6 +1928,35 @@ private:
             ( s.sigEndByte < s.endByte ? bodies : ( s.scope == declaring ? declOwn : declOver ) ).push_back( id );
         }
         return !bodies.empty() ? bodies : ( declOver.empty() ? declOwn : declOver );
+    }
+    // CU-1 (C++ `[&]ns::f`, `ns::kern<T>` in a value position, ingest_valuerefs.h memberPointerValueAt), when no class of the tree is
+    // named `ns` and no method answers: the free functions of `fns` whose immediate scope is ns — the last segment of a symbol's
+    // scope, the one the call side's canonical `ns::f` key reads — visible from r's file as resolveName's bare C lookup sees them: a
+    // body (a static one only in r's own file or a header r reaches), else a prototype in r's own file. The segments written before
+    // ns are not read (a symbol carries no namespace path), as on the call side. Nothing else is a target (a floor, as before).
+    std::vector<NodeId> namespaceMembersOf( const Reference& r, std::string_view ns, std::span<const NodeId> fns ) const
+    {
+        std::vector<NodeId> bodies, declsHere;
+        for( const NodeId id : fns )
+        {
+            const Symbol& s = m_ing.symbols[id];
+            if( s.kind != SymKind::Function || valueRefFamily( s.lang ) != VrLangFamily::C || !scopePathEndsWith( s.scope, ns ) )
+            {
+                continue;   // a C++17 `namespace a::b { … }` def carries the scope "a::b": its last segment is b
+            }
+            if( s.sigEndByte >= s.endByte )
+            {
+                if( s.fileId == r.fileId )
+                {
+                    declsHere.push_back( id );
+                }
+            }
+            else if( s.fileId == r.fileId || s.internalLinkage == 0 || headerStaticVisibleFrom( s.fileId, r.fileId ) )
+            {
+                bodies.push_back( id );
+            }
+        }
+        return bodies.empty() ? declsHere : bodies;
     }
     // The class whose member `m` a pointer to `owner`'s m names: owner when it declares one, else the one nearest base that
     // does ("" when none, an ambiguous base level, or a base name two classes share). `methodsOf( {class} )` is that class's m.
