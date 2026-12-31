@@ -462,6 +462,7 @@ callers_are(){
 # ONE target (of_def="IX": a hedged split arm `IX~s` beside another definition does not count)
 # callers_split_holds ROOT NAME FILE:LINE WANT... — every WANT caller's row is a split (`~s`) that still holds that definition: the
 # known overload limit (Swift argument labels pick no overload), stated as such, red if the definition drops out of the split
+# A WANT written NAME@FILE:LINE is the caller row at that location (two callers named `init` are two rows, each required)
 of_def_rows(){
     local mode="$1" root="$2" name="$3" at="$4"; shift 4
     local out ix seen=0 missing="" c row want
@@ -473,7 +474,11 @@ of_def_rows(){
     fi
     if [ "$mode" = one ]; then want="of_def=\"$ix\""; else want="of_def=\"([^\"]* )?$ix~s( [^\"]*)?\""; fi
     for c in "$@"; do
-        row="$( printf '%s' "$out" | grep -oE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$c\"[^>]*>" | head -1 )"
+        if [ "${c#*@}" != "$c" ]; then
+            row="$( printf '%s' "$out" | grep -oE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*${c%@*}\" p=\"${c#*@}\"[^>]*>" )"
+        else
+            row="$( printf '%s' "$out" | grep -oE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$c\"[^>]*>" | head -1 )"
+        fi
         if printf '%s' "$row" | grep -qE "$want"; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
     done
     if [ "$seen" -gt 0 ] && [ -z "$missing" ]; then
@@ -570,7 +575,7 @@ echo "=== J. a body member keeps its callers beside a same-named extension membe
 # mech=locality, one wrong target). Where only argument labels tell the overloads apart (`run(a:)` / `run(b:)`) the answer is a
 # split, which callers_split_holds states as the limit it is; where the arity does (`init(x:y:)` delegating to the one-argument
 # body init beside no other one-argument init), the body member must be the one target.
-callers_split_holds "$TMP/ov" init Cap.swift:3 init
+callers_split_holds "$TMP/ov" init Cap.swift:3 init@Cap.swift:9 init@Cap.swift:12   # both extension inits, each by its row (CR 5111752788)
 callers_split_holds "$TMP/ov" run  Cap.swift:4 typedRun selfRun
 callers_split_holds "$TMP/ov" mk   Cap.swift:5 staticMk
 callers_of_def "$TMP/ov1" init One.swift:2 init
