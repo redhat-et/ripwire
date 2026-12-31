@@ -1,0 +1,3 @@
+### Changed — PHP class bases are read from `tags.scm` captures (#1176, thanks @wang-kaopu)
+
+PHP `extends` and `implements` clauses on classes, interfaces and enums now come from `@reference.base` patterns in `queries/php/tags.scm`, and the PHP arms of the shared base walk are gone (#1124). Each name in a clause is one base, also when a comment separates two interfaces, and a qualified name stays whole. The implementors `--lego` lists and the `extends` sites `--uses` lists are unchanged on the fixture: `test/chacheck.sh` arm 13 pinned the old walk's answers, including its known gaps (`namespace\Base` and an anonymous class add no direct implementor), before the move. A trait brought in with `use` inside a class body is still not a base.

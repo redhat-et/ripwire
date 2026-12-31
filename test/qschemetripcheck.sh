@@ -41,6 +41,9 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   Watched text: kParserVer and kIngestParserVerMirror 474 -> 476 (rich 477), the landing number above main's 474 (#1176);
 #   the PR's 476 placeholder sat above 472. kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. The regenerated
 #   hash equals the PR's own pin below. Hash 805b46a12f…f8cdde2c1b.
+# 2026-12-30, #1176 (#1124, PHP bases as @reference.base captures; merged as 597bca6ca without a log entry, added by train/community-1230):
+#   RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 472 -> 474 (rich 475) with their history
+#   comments. kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash d931c249df…e7d95fad22.
 # 2026-12-29, #1125: re-pinned with UPDATE_GOLDEN=1. kParserVer and kIngestParserVerMirror 472 -> 476
 #   (placeholder) for the Ruby superclass query. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 805b46a12f…f8cdde2c1b.
 # 2026-12-29, #873 Swift follow-up, on main 9732d8ddd: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
