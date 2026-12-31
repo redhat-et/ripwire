@@ -15,7 +15,8 @@
 #   * a method the tree itself gives the framework's objects needs no mention in the file: one of a reopened framework class
 #     (`class ActiveRecord::Relation`), or of a module handed to one (`ActiveRecord::Base.prepend( M )`, `.send( :include, M )`,
 #     `prepend M` anywhere in an ActiveSupport.on_load block), or of a module either of those includes. So does one the tree adds
-#     to Object, Kernel or BasicObject: every object's. The framework class is one of a framework the tree does not define, and
+#     to Object, Kernel or BasicObject: every object's; and an instance method it adds to one of Ruby's own classes (`class
+#     Array; def second`, `String.include( M )`), whose objects reach any call with no constant written. The framework class is one of a framework the tree does not define, and
 #     any table's name counts on it (`ActiveRecord::Relation#present?` is ActiveSupport's name on ActiveRecord's class);
 #   * a name in no table keeps the ladder, and a tree with no evidence of the framework keeps it for every name.
 #
@@ -358,6 +359,88 @@ class Sorter
 end
 RUBY
 
+# ── a Rails application that adds methods to Ruby's own classes: the arrays, strings and hashes a receiver may be ─────────
+CORE="$DIR/core"
+mkdir -p "$CORE/config/initializers" "$CORE/lib"
+cat > "$CORE/lib/record.rb" <<'RUBY'
+class Record < ActiveRecord::Base
+end
+RUBY
+cat > "$CORE/config/initializers/core_ext.rb" <<'RUBY'
+module CoreExt
+  module Blankness
+    def blank?
+      empty?
+    end
+  end
+
+  module Slugs
+    def presence
+      self
+    end
+  end
+
+  module Tools
+    def rfc3339
+      self
+    end
+  end
+end
+
+class Array
+  def second
+    self[ 1 ]
+  end
+end
+
+class String
+  def to_param
+    self
+  end
+end
+
+module Enumerable
+  def many?
+    count > 1
+  end
+end
+
+class Hash
+  include CoreExt::Blankness
+end
+
+String.include( CoreExt::Slugs )
+String.extend( CoreExt::Tools )
+
+class Time
+  def self.parse( text )
+    text
+  end
+end
+
+module Billing
+  class Array
+    def third
+      nil
+    end
+  end
+end
+RUBY
+cat > "$CORE/lib/runner.rb" <<'RUBY'
+class Runner
+  def run( args, slug )
+    args.second # @core_array
+    slug.to_param # @core_string
+    args.many? # @core_module
+    args.blank? # @core_mixin
+    slug.presence # @core_included
+    slug.rfc3339 # @core_extended
+    slug.parse( "1" ) # @core_singleton
+    args.third # @nested_core
+  end
+end
+RUBY
+
 # ── a Rails application that patches the framework: Ruby runs these methods on relations and records ──────────────────────
 PATCH="$DIR/patch"
 mkdir -p "$PATCH/config/initializers" "$PATCH/app/models" "$PATCH/app/services" "$PATCH/lib"
@@ -560,7 +643,7 @@ census(){
     fi
     return 0
 }
-for tree in app framework nobase homenobase plain support roots patch
+for tree in app framework nobase homenobase plain support roots core patch
 do
     census "$DIR/$tree" "$tree" || exit 1
 done
@@ -647,6 +730,16 @@ binds roots presence_in  "Object::presence_in"   lib/sorter.rb object_method "cl
 binds roots with_options "Kernel::with_options"  lib/sorter.rb kernel_method "and so does module Kernel"
 binds roots to_query     "Reading::to_query"     lib/sorter.rb object_mixin "and a module class Object includes"
 declined roots in? lib/sorter.rb plain_class "but not an ordinary class of the same file"
+
+echo "=== a method the tree adds to one of Ruby's own classes is an array's, a string's, a hash's ==="
+binds core second   "Array::second"      lib/runner.rb core_array    "class Array, reopened"
+binds core to_param "String::to_param"   lib/runner.rb core_string   "class String, reopened"
+binds core many?    "Enumerable::many?"  lib/runner.rb core_module   "module Enumerable, reopened"
+binds core blank?   "Blankness::blank?"  lib/runner.rb core_mixin    "a module the reopened Hash includes"
+binds core presence "Slugs::presence"    lib/runner.rb core_included "String.include( M )"
+declined core rfc3339 lib/runner.rb core_extended  "a module String is only extended with is the class's, not a string's"
+declined core parse   lib/runner.rb core_singleton "nor is a singleton method of the reopened Time"
+declined core third   lib/runner.rb nested_core    "nor a method of the application's own Billing::Array"
 
 echo "=== a method the tree gives the framework's own objects is a relation's or a record's ==="
 SWEEP=app/services/sweep.rb
