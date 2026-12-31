@@ -465,14 +465,18 @@ callers_are(){
 # A WANT written NAME@FILE:LINE is the caller row at that location (two callers named `init` are two rows, each required)
 of_def_rows(){
     local mode="$1" root="$2" name="$3" at="$4"; shift 4
-    local out ix seen=0 missing="" c row want
+    local out ix seen=0 missing="" c row want what
     out="$( rw "$root" --callers="$name" )"
     ix="$( printf '%s' "$out" | grep -oE "<def ix=\"[0-9]+\"[^>]* p=\"$at\"" | grep -oE 'ix="[0-9]+"' | grep -oE '[0-9]+' )"
     if [ -z "$ix" ]; then
         no "--callers=$name: no <def> at $at (premise)"
         return
     fi
-    if [ "$mode" = one ]; then want="of_def=\"$ix\""; else want="of_def=\"([^\"]* )?$ix~s( [^\"]*)?\""; fi
+    case "$mode" in
+        one)   want="of_def=\"$ix\""; what='the one target' ;;
+        split) want="of_def=\"([^\"]* )?$ix~s( [^\"]*)?\""; what='an arm of the split' ;;
+        *)     want="of_def=\"([^\"]* )?$ix(~s)?( [^\"]*)?\""; what='a target (the one, or an arm of a split)' ;;
+    esac
     for c in "$@"; do
         if [ "${c#*@}" != "$c" ]; then
             row="$( printf '%s' "$out" | grep -oE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*${c%@*}\" p=\"${c#*@}\"[^>]*>" )"
@@ -482,13 +486,14 @@ of_def_rows(){
         if printf '%s' "$row" | grep -qE "$want"; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
     done
     if [ "$seen" -gt 0 ] && [ -z "$missing" ]; then
-        ok "--callers=$name: the definition at $at (ix=$ix) is $( [ "$mode" = one ] && echo 'the one target' || echo 'an arm of the split' ) of $* ($seen seen)"
+        ok "--callers=$name: the definition at $at (ix=$ix) is $what of $* ($seen seen)"
     else
-        no "--callers=$name: the definition at $at (ix=$ix) is not $( [ "$mode" = one ] && echo 'the one target' || echo 'in the split' ) of:$missing; rows: $( printf '%s' "$out" | grep -o '<s [^>]*>' | tr '\n' ' ' )"
+        no "--callers=$name: the definition at $at (ix=$ix) is not $what of:$missing; rows: $( printf '%s' "$out" | grep -o '<s [^>]*>' | tr '\n' ' ' )"
     fi
 }
 callers_of_def(){ of_def_rows one "$@"; }
 callers_split_holds(){ of_def_rows split "$@"; }
+callers_reach_def(){ of_def_rows any "$@"; }   # the one target or an arm of a split
 
 # callers_none ROOT SEL — `--callers=SEL` lists no caller (count="0", no row), after a premise that SEL names one definition
 callers_none(){
@@ -764,6 +769,33 @@ func consume(value: Int = value()) { print(value) }
 func hides(value: () -> Void) { value() }
 EOF
 callers_are "$TMP/n4" value consume -- hides
+# N5 (5111752773): a function declared in a nearer scope than the parameter is the one the bare call names
+mkdir -p "$TMP/n5"
+cat > "$TMP/n5/a.swift" <<'EOF'
+func send() {}
+func outer(send: () -> Void) {
+    func inner() {
+        func send() {}
+        send()
+    }
+    inner()
+}
+func plain(send: () -> Void) {
+    func inner() {
+        send()
+    }
+    inner()
+}
+EOF
+callers_reach_def "$TMP/n5" send a.swift:4 inner@a.swift:3
+out="$( rw "$TMP/n5" --callers=send )"
+if [ "$( printf '%s' "$out" | grep -o '<def ' | wc -l | tr -d ' ' )" != 2 ]; then
+    no "--callers=send on n5: premise: want 2 <def>, got: $( printf '%s' "$out" | grep -o '<def [^>]*>' | tr '\n' ' ' )"
+elif printf '%s' "$out" | grep -q '<s [^>]*p="a.swift:10"'; then
+    no "--callers=send lists plain's inner (its bare send() calls the parameter): $( printf '%s' "$out" | grep -o '<s [^>]*p="a.swift:10"[^>]*>' )"
+else
+    ok "--callers=send lists no row for plain's inner (the parameter is nearer than any send definition)"
+fi
 
 echo
 echo "$pass passed"

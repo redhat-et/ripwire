@@ -487,6 +487,33 @@ struct ResolveWorker : ResolveRefs
     // MULTI-ROOT (sameWorkspaceRoot above): is a candidate in the same workspace root as the reference?
     bool sameRoot( NodeId candSym, std::uint32_t refFileId ) const noexcept { return sameWorkspaceRoot( ing, multiRoot, candSym, refFileId ); }
 
+    // Swift (LangFacts::localHidesBareCall): does a parameter, closure parameter or local spelled like bare call `r` hide it — visible
+    // at the call in the caller or a function enclosing it (FE-B's spanned evidence), with no function of that name `namesakes` declares
+    // in a nearer scope (`func outer(send:) { func inner() { func send() {}; send() } }` calls the local function: candidates decide)
+    bool swiftLocalHidesCall( const Reference& r, const rw::SmallVec<NodeId, 2>* namesakes ) const
+    {
+        std::array<NodeId, 8> nearer{};   // the scopes the walk passed before the one that binds the name (walkScopes visits at most 8)
+        std::size_t           passed = 0;
+        const NodeId binder = recvEv.walkScopes( r.fromSymbol, [ & ]( NodeId scope )
+        {
+            if( recvEv.seenLocal( scope, r.calleeName, r.startByte ).has_value() )
+            {
+                return true;
+            }
+            nearer[ passed++ ] = scope;
+            return false;
+        } );
+        if( binder == kNoNode || passed == 0 || namesakes == nullptr )
+        {
+            return binder != kNoNode;
+        }
+        const std::span<const NodeId> scopes( nearer.data(), passed );
+        return std::ranges::none_of( *namesakes, [ & ]( NodeId c )
+        {
+            return ing.symbols[ c ].fileId == r.fileId && std::ranges::find( scopes, recvEv.enclosingFn( c ) ) != scopes.end();
+        } );
+    }
+
     // Issue #74: the same Narrower over Java's containment-derived `Class::method` map (ResolveRefs::javaTypeMembers), so a
     // proven `Type::method` receiver resolves through the ONE type-side probe (methodOnTypeOrBases) instead of a second
     // copy of its base walk.
@@ -2196,7 +2223,7 @@ struct ResolveWorker : ResolveRefs
             // local evidence), never a same-spelled definition: no edge — unresolved= when a definition carries the spelling, as for the
             // written binding above, else undefined as before
             if( !scipPinned && langFacts( r.lang ).localHidesBareCall && r.role == RefRole::Call && r.recv == RecvKind::None && r.qualifier.empty()
-                && !r.memberCall && recvEv.localSeenAt( r.fromSymbol, r.calleeName, r.startByte ).has_value() )
+                && !r.memberCall && swiftLocalHidesCall( r, namesakeIds ) )
             {
                 if( it == byName.end() )
                 {
