@@ -20,7 +20,8 @@
 #       a stored property has no params=, and the other languages' lists: Python 3, Kotlin 3, Go 2.
 #   (C) the cache round-trips the counts, in a cache directory and TMPDIR the gate owns (clean-env #303): warm run 1 writes
 #       an ingest blob (reparsed>0, blob count >0), warm run 2 reads it (reused>0, reparsed=0), and the warm params= rows equal
-#       the --no-cache ones (count >0) and the whole warm answer equals the cold one byte for byte.
+#       the --no-cache ones (count >0) and the whole warm answer equals the cold one byte for byte. Both warm runs set
+#       RIPWIRE_NO_WARMSNAP=1, so run 2 decodes the ingest records rather than serving a warm snapshot's model.
 #   (D) the resolver still binds Swift calls: labelsTwo, inoutTwo and methodFour keep in="1" (their one caller), and two
 #       statement-level calls whose argument count differs from params= bind too: variadicOne(1, 2, 3) (3 against 1) and
 #       defaultedThree(a: 1) (1 against 3). Swift's arityExact or paramsMin turning on would drop those two edges.
@@ -48,9 +49,12 @@ cp -R "$FIX" "$TMP/fx"
 export HOME="$TMP/home"; mkdir -p "$HOME"
 export TMPDIR="$TMP/tmpdir" RIPWIRE_CACHE_DIR="$TMP/cache"; mkdir -p "$TMPDIR" "$RIPWIRE_CACHE_DIR"   # the gate's own cache (#303)
 "$BIN" "$TMP/fx" --metrics --no-cache >"$TMP/cold" 2>"$TMP/cold.err" || no "cold --metrics run exited $?: $( head -c 300 "$TMP/cold.err" )"
-RIPWIRE_CACHE_STATS=1 "$BIN" "$TMP/fx" --metrics >"$TMP/w1" 2>"$TMP/w1.err" || no "warm --metrics run 1 exited $?"
+# Both cached runs under RIPWIRE_NO_WARMSNAP (as blobcodeccheck and savecachecheck do): once the copied tree ages past the
+# 2 s racy slack, run 1 records a warm snapshot and run 2 serves its model and graph, printing reparsed=0 reused=N without
+# decoding one ingest record, so arm C would pass on a blob that lost the counts.
+RIPWIRE_NO_WARMSNAP=1 RIPWIRE_CACHE_STATS=1 "$BIN" "$TMP/fx" --metrics >"$TMP/w1" 2>"$TMP/w1.err" || no "warm --metrics run 1 exited $?"
 blobs="$( find "$RIPWIRE_CACHE_DIR" -type f -name 'ripwire-*-c*p*.bin' | wc -l | tr -d ' ' )"
-RIPWIRE_CACHE_STATS=1 "$BIN" "$TMP/fx" --metrics >"$TMP/w2" 2>"$TMP/w2.err" || no "warm --metrics run 2 exited $?"
+RIPWIRE_NO_WARMSNAP=1 RIPWIRE_CACHE_STATS=1 "$BIN" "$TMP/fx" --metrics >"$TMP/w2" 2>"$TMP/w2.err" || no "warm --metrics run 2 exited $?"
 
 # the <s …> start tag of symbol NAME (kind KIND) from the cold metrics map
 row(){ sed 's/>/>\n/g' "$TMP/cold" | grep -F "<s t=\"$1\" n=\"$2\" " | head -1; }
