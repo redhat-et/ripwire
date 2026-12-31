@@ -2606,6 +2606,26 @@ inline std::vector<std::pair<std::string, std::string>> goLocalReplaces( std::st
     return out;
 }
 
+// #999: go.work line `line` up to its `//` comment, its ends trimmed; a `//` inside a quoted directory is part of the directory.
+// nullopt: a quote Go does not read (`'`, a backquote, one that never closes), and Go then refuses the whole file
+inline std::optional<std::string_view> goWorkDirective( std::string_view line )
+{
+    bool quoted = false;
+    for( std::size_t k = 0; k < line.size(); ++k )
+    {
+        quoted = quoted != ( line[ k ] == '"' );
+        if( !quoted && ( line[ k ] == '\'' || line[ k ] == '`' ) )
+        {
+            return std::nullopt;
+        }
+        if( !quoted && line.substr( k ).starts_with( "//" ) )
+        {
+            return trimWs( line.substr( 0, k ) );
+        }
+    }
+    return quoted ? std::nullopt : std::optional( trimWs( line ) );
+}
+
 // #999: the directory one go.work line uses, as written, its comment cut and its ends trimmed: `use ./dir`, or a line of a `use ( … )`
 // block, which `inBlock` follows from line to line. "" for any other line.
 inline std::string_view goWorkUseOf( std::string_view line, bool& inBlock )
@@ -2769,16 +2789,20 @@ inline std::optional<std::string> goWorkDirAt( std::string base, std::string_vie
     return base;
 }
 
-// #999: the disk directories that go.work `text`, in disk directory `disk`, uses
+// #999: the disk directories that go.work `text`, in disk directory `disk`, uses; none when Go refuses the file
 inline HashSet<std::string> goWorkUsedDirs( std::string_view text, const std::string& disk )
 {
     HashSet<std::string> used;
     bool                 inBlock = false;
     for( std::size_t at = 0; at < text.size(); )
     {
-        const std::size_t      end     = std::min( text.find( '\n', at ), text.size() );
-        const std::string_view line    = text.substr( at, end - at );
-        const std::string_view written = goWorkUseOf( trimWs( line.substr( 0, line.find( "//" ) ) ), inBlock );
+        const std::size_t                     end       = std::min( text.find( '\n', at ), text.size() );
+        const std::optional<std::string_view> directive = goWorkDirective( text.substr( at, end - at ) );
+        if( !directive )
+        {
+            return {};
+        }
+        const std::string_view written = goWorkUseOf( *directive, inBlock );
         at = end + 1;
         if( std::optional<std::string> dir = written.empty() ? std::nullopt : goWorkDirAt( disk, written ) )
         {
@@ -2793,6 +2817,7 @@ inline HashSet<std::string> goWorkUsedDirs( std::string_view text, const std::st
 struct GoWorkReads
 {
     HashMap<std::string, std::uint32_t> moduleAt;   // go.mod directory → its number
+    std::vector<std::string>            declared;   // go.mod → the module path its `module` line declares
     HashMap<std::string, std::uint32_t> workAt;     // directory → its go.work's number (kNoFile: it holds none)
     std::vector<HashSet<std::string>>   usedDirs;   // go.work → the directories it uses
 
@@ -2831,13 +2856,15 @@ struct GoWorkReads
         }
     }
 
-    // file `f`'s go.mod sits in directory `disk` (root-relative `modDir`): the file gets its number, and a new go.mod its workspace
-    void noteModule( const IngestResult& ing, GoWorkspaces& out, std::uint32_t f, const std::string& disk, std::string_view modDir )
+    // file `f`'s go.mod, which declares `path`, sits in directory `disk` (root-relative `modDir`): the file gets its number, and a new
+    // go.mod its workspace
+    void noteModule( const IngestResult& ing, GoWorkspaces& out, std::uint32_t f, const std::string& disk, std::string_view modDir, const std::string& path )
     {
         std::uint32_t& module = moduleAt.try_emplace( disk, kNoFile ).first->second;
         if( module == kNoFile )
         {
             module = std::uint32_t( out.workspaceOf.size() );
+            declared.push_back( path );
             // a workspace of several roots leads modDir with the root's label, which is no directory
             out.workspaceOf.push_back( workspaceFor( disk, ing.fileRoot.empty() ? modDir : stripRootLabel( modDir, ing.rootLabels[ ing.fileRoot[ f ] ] ) ) );
         }
@@ -2845,18 +2872,25 @@ struct GoWorkReads
         out.moduleOf.push_back( module );
     }
 
-    // go.mod → the go.work files that use it
+    // go.mod → the go.work files that use it, less one that uses two go.mod files of one module path: Go refuses that go.work
     std::vector<std::vector<std::uint32_t>> worksUsing() const
     {
         std::vector<std::vector<std::uint32_t>> works( moduleAt.size() );
         for( std::uint32_t work = 0; work < std::uint32_t( usedDirs.size() ); ++work )
         {
+            std::vector<std::uint32_t> used;
+            HashSet<std::string_view>  paths;
             for( const std::string& dir : usedDirs[ work ] )
             {
                 if( const auto module = moduleAt.find( dir ); module != moduleAt.end() )
                 {
-                    works[ module->second ].push_back( work );
+                    used.push_back( module->second );
+                    paths.insert( declared[ module->second ] );
                 }
+            }
+            for( const std::uint32_t module : used | std::views::take( paths.size() == used.size() ? used.size() : 0 ) )
+            {
+                works[ module ].push_back( work );
             }
         }
         return works;
@@ -3019,7 +3053,7 @@ inline GoModuleCensus goModuleCensus( const IngestResult& ing )
                 census.underModule[ f ] = 1;
                 noteGoPackagePath( ing, census, reads, disk, f, modDir );
                 noteGoReplaceSet( census, reads, replaceSetAt, disk, f );
-                works.noteModule( ing, census.packages.workspaces, f, disk, modDir );
+                works.noteModule( ing, census.packages.workspaces, f, disk, modDir, reads.moduleLine[ disk ] );
                 for( const std::string& m : paths )
                 {
                     if( seenModule.try_emplace( m, '\0' ).second )
@@ -3116,6 +3150,20 @@ inline std::span<const std::uint32_t> replacedPackageFiles( const GoReplace& r, 
     }
     const auto it = byDir.find( std::string_view( dir ) );
     return it == byDir.end() ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( it->second );
+}
+
+// #999: `to` is the file that `inc`, a Go import, reaches through a replace into a sibling root (resolveGoImport); kNoFile when the
+// importer's go.work takes another copy of the package. `census` is read on the first such import: few trees hold one.
+inline std::uint32_t goReplaceTarget( const IngestResult& ing, std::optional<GoModuleCensus>& census, const Include& inc, std::uint32_t to )
+{
+    if( !census )
+    {
+        census = goModuleCensus( ing );
+    }
+    const std::string_view clause = inc.target;
+    const std::size_t      quote  = clause.find( '"' );
+    const std::string_view path   = goModToken( clause.substr( quote == std::string_view::npos ? 0 : quote ) );
+    return census->packages.workspaces.passesOver( inc.fileId, to, path ) ? kNoFile : to;
 }
 
 // GO-IDENTITY G0: a Go import spec names a PACKAGE — the non-test `.go` files of ONE directory — by its import path, which
@@ -6824,6 +6872,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
     fileIndex.reserve( F );
     const bool       cIncludeRoots = !forCallNarrow || rootNarrowOut != nullptr;   // C-ROOT-INCLUDE: the seam (see kCallNarrowReadsCIncludeRoots)
     std::vector<std::uint32_t> rootFrom, rootTo;   // forCallNarrow: the edges only the root probe drew, kept out of the returned adjacency
+    std::optional<GoModuleCensus> goCensus;        // #999: read by the first Go import that a replace takes to a sibling root
     CIncludeBaseDirs cBaseDirs;                                                          // F2: the include-root directories the tree holds
     for( std::uint32_t f = 0; f < F; ++f )
     {
@@ -6972,6 +7021,10 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
                 rootTo.push_back( to );
                 continue;
             }
+        }
+        if( to != kNoFile && includerLang == IncludeLang::Go && !forCallNarrow )
+        {
+            to = goReplaceTarget( ing, goCensus, inc, to );
         }
         if( to == kNoFile && tsimport::isBareTsSpecifier( includerPath, inc.target ) )
         {

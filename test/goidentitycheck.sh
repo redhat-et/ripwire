@@ -58,6 +58,9 @@
 #   (W5) go.work spellings: `use ./dir` lines, comments, a quoted directory; a `use` in a comment and a `replace` are not read
 #   (W6) warm: editing, adding and removing go.work each change the next cached answer                      [FAILs on cff13912c]
 #   (W7) two workspace roots that both hold a mod-b: one root's go.work uses its own mod-b, never the other's  [FAILs on cff13912c]
+#   (W8) what Go refuses decides nothing (CR #1194): a go.work with a backquoted, a single-quoted or an unclosed directory, and one
+#       that uses two copies of a module holding different packages; a `//` inside a quoted directory is part of it
+#   (W9) go.work wins over a root go.mod's replace into a sibling workspace root too (CR #1194): one edge, to the used copy
 #   (M) G0 replace evidence: modc's go.mod replaces example.com/org/modb with a directory the tree lacks, so its import of
 #       modb/pkg/client draws NO edge (the in-tree modb is not what modc builds against); its `replace example.com/ext =>
 #       ./ext` reaches ext/ext.go
@@ -331,6 +334,31 @@ for roots in "one two" "./one $W/two" "$W/one $W/two" "one x/one"; do
     if [ "$rc" -eq 0 ] && grep -qx '<s t="fn" n="Dial" p="\(w7/\)\?one/mod-b/pkg/client/client.go:3"/> ' <<<"$got"; then ok "(W7) roots $roots: main reaches its own root's used copy: $got"
     else no "(W7) roots $roots: rc=$rc, main's Dial=[$got] want the first root's mod-b/pkg/client/client.go:3 alone"; fi
 done
+
+W="$TMP/w8"; mkwork "$W"
+# shellcheck disable=SC2016  # a literal backquote
+printf 'go 1.22\n\nuse ./mod-a\nuse `./mod-b`\n' >"$W/go.work"; declined_arm "$W" "a backquoted directory (Go refuses the file)"
+printf "go 1.22\n\nuse ./mod-a\nuse './mod-b'\n" >"$W/go.work"; declined_arm "$W" "a single-quoted directory (Go refuses the file)"
+printf 'go 1.22\n\nuse ./mod-a\nuse ./mod-b\nuse "./other\n' >"$W/go.work"; declined_arm "$W" "a quote that never closes (Go refuses the file)"
+gowork "$W" ./mod-a ./mod-b '".//mod-b-old"'; declined_arm "$W" "both copies, one with a // inside its quotes (Go refuses it)"
+printf "go 1.22 // it's\n\nuse ./mod-a\nuse \".//mod-b\" // the client\n" >"$W/go.work"; work_arm "(W8)" "$W" "" "a // inside a quoted directory"
+# mod-b-old holds no pkg/client and mod-a's replace names it: a go.work using both copies leaves the answers of no go.work at all
+rm -r "$W/mod-b-old/pkg"; mkdir "$W/mod-b-old/other"; printf 'package other\n' >"$W/mod-b-old/other/other.go"
+printf '\nreplace example.com/org/mod-b => ../mod-b-old\n' >>"$W/mod-a/go.mod"
+two_copies(){ printf '%s / %s' "$( reppairs "$W" )" "$( dialrow "$W" mod-b/pkg/client/client.go )"; }
+gowork "$W" ./mod-a ./mod-b ./mod-b-old; both="$( two_copies )"; rm "$W/go.work"; none="$( two_copies )"
+if [ "$both" = "$none" ] && [[ "$both" != *RC=* ]] && [[ "$both" != *'->mod-b/'* ]]; then ok "(W8) two used copies of one module with different packages: as with no go.work [$both]"
+else no "(W8) two used copies of one module with different packages: [$both], with no go.work [$none]"; fi
+
+W="$TMP/w9"; mkwork "$W/one"; mv "$W/one/mod-a/cmd" "$W/one/cmd"; mv "$W/one/mod-b-old" "$W/old"; rm -r "$W/one/mod-a"
+printf 'module example.com/org/mod-a\n\ngo 1.22\n\nreplace example.com/org/mod-b => ../old\n' >"$W/one/go.mod"
+rootpairs(){
+    ( cd "$W" && "$BIN" one old --no-cache --deps ) 2>/dev/null >"$TMP/w" || { printf 'RC'; return; }
+    sed 's/<!--[^>]*-->//g' "$TMP/w" | grep -o '<f p="[^"]*client/[a-z]*.go"[^>]* afferent="[0-9]*"' | sed 's/<f p="\([^"]*\)".* afferent="\([0-9]*\)"/\1=\2/' | sort | tr '\n' ' '
+}
+free="$( rootpairs )"; gowork "$W/one" . ./mod-b; used="$( rootpairs )"
+if [[ "$free" == *"old/pkg/client/client.go=1"* ]] && [[ "$used" == *"one/mod-b/pkg/client/client.go=1"* ]] && [[ "$used" != *"old/pkg/client/client.go=1"* ]]; then ok "(W9) a replace into a sibling root gives way to go.work: without [$free], with [$used]"
+else no "(W9) importers of each client.go: without go.work [$free] want old's =1; with it [$used] want one/mod-b's =1 and old's not"; fi
 
 if [ "$fail" -eq 0 ]; then echo "goidentitycheck: PASS"; else echo "goidentitycheck: FAIL"; fi
 exit "$fail"
