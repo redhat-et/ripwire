@@ -181,6 +181,17 @@ extension Cap {
     }
 }
 EOF
+mkdir -p "$TMP/ov1"
+cat > "$TMP/ov1/One.swift" <<'EOF'
+struct One {
+    init(_ raw: Int) {}
+}
+extension One {
+    init(x: Int, y: Int) {
+        self.init(x + y)
+    }
+}
+EOF
 cat > "$TMP/ov/UseCap.swift" <<'EOF'
 func typedRun(c: Cap) -> Int {
     return c.run(a: 1)
@@ -240,12 +251,133 @@ func probe(_ cache: any Cache, key: String) -> Bool {
     return cache.contains(key)
 }
 
+func warm(_ cache: MemoryCache) -> Bool {
+    return cache.contains("seed")
+}
+
 func submit(cache: MemoryCache) -> Bool {
     return probe(cache, key: "last")
 }
 
 func buy() -> Bool {
     return submit(cache: MemoryCache())
+}
+
+struct CartView {
+    var body: Bool {
+        return buy()
+    }
+}
+EOF
+# L: a definition inside a property accessor (a computed getter, a setter), an init body or a closure in an extension is a local
+# of that body, never a member of the extended type (rev-swift-ext W2: `func square` in `var area { }` read as `Shape.square`)
+mkdir -p "$TMP/loc"
+cat > "$TMP/loc/G.swift" <<'EOF'
+struct Shape {}
+extension Shape {
+    var area: Int {
+        let side = 3
+        func square(_ v: Int) -> Int { v * v }
+        return square(side)
+    }
+    var edge: Int {
+        get {
+            func halve() -> Int { 1 }
+            return halve()
+        }
+        set {
+            func store(_ v: Int) {}
+            store(newValue)
+        }
+    }
+    init(seed: Int) {
+        func clamp(_ v: Int) -> Int { v }
+        _ = clamp(seed)
+        self.init()
+    }
+    func perimeter() -> Int {
+        let work = { () -> Int in
+            func inClosure() -> Int { 4 }
+            return inClosure()
+        }
+        return work()
+    }
+    func corner() -> Int { 1 }
+}
+struct Grid {
+    func square(_ v: Int) -> Int { v }
+}
+func useGrid(g: Grid) -> Int {
+    return g.square(2)
+}
+EOF
+# M: a bare call by a name a closure parameter, a parameter or a local declares calls that value, never a same-spelled definition
+# (rev-swift-ext W1). bare16: the extension members of two types and a body member elsewhere — the competing candidates gone, the
+# closure parameter's call became one confident edge to WebSocketClient.send. bare7: the single-namesake form (wrong on base too),
+# beside the calls that must still bind: a bare call with no shadowing local, and `if let` / `guard let` whose value calls the
+# member its bound name later hides.
+mkdir -p "$TMP/bare16/Examples/App" "$TMP/bare16/Sources/Lib" "$TMP/bare7"
+cat > "$TMP/bare16/Examples/App/Feature.swift" <<'EOF'
+struct Feature {
+    func run(_ f: ((Int) -> Void) -> Void) {}
+    func body() {
+        run { send in
+            send(1)
+        }
+    }
+}
+EOF
+cat > "$TMP/bare16/Examples/App/Client.swift" <<'EOF'
+struct WebSocketClient {
+    func send(id: Int, message: String) {}
+}
+EOF
+cat > "$TMP/bare16/Sources/Lib/Store.swift" <<'EOF'
+public final class Store2 {}
+extension Store2 {
+    public func send(_ a: Int) {}
+}
+public struct TestStore2 {}
+extension TestStore2 {
+    public func send(_ a: Int) {}
+}
+EOF
+cat > "$TMP/bare7/C.swift" <<'EOF'
+struct Store {}
+extension Store {
+    func send(_ a: Int) {}
+    func value() -> Int? { 1 }
+    func token() -> Int? { 2 }
+    func usesSendOk() {
+        send(4)
+    }
+    func reload() -> Int {
+        if let value = value() {
+            return value
+        }
+        return 0
+    }
+    func check() -> Int {
+        guard let token = token() else {
+            return 0
+        }
+        return token
+    }
+}
+struct Feature {
+    func run(_ f: ((Int) -> Void) -> Void) {}
+    func body() {
+        run { send in
+            send(1)
+        }
+    }
+    func viaParam(send: (Int) -> Void) {
+        send(2)
+    }
+    func viaLocal() {
+        let send: (Int) -> Void = { _ in }
+        send(3)
+    }
 }
 EOF
 
@@ -263,14 +395,15 @@ def_at(){
         no "--defs=$sel: want 1 definition at $want, saw $n: $( printf '%s' "$out" | grep -o '<defs[^>]*>\|<d [^>]*>' | head -3 | tr '\n' ' ' )"
     fi
 }
-# def_none SEL — `--defs=SEL` finds nothing (found="0"), after a premise that the bare leaf has a definition
-def_none(){
-    local sel="$1" leaf="${1##*.}" out
-    if [ "$( rw "$FX" --defs="$leaf" | grep -o '<d ' | wc -l | tr -d ' ' )" -lt 1 ]; then
+# def_none SEL — `--defs=SEL` finds nothing (found="0"), after a premise that the bare leaf has a definition (def_none_in: under ROOT)
+def_none(){ def_none_in "$FX" "$1"; }
+def_none_in(){
+    local root="$1" sel="$2" leaf="${2##*.}" out
+    if [ "$( rw "$root" --defs="$leaf" | grep -o '<d ' | wc -l | tr -d ' ' )" -lt 1 ]; then
         no "premise: --defs=$leaf found no definition at all"
         return
     fi
-    out="$( rw "$FX" --defs="$sel" )"
+    out="$( rw "$root" --defs="$sel" )"
     if printf '%s' "$out" | grep -q 'found="0"' && ! printf '%s' "$out" | grep -q '<d '; then
         ok "--defs=$sel → found=0 (the leaf exists, the owner does not hold it)"
     else
@@ -298,24 +431,43 @@ callers_are(){
     fi
 }
 
-# callers_of_def ROOT NAME FILE:LINE WANT... — in `--callers=NAME`, every WANT caller's row names the definition at FILE:LINE in of_def=
-callers_of_def(){
-    local root="$1" name="$2" at="$3"; shift 3
-    local out ix seen=0 missing="" c row
+# callers_of_def ROOT NAME FILE:LINE WANT... — in `--callers=NAME`, every WANT caller's row names the definition at FILE:LINE as its
+# ONE target (of_def="IX": a hedged split arm `IX~s` beside another definition does not count)
+# callers_split_holds ROOT NAME FILE:LINE WANT... — every WANT caller's row is a split (`~s`) that still holds that definition: the
+# known overload limit (Swift argument labels pick no overload), stated as such, red if the definition drops out of the split
+of_def_rows(){
+    local mode="$1" root="$2" name="$3" at="$4"; shift 4
+    local out ix seen=0 missing="" c row want
     out="$( rw "$root" --callers="$name" )"
     ix="$( printf '%s' "$out" | grep -oE "<def ix=\"[0-9]+\"[^>]* p=\"$at\"" | grep -oE 'ix="[0-9]+"' | grep -oE '[0-9]+' )"
     if [ -z "$ix" ]; then
         no "--callers=$name: no <def> at $at (premise)"
         return
     fi
+    if [ "$mode" = one ]; then want="of_def=\"$ix\""; else want="of_def=\"([^\"]* )?$ix~s( [^\"]*)?\""; fi
     for c in "$@"; do
         row="$( printf '%s' "$out" | grep -oE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$c\"[^>]*>" | head -1 )"
-        if printf '%s' "$row" | grep -qE "of_def=\"([^\"]* )?$ix(~[a-z])?( [^\"]*)?\""; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
+        if printf '%s' "$row" | grep -qE "$want"; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
     done
     if [ "$seen" -gt 0 ] && [ -z "$missing" ]; then
-        ok "--callers=$name: the definition at $at (ix=$ix) is a target of $* ($seen seen)"
+        ok "--callers=$name: the definition at $at (ix=$ix) is $( [ "$mode" = one ] && echo 'the one target' || echo 'an arm of the split' ) of $* ($seen seen)"
     else
-        no "--callers=$name: the definition at $at (ix=$ix) misses:$missing; rows: $( printf '%s' "$out" | grep -o '<s [^>]*>' | tr '\n' ' ' )"
+        no "--callers=$name: the definition at $at (ix=$ix) is not $( [ "$mode" = one ] && echo 'the one target' || echo 'in the split' ) of:$missing; rows: $( printf '%s' "$out" | grep -o '<s [^>]*>' | tr '\n' ' ' )"
+    fi
+}
+callers_of_def(){ of_def_rows one "$@"; }
+callers_split_holds(){ of_def_rows split "$@"; }
+
+# callers_none ROOT SEL — `--callers=SEL` lists no caller (count="0", no row), after a premise that SEL names one definition
+callers_none(){
+    local root="$1" sel="$2" out
+    out="$( rw "$root" --callers="$sel" )"
+    if [ "$( printf '%s' "$out" | grep -o '<def ' | wc -l | tr -d ' ' )" != 1 ]; then
+        no "--callers=$sel: premise: want 1 <def>, got: $( printf '%s' "$out" | grep -o '<callers [^>]*>' | head -1 | cut -c1-200 )"
+    elif printf '%s' "$out" | grep -q 'count="0"' && ! printf '%s' "$out" | grep -q '<s '; then
+        ok "--callers=$sel → count=0 (its one definition found, no caller listed)"
+    else
+        no "--callers=$sel: want no caller, got: $( printf '%s' "$out" | grep -o '<s [^>]*>' | tr '\n' ' ' )"
     fi
 }
 
@@ -386,12 +538,15 @@ else
 fi
 
 echo "=== J. a body member keeps its callers beside a same-named extension member ==="
-# The body member is read by its <def ix=> (p="Cap.swift:LINE") and each caller row's of_def= (a split arm counts: the call may mean
-# it). The shared-scope locality credit once ranked the extension overload above it, so `self.run(a:)` and `self.init(_:)` in the
-# extension lost the body member (pin-census mech=locality, one wrong target).
-callers_of_def "$TMP/ov" init Cap.swift:3 init
-callers_of_def "$TMP/ov" run  Cap.swift:4 typedRun selfRun
-callers_of_def "$TMP/ov" mk   Cap.swift:5 staticMk
+# The body member is read by its <def ix=> (p="Cap.swift:LINE") and each caller row's of_def=. The shared-scope locality credit once
+# ranked the extension overload above it, so `self.run(a:)` and `self.init(_:)` in the extension lost the body member (pin-census
+# mech=locality, one wrong target). Where only argument labels tell the overloads apart (`run(a:)` / `run(b:)`) the answer is a
+# split, which callers_split_holds states as the limit it is; where the arity does (`init(x:y:)` delegating to the one-argument
+# body init beside no other one-argument init), the body member must be the one target.
+callers_split_holds "$TMP/ov" init Cap.swift:3 init
+callers_split_holds "$TMP/ov" run  Cap.swift:4 typedRun selfRun
+callers_split_holds "$TMP/ov" mk   Cap.swift:5 staticMk
+callers_of_def "$TMP/ov1" init One.swift:2 init
 
 echo "=== K. a bare call reaches an out-of-tree type's extension member only from that type or a subclass ==="
 callers_are "$TMP/oot" Array.pairsCount usesPairs
@@ -408,21 +563,68 @@ callers_are "$TMP/oot" UIView.addBadge setup
 echo "=== S2. --impact through a protocol-extension default reaches the callers, and never claims coverage while missing them ==="
 out="$( rw "$TMP/s2" --impact=MemoryCache.lookup )"
 seen=0; missing=""
-for c in contains probe submit buy; do
-    if printf '%s' "$out" | grep -q "n=\"$c\"\|n=\"Cache.$c\""; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
+s2want=( contains warm probe submit buy body )
+for c in "${s2want[@]}"; do
+    if printf '%s' "$out" | grep -qE "<s [^>]*n=\"([A-Za-z_][A-Za-z0-9_]*\.)*$c\""; then seen=$(( seen + 1 )); else missing="$missing $c"; fi
 done
-if [ "$seen" = 4 ]; then
-    ok "--impact=MemoryCache.lookup reaches contains, probe, submit, buy ($seen seen)"
+if [ "$seen" = "${#s2want[@]}" ]; then
+    ok "--impact=MemoryCache.lookup reaches ${s2want[*]} ($seen seen)"
 else
-    no "--impact=MemoryCache.lookup: saw $seen of 4; missing:$missing; head: $( printf '%s' "$out" | grep -o '<impact [^>]*>' | head -1 | cut -c1-300 )"
+    no "--impact=MemoryCache.lookup: saw $seen of ${#s2want[@]}; missing:$missing; head: $( printf '%s' "$out" | grep -o '<impact [^>]*>' | head -1 | cut -c1-300 )"
 fi
-if printf '%s' "$out" | grep -q 'stop="covered' && [ -n "$missing" ]; then
+# the coverage claim, read against all six true callers (contains, warm, probe, submit, buy, CartView.body): it may be made only when
+# every one is listed, and on this fixture it must be made (a claim withheld here would make the arm pass on any answer)
+if [ "$seen" -eq 0 ]; then
+    no "--impact=MemoryCache.lookup listed none of the six callers"
+elif printf '%s' "$out" | grep -q 'stop="covered' && [ -n "$missing" ]; then
     no "--impact=MemoryCache.lookup prints stop=\"covered\" while missing:$missing"
-elif [ -n "$out" ]; then
-    ok "--impact=MemoryCache.lookup claims coverage only with every true caller listed"
+elif printf '%s' "$out" | grep -q 'stop="covered'; then
+    ok "--impact=MemoryCache.lookup claims coverage with all ${#s2want[@]} true callers listed"
 else
-    no "--impact=MemoryCache.lookup printed nothing"
+    no "--impact=MemoryCache.lookup: all callers listed but no stop=\"covered\": $( printf '%s' "$out" | grep -o '<impact [^>]*>' | head -1 | cut -c1-300 )"
 fi
+
+echo "=== L. a definition inside an accessor, an init body or a closure of an extension is a local, never a member ==="
+def_none_in "$TMP/loc" Shape.square
+def_none_in "$TMP/loc" Shape.halve
+def_none_in "$TMP/loc" Shape.store
+def_none_in "$TMP/loc" Shape.clamp
+def_none_in "$TMP/loc" Shape.inClosure
+out="$( rw "$TMP/loc" --defs=Shape.corner )"
+if [ "$( printf '%s' "$out" | grep -o '<d ' | wc -l | tr -d ' ' )" = 1 ] && printf '%s' "$out" | grep -q 'p="G.swift:30"'; then
+    ok "--defs=Shape.corner → the extension's own member stays selected beside the accessor locals"
+else
+    no "--defs=Shape.corner: want 1 definition at G.swift:30, got: $( printf '%s' "$out" | grep -o '<d [^>]*>' | head -2 )"
+fi
+# `--callers=Shape.square` names no owner-selected getter local, so Shape.area is no caller of it (the premise: `square` is defined)
+out="$( rw "$TMP/loc" --callers=Shape.square )"
+if [ "$( rw "$TMP/loc" --defs=square | grep -o '<d ' | wc -l | tr -d ' ' )" -lt 2 ]; then
+    no "premise: --defs=square wants the getter local and Grid.square"
+elif printf '%s' "$out" | grep -qE '<s [^>]*n="(Shape\.)?area"'; then
+    no "--callers=Shape.square lists Shape.area: $( printf '%s' "$out" | grep -o '<s [^>]*>' | head -2 | tr '\n' ' ' )"
+else
+    ok "--callers=Shape.square lists no Shape.area (the getter's local is no member)"
+fi
+
+echo "=== M. a bare call by a closure parameter, parameter or local's name binds no namesake; a plain bare call still binds ==="
+callers_none "$TMP/bare16" WebSocketClient.send
+out="$( rw "$TMP/bare16" --safe-delete=WebSocketClient.send )"
+if printf '%s' "$out" | grep -q '<safe-delete [^>]*sym="WebSocketClient.send"[^>]* callers="0"'; then
+    ok "--safe-delete=WebSocketClient.send → callers=0"
+else
+    no "--safe-delete=WebSocketClient.send: want callers=0, got: $( printf '%s' "$out" | grep -o '<safe-delete [^>]*>' | cut -c1-300 )"
+fi
+out="$( rw "$TMP/bare16" --impact=WebSocketClient.send )"
+if ! printf '%s' "$out" | grep -q '<impact '; then
+    no "--impact=WebSocketClient.send printed no answer"
+elif printf '%s' "$out" | grep -qE '<s [^>]*n="(Feature\.)?body"'; then
+    no "--impact=WebSocketClient.send lists the closure parameter's call as a caller: $( printf '%s' "$out" | grep -o 'stop="[a-z]*' | head -1 )"
+else
+    ok "--impact=WebSocketClient.send lists no false caller (reaches=$( printf '%s' "$out" | grep -oE 'reaches="[0-9]+"' | head -1 | tr -dc '0-9' ))"
+fi
+callers_are "$TMP/bare7" Store.send usesSendOk -- body viaParam viaLocal
+callers_are "$TMP/bare7" Store.value reload
+callers_are "$TMP/bare7" Store.token check
 
 echo
 echo "$pass passed"
