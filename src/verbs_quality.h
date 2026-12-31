@@ -1844,21 +1844,6 @@ inline constexpr const char* kQdRowLegend =
     "Every row the header's gating= counter counts also carries a gating attribute "
     "set to 1 — marked positively, never by the ABSENCE of sev or origin. ";
 
-// Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
-// the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
-inline constexpr const char* kQdSuperLinearLegend =
-    "super-linear (report-only, never gates): work inside a loop that grows faster than linearly in a container the code "
-    "can grow - a scan (find, count, erase, contains, an insert at the front, a copy or a substring of the whole) or an inner "
-    "loop, repeated on each trip of an enclosing loop over the same or a growing container. The order is N^k: k is the "
-    "operation's own cost plus each enclosing loop whose trip does not hand it a fresh piece; one sort (N log N) is never a "
-    "row. why= is the order token (N^2, N^2 log N, N^3, N^3 log N, N^4+), the containers outer to inner (\"grows in the "
-    "loop\" when the loop appends to it), then what repeats; call= the repeated operation (loop: an inner loop, or the "
-    "callback algorithm it names). A row names a shape, not a measured cost: a container that stays small keeps it cheap. "
-    "Fix: hoist the invariant work out of the loop, index the container once before it (a hash set or map), or walk the "
-    "smaller side; or ack the row with why the input stays small. Stage 1 reads one function's own loops in C and C++: a "
-    "loop in a caller, a callee's own cost, and a site whose every container is a parameter (its size is the caller's) "
-    "are not rows. ";
-
 // Emitted only when a new-clone-of-reused-helper row is in the document: why no duplication row stands beside it.
 inline constexpr const char* kQdReusedCloneLegend =
     "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
@@ -2216,7 +2201,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return !r.blockAt.empty(); },                            kQdCloneBlockLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::defectshape_kind::kName; },                      rw::quality::defectshape_kind::kLegend },
-    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != "super-linear"; },  rw::quality::defectshape_kind::kUncheckedStatusLegend },
+    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != rw::quality::superlinear_kind::kName; },  rw::quality::defectshape_kind::kUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnhandledArm ); }, rw::quality::defectshape_kind::kUnhandledArmLegend },
     { []( const rw::quality::Regression& r )
@@ -2237,7 +2222,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::StatusUnread ); }, rw::quality::defectshape_kind::kStatusUnreadLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::superlinear_kind::kName; },                      rw::quality::superlinear_kind::kLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::coupling_kind::kName; },    rw::quality::coupling_kind::kLegend },
 };
