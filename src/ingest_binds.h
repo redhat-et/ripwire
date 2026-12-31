@@ -5424,6 +5424,27 @@ inline void captureRustUseTree( BindCtx& cx, std::uint32_t at, TSNode node, cons
     pushTypeImport( cx, at, namesplit::afterLast( whole, "::" ), namesplit::afterLast( whole, "::" ), whole );
 }
 
+// One `use` declaration. Its rows carry the block it is written in as their span when that block is a nested one (`{ use a::b as c; }`):
+// the name is bound in that block only. A `use` of a fn body or a module carries none, its level (the symbol around it) says the same.
+inline void captureRustUse( BindCtx& cx, TSNode n, std::uint32_t at )
+{
+    const std::size_t rowsBefore = cx.binds->size();
+    captureRustUseTree( cx, at, fieldChild( n, NodeField::Argument ), std::string{}, 0 );
+    const TSNode block = ts_node_parent( n );
+    const TSNode owner = ts_node_is_null( block ) ? block : ts_node_parent( block );
+    if( ts_node_is_null( owner ) || !kindIs( ts_node_type( block ), "block" ) || kindIs( ts_node_type( owner ), "function_item" ) )
+    {
+        return;
+    }
+    for( std::size_t i = rowsBefore; i < cx.binds->size(); ++i )
+    {
+        RawBind& row         = ( *cx.binds )[ i ];
+        row.isFromAssignment = true;   // the span is a Rust block, not a C++ scope (model.h Binding)
+        row.spanStart        = ts_node_start_byte( block );
+        row.spanEnd          = ts_node_end_byte( block );
+    }
+}
+
 // Is `name` one of the type parameters the identifiers under `node` declare (Go `[T any]`, a generic receiver's `Ref[T]`)?
 // does the subtree `node` hold an identifier (or, with `typeNames`, a type_identifier) spelled `name`? A subtree of more than
 // `budget` nodes answers `pastBudget` — false where a miss is the safe answer, true where a hit is (lane std-namesake)
@@ -8073,7 +8094,7 @@ inline void captureRustEvidence( BindCtx& cx, TSNode n, const char* t, std::uint
     }
     else if( kindIs( t, "use_declaration" ) )
     {
-        captureRustUseTree( cx, at, fieldChild( n, NodeField::Argument ), std::string{}, 0 );   // (L) fix round 1: `use` names
+        captureRustUse( cx, n, at );   // (L) fix round 1: `use` names
     }
     else if( kindIs( t, "let_declaration" ) )
     {
@@ -8132,6 +8153,8 @@ inline void dropUnreadRustSpines( std::vector<RawBind>& binds, std::size_t first
 // Rust receivers read no other local fact (Rust is no class-name-receiver language and records no module alias). So a file
 // keeps a tombstone only when one of its typed records binds the same name over a span that overlaps the tombstone's, and
 // drops the rest before they are cached or merged (nushell: 98 740 tombstones → 21 091 at train 29).
+// #445: one more fact a tombstone hides is a renamed `use` of its name (`use crate::real::build as make;` over `let make = || 5;`):
+// `make()` is then a call of the local, so the names a file's `use`s rename to keep their tombstones.
 inline void pruneRustTombstones( std::vector<RawBind>& binds, std::size_t first )
 {
     struct Typed
@@ -8141,9 +8164,14 @@ inline void pruneRustTombstones( std::vector<RawBind>& binds, std::size_t first 
         std::uint32_t end   = 0;
         bool operator<( const Typed& o ) const { return var < o.var; }
     };
-    std::vector<Typed> typed;
+    std::vector<Typed>        typed;
+    HashSet<std::string_view> renamed;   // the alias of every renaming `use` in the file (pool text: it outlives the records)
     for( std::size_t i = first; i < binds.size(); ++i )
     {
+        if( binds[ i ].kind == LocalBindKind::TypeImport && binds[ i ].var != binds[ i ].typeName )
+        {
+            renamed.insert( std::string_view( binds[ i ].var ) );
+        }
         // a kept std tombstone is a fact a shadowing tombstone must hide, as a typed record is
         if( binds[ i ].kind == LocalBindKind::CallResult
             || ( binds[ i ].kind == LocalBindKind::RecvType && ( !binds[ i ].typeName.empty() || !binds[ i ].importedName.empty() ) ) )
@@ -8154,7 +8182,7 @@ inline void pruneRustTombstones( std::vector<RawBind>& binds, std::size_t first 
     std::sort( typed.begin(), typed.end() );
     const auto hidesNothing = [ & ]( const RawBind& b )
     {
-        if( b.kind != LocalBindKind::RecvType || !b.typeName.empty() || !b.importedName.empty() )
+        if( b.kind != LocalBindKind::RecvType || !b.typeName.empty() || !b.importedName.empty() || renamed.contains( std::string_view( b.var ) ) )
         {
             return false;
         }

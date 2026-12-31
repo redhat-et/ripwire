@@ -2258,9 +2258,16 @@ struct ResolveWorker : ResolveRefs
             }
             // RENAMED-IMPORT-PIN (#487): `import a.build as make; make()` — the twin for a renamed import whose path names a container the
             // tree declares (renamedImportPin says when it decides). A local or parameter of the alias in the caller binds the call first.
+            // #445: Rust's `use crate::real::build as make; make()` is the same pin, its container a module of the crate layout; a Rust
+            // local hides the alias only where it is in scope (`let make = make();` still calls the import).
+            const auto aliasIsLocal = [ & ]
+            {
+                return langFacts( r.lang ).renamedImport == RenamedImport::ModulePath ? recvEv.declaresLocal( r.fromSymbol, r.calleeName, r.startByte )
+                                                                                      : recvEv.isLocalName( r.fromSymbol, r.calleeName );
+            };
             if( !scipPinned && !canonical && !narrowed && !renamedPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None
-                && r.qualifier.empty() && !r.memberCall && langFacts( r.lang ).renamedImport == RenamedImport::DeclaredContainer
-                && langFacts( r.lang ).renamedImportCallee && !recvEv.isLocalName( r.fromSymbol, r.calleeName ) && !externalVeto.hasLocal( r, r.calleeName )
+                && r.qualifier.empty() && !r.memberCall && langFacts( r.lang ).renamedImport != RenamedImport::Python
+                && langFacts( r.lang ).renamedImportCallee && !aliasIsLocal() && !externalVeto.hasLocal( r, r.calleeName )
                 && renamedImportPin( ing, renamedPins, recvEv.types, byName, r, [ & ]( NodeId c ) { return sameRoot( c, r.fileId ); }, cand ) )
             {
                 narrowed          = true;
