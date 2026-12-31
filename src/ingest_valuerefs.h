@@ -695,16 +695,10 @@ struct VrUsings
         }
     }
     // The target of the alias `seg` names, the latest declared first; "" when `seg` is no alias.
-    std::string_view aliasTarget( std::string_view seg ) const noexcept
+    std::string_view aliasTarget( std::string_view seg ) const
     {
-        for( auto at = nsAliases.rbegin(); at != nsAliases.rend(); ++at )
-        {
-            if( at->first == seg )
-            {
-                return at->second;
-            }
-        }
-        return {};
+        const auto latest = std::ranges::find( nsAliases | std::views::reverse, seg, &std::pair<std::string, std::string>::first );
+        return latest == ( nsAliases | std::views::reverse ).end() ? std::string_view() : std::string_view( latest->second );
     }
 };
 
@@ -859,6 +853,12 @@ private:
     bool isIdentifierKind( const char* t ) const noexcept
     {
         return kindIs( t, "identifier" ) || ( m_fam == VrFam::Js && kindIs( t, "shorthand_property_identifier" ) );
+    }
+    // anc[i] is a name valueRefAt reads: an identifier, or (CU-1, C++) a lone type-form template argument of a template-id expression
+    bool isValueNameAt( std::size_t i ) const noexcept
+    {
+        const char* t = m_anc[i].kind;
+        return isIdentifierKind( t ) || ( m_fam == VrFam::C && kindIs( t, "type_identifier" ) && templateArgTypeValue( i ) );
     }
     bool isCallKind( const char* t ) const noexcept
     {
@@ -1581,7 +1581,7 @@ private:
         {
             emitDecorators( n );
         }
-        else if( isIdentifierKind( a.kind ) || ( m_fam == VrFam::C && kindIs( a.kind, "type_identifier" ) && templateArgTypeValue( i ) ) )
+        else if( isValueNameAt( i ) )
         {
             valueRefAt( i );
         }
@@ -2286,55 +2286,11 @@ private:
         {
             return;
         }
-        const bool addressOf = kindIs( m_anc[i - 1].kind, "pointer_expression" ) && text( ts_node_child( m_anc[i - 1].node, 0 ) ) == "&";
-        // the written chain `[::]a::b::Cls::m`: every scope segment, the class last
-        std::vector<std::string_view> segs;
-        TSNode                        scope = child( m_anc[i].node, m_fScope );
-        TSNode                        name  = child( m_anc[i].node, m_fName );
-        const bool                    anchored = ts_node_is_null( scope );
-        for( int guard = 0; guard < 8; ++guard )
+        WrittenChain w = writtenChain( m_anc[i].node );
+        if( !w.namesMember() || ( !addressOfAt( i ) && w.segs.front() == "std" ) || !expandAlias( w ) )
         {
-            if( !ts_node_is_null( scope ) )
-            {
-                segs.push_back( vrScopeSegment( scope, m_src ) );
-            }
-            if( ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "qualified_identifier" ) )
-            {
-                break;
-            }
-            scope = child( name, m_fScope );
-            name  = child( name, m_fName );
+            return;   // `&::f`: the global namespace, no class; an operator / destructor name; a std value without `&`
         }
-        if( !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "template_function" ) )
-        {
-            name = child( name, m_fName );   // `ns::kern<T>`: the template's name
-        }
-        if( segs.empty() || segs.back().empty() || ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "identifier" ) )
-        {
-            return;   // `&::f`: the global namespace, no class
-        }
-        if( !addressOf && segs.front() == "std" )
-        {
-            return;
-        }
-        if( const std::string_view target = anchored ? std::string_view() : m_usings.aliasTarget( segs.front() ); !target.empty() )
-        {
-            std::vector<std::string_view> expanded;
-            for( const auto part : std::views::split( target, std::string_view( "::" ) ) )
-            {
-                if( const std::string_view seg( part.begin(), part.end() ); !seg.empty() )
-                {
-                    expanded.push_back( seg );
-                }
-            }
-            expanded.insert( expanded.end(), segs.begin() + 1, segs.end() );
-            segs = std::move( expanded );
-            if( segs.empty() )
-            {
-                return;
-            }
-        }
-        const std::string_view owner = segs.back();
         std::size_t j = i;
         while( j > 1 && transparent( j ) )
         {
@@ -2345,7 +2301,70 @@ private:
         {
             return;
         }
-        landValue( i, j, text( name ), s, false, owner, memberScopeOf( segs, anchored ) );
+        landValue( i, j, text( w.name ), s, false, w.segs.back(), memberScopeOf( w.segs, w.anchored ) );
+    }
+
+    // The written chain `[::]a::b::Cls::m` of qualified_identifier `q`: every scope segment (the class last) and the name node,
+    // a template-id tail read as its template's name (`ns::kern<T>` names kern).
+    struct WrittenChain
+    {
+        std::vector<std::string_view> segs;
+        TSNode                        name {};
+        bool                          anchored = false;   // `::a::f`: no scope node at the top
+        bool namesMember() const noexcept
+        {
+            return !segs.empty() && !segs.back().empty() && !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "identifier" );
+        }
+    };
+    WrittenChain writtenChain( TSNode q ) const
+    {
+        WrittenChain w;
+        TSNode       scope = child( q, m_fScope );
+        w.name             = child( q, m_fName );
+        w.anchored         = ts_node_is_null( scope );
+        for( int guard = 0; guard < 8; ++guard )
+        {
+            if( !ts_node_is_null( scope ) )
+            {
+                w.segs.push_back( vrScopeSegment( scope, m_src ) );
+            }
+            if( ts_node_is_null( w.name ) || !kindIs( ts_node_type( w.name ), "qualified_identifier" ) )
+            {
+                break;
+            }
+            scope  = child( w.name, m_fScope );
+            w.name = child( w.name, m_fName );
+        }
+        if( !ts_node_is_null( w.name ) && kindIs( ts_node_type( w.name ), "template_function" ) )
+        {
+            w.name = child( w.name, m_fName );
+        }
+        return w;
+    }
+    bool addressOfAt( std::size_t i ) const noexcept
+    {
+        return kindIs( m_anc[i - 1].kind, "pointer_expression" ) && text( ts_node_child( m_anc[i - 1].node, 0 ) ) == "&";
+    }
+    // CU-1: a leading segment naming a namespace alias of this file (`namespace kk = a::b;`) read as the alias's target. False when
+    // the expansion leaves no segment (no owner to name).
+    bool expandAlias( WrittenChain& w ) const
+    {
+        const std::string_view target = w.anchored ? std::string_view() : m_usings.aliasTarget( w.segs.front() );
+        if( target.empty() )
+        {
+            return true;
+        }
+        std::vector<std::string_view> expanded;
+        for( const auto part : std::views::split( target, std::string_view( "::" ) ) )
+        {
+            if( const std::string_view seg( part.begin(), part.end() ); !seg.empty() )
+            {
+                expanded.push_back( seg );
+            }
+        }
+        expanded.insert( expanded.end(), w.segs.begin() + 1, w.segs.end() );
+        w.segs = std::move( expanded );
+        return !w.segs.empty();
     }
 
     // model.h VrMemberScope of a `&[::]a::Cls::m` written in segs (the class last): the qualifier, the enclosing scope, the directives.
