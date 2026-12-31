@@ -54,18 +54,12 @@ inline bool rubyConstantUnder( std::string_view written, std::span<const std::st
 
 // Ruby's own classes and modules of values, whose objects reach a call with no constant written: `args.second` runs the tree's
 // `class Array; def second`. A Rails tree loads every one, so a top-level open is a reopen, never the application's own
-// class; `Billing::Array` is another constant. Data is left out: an application on an older Ruby may define its own. Sorted.
+// class; `Billing::Array` is another constant. Data is left out: an application on an older Ruby may define its own.
 inline constexpr std::string_view kRubyCoreClasses[] = {
     "Array", "BigDecimal", "Class", "Comparable", "Complex", "Date", "DateTime", "Enumerable", "Enumerator", "Exception", "FalseClass", "File", "Float",
     "Hash", "IO", "Integer", "MatchData", "Method", "Module", "NilClass", "Numeric", "Pathname", "Proc", "Range", "Rational", "Regexp", "Set",
     "StandardError", "String", "Struct", "Symbol", "Time", "TrueClass"
 };
-static_assert( std::ranges::is_sorted( kRubyCoreClasses ), "kRubyCoreClasses must be sorted (binary search)" );
-
-inline bool rubyCoreClass( std::string_view constant ) noexcept
-{
-    return sortutil::binarySearch( std::begin( kRubyCoreClasses ), std::end( kRubyCoreClasses ), constant, sortutil::svLess );
-}
 
 // What the framework rows give the gate in one tree: the method tables in use, and the in-tree defs of those names that the
 // framework's own classes, or every object, answer.
@@ -96,7 +90,8 @@ inline bool rubyPatchesFramework( const Reference& r )
     const std::string_view path = r.fieldName();   // the receiver's constant as written; a one-segment constant is recvVar's
     const std::string_view on   = path.empty() ? std::string_view( r.recvVar ) : path;
     return rubyConstantUnder( on, externalnames::kRailsNamespaces )
-        || ( ( r.calleeName == "include" || r.calleeName == "prepend" ) && rubyCoreClass( on.starts_with( "::" ) ? on.substr( 2 ) : on ) );
+        || ( ( r.calleeName == "include" || r.calleeName == "prepend" )
+             && std::ranges::find( kRubyCoreClasses, on.starts_with( "::" ) ? on.substr( 2 ) : on ) != std::end( kRubyCoreClasses ) );
 }
 
 // Is `r` a mixin with no receiver (`prepend M`): the class body's, or an on_load block's?
@@ -242,7 +237,7 @@ inline HashSet<NodeId> rubyFrameworkOwnDefs( const IngestResult& ing, const Ruby
         const std::uint32_t             at    = rubyInnermostOpen( opens, s.sigStartByte );
         const std::string_view          owner = at != kNoFile ? std::string_view( opens[ at ].fqn ) : std::string_view {};
         if( at != kNoFile && ( std::ranges::find( everyObject, owner ) != everyObject.end() || rubyConstantUnder( owner, own ) || handed.find( opens[ at ].fqn ) != handed.end()
-                               || ( rubyCoreClass( owner ) && !singleton( s.id ) ) ) )
+                               || ( std::ranges::find( kRubyCoreClasses, owner ) != std::end( kRubyCoreClasses ) && !singleton( s.id ) ) ) )
         {
             out.insert( s.id );
         }
