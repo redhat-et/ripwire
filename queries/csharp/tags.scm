@@ -7,14 +7,20 @@
 ;   - type declarations: class / struct / interface / record / enum  -> def nodes (the containers)
 ;   - method / constructor / property declarations -> the def nodes calls resolve TO
 ;   - invocations + object creations -> the call references (edges)
-;   - `using` directives -> shared @import.path plus the CSharp normaliser; alias bindings remain
-;     out of scope (slice 2b after the shared binds channel, 2a).
+;   - `using` directives -> shared @import.path plus the CSharp normaliser; an aliased class also goes to the
+;     shared binds channel (@import.names / @import.alias, #488).
 ;
 ; Deliberately NOT captured (noise, matching Java/Ruby): fields, local variables, attributes.
 
 ; Capture the whole directive, as Go does: the normaliser preserves the old target selection and
 ; both Include and Import RawRef stay sited at the directive, including a leading `global`.
 (using_directive) @import.path
+
+; using R = Lib.Real;  — an ALIASED class (#488): @import.names is the aliased name as written, @import.alias the local name.
+; ingest_importcap.h csharpUsingAliasBindOf turns the pair into one TypeImport record and says which aliases it refuses.
+(using_directive
+  name: (identifier) @import.alias
+  (qualified_name) @import.names)
 
 ; ---- definitions ----
 

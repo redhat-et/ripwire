@@ -108,12 +108,23 @@ enum class DefScopeWalker : std::uint8_t
 /// language has no rename the resolver reads. Python: `from m import f as g`, read by pythonRenamedImportPin from the Import records.
 /// DeclaredContainer: the import's path names a container the tree declares (a Kotlin `package`, a PHP `namespace`), read from the
 /// TypeImport records. renamedImportCallee: renamedImportPin keeps the definitions of the member that container declares (`import
-/// a.build as make`). renamedImportReceiver: renamedReceiverPin keeps the methods of the class it declares (`use Lib\Real as R`).
+/// a.build as make`). renamedImportReceiver: renamedReceiverPin keeps the methods of the class it declares (`use Lib\Real as R`, C#
+/// `using R = Lib.Real;`).
 enum class RenamedImport : std::uint8_t
 {
     None,
     Python,
     DeclaredContainer,
+};
+
+/// Which calls the class alias of a renamed import holds for (LangFacts::renamedImportReceiver). None: the language has no such alias the
+/// resolver reads. OwnNamespace: the calls of the namespace part the import is written in (PHP). NestedNamespaces: those and the calls
+/// of every namespace inside it, so an alias at the top of the file holds for the whole file (C#).
+enum class ImportAliasScope : std::uint8_t
+{
+    None,
+    OwnNamespace,
+    NestedNamespaces,
 };
 
 /// Lane arch-honest: can this language's files carry a file→file edge in this build? Resolved: a directive resolves to an indexed
@@ -537,8 +548,9 @@ struct LangFacts
     /// The renamed import names the CALLEE itself (`import a.build as make; make()`), not a receiver's type. Kotlin.
     bool renamedImportCallee = false;
 
-    /// The renamed import names the class a static call is written on (`use Lib\Real as R; R::build()`; graph.h renamedReceiverPin, #552). PHP.
-    bool renamedImportReceiver = false;
+    /// The renamed import names the class a static call is written on (`use Lib\Real as R; R::build()`; graph.h renamedReceiverPin, #552,
+    /// #488), and which calls it holds for. PHP, C#.
+    ImportAliasScope renamedImportReceiver = ImportAliasScope::None;
 
     /// Class and namespace names are read without case (`use lib\real as R` is `Lib\Real`; graph.h spellTargetsAsDeclared, #552). PHP.
     bool classNamesAnyCase = false;
@@ -1028,13 +1040,13 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kRubySubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiRubyPrivate, .privateSections = kApiRubyPrivate, .publicSections = kApiRubyPublic }, .docBlocks = DocBlockForm::RubyBeginEnd },
     { .lang = Lang::Unknown, .notCode = true, .fileEdges = FileEdges::NotApplicable },
     { .lang = Lang::Json, .notCode = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
-    { .lang = Lang::CSharp, .overloadsWithoutArity = true, .writtenModule = WrittenModuleRule::DirsOnly,
+    { .lang = Lang::CSharp, .overloadsWithoutArity = true, .renamedImport = RenamedImport::DeclaredContainer, .renamedImportReceiver = ImportAliasScope::NestedNamespaces, .writtenModule = WrittenModuleRule::DirsOnly,
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .memberDecl = MemberDecl::TypeFirst, .assertionCalls = kCSharpAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSharpSubjectKeywords, .api = { .mark = ApiMark::Keyword, .words = kApiJvmWords, .privateWords = kApiPrivateWords, .rowsGate = true }, .decoratorForm = DecoratorForm::Bracket },
     { .lang = Lang::C, .typeFirstParameters = true, .noNestedNamedFunctions = true, .memberSeparator = "::", .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain,
       .staticLinkage = true, .scopeDecidesBareCalls = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
     { .lang = Lang::Toml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Yaml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
-    { .lang = Lang::Php, .basesAsCaptures = true, .memberSeparator = "::", .renamedImport = RenamedImport::DeclaredContainer, .renamedImportReceiver = true, .classNamesAnyCase = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true, .subjectDeclKeywords = kPhpSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords }, .decoratorForm = DecoratorForm::HashBracket },
+    { .lang = Lang::Php, .basesAsCaptures = true, .memberSeparator = "::", .renamedImport = RenamedImport::DeclaredContainer, .renamedImportReceiver = ImportAliasScope::OwnNamespace, .classNamesAnyCase = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true, .subjectDeclKeywords = kPhpSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords }, .decoratorForm = DecoratorForm::HashBracket },
     { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls, .evCounted = true, .subjectDeclKeywords = kLuaSubjectKeywords, .api = { .mark = ApiMark::Default, .privateWords = kApiLuaPrivate }, .docBlocks = DocBlockForm::LuaLongComment },
     { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls, .subjectDeclKeywords = kElixirSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiElixirPrivate }, .docBlocks = DocBlockForm::ElixirDocAttribute },
     { .lang = Lang::Dart, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true, .subjectDeclKeywords = kDartSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" }, .decoratorForm = DecoratorForm::AtSigil, .attributesAboveDef = true },

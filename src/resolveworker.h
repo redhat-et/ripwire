@@ -2267,13 +2267,14 @@ struct ResolveWorker : ResolveRefs
                 importPinned      = true;
                 overloadSetPinned = true;
             }
-            // …and in the receiver position (#552): `use Lib\Real as R; R::build()` (renamedReceiverPin). A refused call is declined, one candidate
-            // or many: the import names its class, and none of them is that class's.
+            // …and in the receiver position (#552, #488): `use Lib\Real as R; R::build()` (renamedReceiverPin). A refused call is declined, one
+            // candidate or many: the import names its class, and none of them is that class's. A C# receiver may be a local of the alias's name.
             if( !scipPinned && !canonical && !narrowed && !renamedPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None && !r.memberRoot.empty()
-                && r.memberPath().empty() && langFacts( r.lang ).renamedImportReceiver )
+                && r.memberPath().empty() && langFacts( r.lang ).renamedImportReceiver != ImportAliasScope::None
+                && !( r.memberCall && ( recvEv.isLocalName( r.fromSymbol, r.memberRoot ) || externalVeto.hasLocal( r, r.memberRoot ) ) ) )
             {
                 const auto admits = [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ) && sameRoot( c, r.fileId ); };
-                const RenamedReceiver pin = renamedReceiverPin( ing, renamedPins, recvEv.types, byName, chaUp, r, admits, cand );
+                const RenamedReceiver pin = renamedReceiverPin( ing, renamedPins, recvEv, byName, chaUp, r, admits, cand );
                 if( pin == RenamedReceiver::Refused )
                 {
                     recordDecline( r, cand, DeclinedSiteKind::Ladder );

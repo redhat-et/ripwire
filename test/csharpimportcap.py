@@ -24,9 +24,9 @@ def targets(where):
 
 
 fixture = root / 'test/csharpimportcapfix'
-expected = ['System', 'Demo.Widget', 'Alias', 'GlobalAlias', 'Demo.Widget', 'Demo.Widget', 'Demo',
+expected = ['System', 'Demo.Widget', 'Demo.Widget', 'GlobalAlias', 'Demo.Widget', 'Demo.Widget', 'Demo',
             'global::Demo.Widget', 'Generic', 'Pair', 'Items', 'Maybe', 'Ptr', 'Demo', 'Demo',
-            'Demo /* middle */ . Widget', 'CommentAlias', 'Nested']
+            'Demo /* middle */ . Widget', 'Demo . Widget', 'Demo.Widget']
 
 
 def check_rows(where):
@@ -34,22 +34,21 @@ def check_rows(where):
 
 
 check_rows(fixture)
-print('  PASS  C# C1: exact targets, directive order, duplicates, comments, static/global and complex aliases')
-for name, line in [('System', 1), ('Alias', 3), ('GlobalAlias', 4), ('Generic', 9), ('Nested', 21)]:
+print('  PASS  C# C1: exact targets, directive order, duplicates, comments, static/global and complex aliases (#488: a class alias reads as the class)')
+for name, line in [('System', 1), ('GlobalAlias', 4), ('Generic', 9)]:
     xml = ET.fromstring(run(fixture, '--uses=' + name, '--no-cache'))
     assert any(u.get('role') == 'import' and u.get('p') == 'Imports.cs:' + str(line) for u in xml.findall('u')), (name, line)
-print('  PASS  C# C2: Import use-sites stay at their directives, including global and nested aliases')
+print('  PASS  C# C2: Import use-sites stay at their directives, including a global alias')
 
-# Known gap, slice 2b after the shared binds channel (2a): an alias still names itself in Include,
-# and using/static do not narrow these three calls to the RHS class. This refactor must not fix it.
+# Slice 2b (#488): `Alias.Ping()` is Demo.Widget's Ping. A plain using and a `using static` do not narrow the other two calls.
 xml = ET.fromstring(run(fixture, '--callees=Run', '--no-cache'))
-assert xml.get('graph_ambiguous') == '3', xml.attrib
+assert xml.get('graph_ambiguous') == '2', xml.attrib
 assert [(s.get('n'), s.get('p')) for s in xml.findall('s')] == [('Ping', 'Types.cs:1'), ('Ping', 'Types.cs:2')]
-print('  PASS  C# C3 known-gap (2b): alias remains Alias; all three Ping calls retain both candidates')
+print('  PASS  C# C3 (#488): Alias.Ping() has one target; the Ping calls through using and using static retain both')
 
 # Mutate real source and run the identical row checker. A changed alias and a missing directive
 # must each fail it; checking the mutation itself is only the presence guard, never the verdict.
-for name, old, new in [('rename', 'using Alias =', 'using Renamed ='), ('remove', 'using System;\n', '')]:
+for name, old, new in [('rename', 'using Alias = Demo.Widget;', 'using Alias = Demo.Renamed;'), ('remove', 'using System;\n', '')]:
     work = scratch / name
     shutil.copytree(fixture, work)
     source = work / 'Imports.cs'

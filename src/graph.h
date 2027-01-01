@@ -10479,7 +10479,7 @@ inline bool isClassLikeKind( SymKind k ) noexcept { return CallResultTypes::clas
 
 // RENAMED-IMPORT-PIN (#487): what renamedImportPin reads, for the languages whose renamed import names a declared container
 // (LangFacts::renamedImport == DeclaredContainer). `byAlias`: "<fileId>#alias" → the container and member a TypeImport row with
-// var != typeName names (Kotlin `import a.build as make`: "a" and "build"; PHP `use Lib\Real as R`: "Lib" and "Real"), and the byte the
+// var != typeName names (Kotlin `import a.build as make`: "a" and "build"; PHP `use Lib\Real as R` and C# `using R = Lib.Real;`: "Lib" and "Real"), and the byte the
 // import is written at; two rows that give one alias different targets leave
 // an empty member (poisoned: no decision), and so does any other explicit import that binds the alias name (`import d.make`,
 // `import x.make as make`): Kotlin's overload resolution may pick that one, so the rename alone decides nothing.
@@ -10493,7 +10493,12 @@ struct RenamedImportPins
         bool          anyCase = false;   // LangFacts::classNamesAnyCase of the importing file
     };
     HashMap<std::string, Target> byAlias;
-    [[nodiscard]] bool           empty() const noexcept { return byAlias.empty(); }
+    // Read only where an alias reaches into nested namespaces (C#, ImportAliasScope::NestedNamespaces), and empty for a tree without one.
+    // What can take a name before the alias does, each kept with the class that writes it, so a field of `A.C` says nothing of `B.C`:
+    HashMap<std::string, std::vector<NodeId>>           fieldSites;   // a field named like an alias → the symbols its records hang on
+    HashMap<std::string, std::vector<const Reference*>> baseSites;    // a class name → the base clauses of the classes of that name
+    HashSet<std::string>                                namespaces;   // every namespace, with the ones around it (`A.B.C` also holds `A.B` and `A`)
+    [[nodiscard]] bool                                  empty() const noexcept { return byAlias.empty(); }
 };
 
 // The PHP class names the tree declares, for the targets of `pins` only: the path in lower case → each spelling, as (namespace, class).
@@ -10555,8 +10560,50 @@ inline void spellTargetsAsDeclared( const IngestResult& ing, RenamedImportPins& 
     }
 }
 
+// RenamedImportPins::fieldSites, baseSites and namespaces, for the files whose alias reaches into nested namespaces.
+inline void collectAliasRivals( const IngestResult& ing, RenamedImportPins& pins )
+{
+    const auto nests = [ & ]( std::uint32_t file )
+    {
+        return file < ing.files.size() && langFacts( langOfPath( ing.files[ file ] ) ).renamedImportReceiver == ImportAliasScope::NestedNamespaces;
+    };
+    HashSet<std::string> aliases;
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::TypeImport && nests( b.fileId ) )
+        {
+            aliases.insert( std::string( b.var ) );
+        }
+    }
+    if( aliases.empty() )
+    {
+        return;
+    }
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::MemberType && b.fromSymbol < ing.symbols.size() && nests( b.fileId ) && aliases.contains( std::string( b.var ) ) )
+        {
+            pins.fieldSites[ std::string( b.var ) ].push_back( b.fromSymbol );
+        }
+        else if( b.kind == LocalBindKind::Namespace && nests( b.fileId ) )
+        {
+            for( std::string_view path = b.var; pins.namespaces.insert( std::string( path ) ).second && path.contains( '.' ); )
+            {
+                path = path.substr( 0, path.rfind( '.' ) );
+            }
+        }
+    }
+    for( const Reference& ref : ing.references )
+    {
+        if( ref.isInherit && ref.fromSymbol < ing.symbols.size() && nests( ref.fileId ) && isClassLikeKind( ing.symbols[ ref.fromSymbol ].kind ) )
+        {
+            pins.baseSites[ std::string( ing.symbols[ ref.fromSymbol ].name ) ].push_back( &ref );
+        }
+    }
+}
+
 // One pass over the TypeImport rows: only a rename (var != typeName) whose path has a container (`a.build`, not `build`; Kotlin parts
-// it with `.`, PHP with `\`, and neither language allows the other's mark in a name), in a
+// it with `.`, as C# does, and PHP with `\`, and none of them allows the other's mark in a name), in a
 // language whose renamed import names a declared container. A plain or `as`-itself import keeps the ladder, and poisons a rename
 // to the name it binds.
 inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
@@ -10594,6 +10641,7 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
         }
     }
     spellTargetsAsDeclared( ing, out );
+    collectAliasRivals( ing, out );
     return out;
 }
 
@@ -10665,7 +10713,7 @@ inline bool renamedImportPin( const IngestResult& ing, const RenamedImportPins& 
     return out.size() > before;
 }
 
-// RENAMED-IMPORT-PIN, the receiver position (#552): what `R::build()` reaches through `use Lib\Real as R`. Undecided: the ladder runs as
+// RENAMED-IMPORT-PIN, the receiver position (#552, #488): what `R::build()` reaches through `use Lib\Real as R`. Undecided: the ladder runs as
 // before. Pinned: the class's own definitions of the name, appended to `out`. Refused: the import says the call reaches none of the
 // tree's definitions of the name, and `out` holds them for the decline.
 enum class RenamedReceiver : std::uint8_t { Undecided, Pinned, Refused };
@@ -10679,35 +10727,139 @@ inline bool mayBelongToLostClass( const IngestResult& ing, const CallResultTypes
     return file < ing.fileHealth.size() && ing.fileHealth[ file ].errNodes > 0 && ( owner == kNoNode || std::string_view( ing.symbols[ owner ].name ) == member );
 }
 
+// One call `r` written on a class alias: does the alias hold there, and which container does its target name.
+struct AliasedCall
+{
+    const RenamedImportPins&                             pins;
+    const ReceiverEvidence&                              recvEv;
+    const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName;
+    const Reference&                                     r;
+
+    static bool isClass( const Symbol& s ) { return CallResultTypes::classKind( s.kind ); }
+
+    std::string fullName( NodeId c ) const
+    {
+        const std::string in = recvEv.types.declaredIn( c );
+        return in + ( in.empty() ? "" : "." ) + std::string( recvEv.types.ing.symbols[ c ].name );
+    }
+
+    // is `in` the full name of what declares a type of the call's language named `name`
+    bool typeDeclaredIn( std::string_view name, const auto& in ) const
+    {
+        const auto named = byName.find( std::string( name ) );
+        return named != byName.end() && std::ranges::any_of( named->second, [ & ]( NodeId c )
+        {
+            const Symbol& s = recvEv.types.ing.symbols[ c ];
+            return s.lang == r.lang && isClass( s ) && in( recvEv.types.declaredIn( c ) );
+        } );
+    }
+
+    // Does the class `cls`, by its full name (a partial class has several parts), declare a field named like the alias or take one from a
+    // base its parts write? A base is known by its name alone, so there a field of any class of that name counts.
+    bool fieldTakesAlias( NodeId cls ) const
+    {
+        const CallResultTypes& types = recvEv.types;
+        const std::string      full  = fullName( cls );
+        const auto             own   = pins.fieldSites.find( std::string( r.memberRoot ) );
+        if( own == pins.fieldSites.end() )
+        {
+            return false;
+        }
+        const auto ofClass = [ & ]( NodeId site )
+        {
+            const NodeId owner = isClass( types.ing.symbols[ site ] ) ? site : types.enclosingSymbol( site );
+            return owner != kNoNode && types.ing.symbols[ owner ].name == types.ing.symbols[ cls ].name && fullName( owner ) == full;
+        };
+        const auto bases = pins.baseSites.find( std::string( types.ing.symbols[ cls ].name ) );
+        return std::ranges::any_of( own->second, ofClass )
+            || ( bases != pins.baseSites.end() && std::ranges::any_of( bases->second, [ & ]( const Reference* base )
+               {
+                   return fullName( base->fromSymbol ) == full && recvEv.declaresField( base->calleeName, r.memberRoot );
+               } ) );
+    }
+
+    // Does a declaration nearer than the import take the alias? C# reads a simple name from the inside out: the fields and nested types of
+    // the caller's class and of the classes around it, then the types of each namespace around the call, and an alias only after the types
+    // of the namespaces inside `aliasIn`, the namespace it is written in. The caller's own locals and parameters come first of all and are
+    // asked for at the call (resolveworker.h).
+    bool hidden( std::string_view aliasIn ) const
+    {
+        const CallResultTypes& types = recvEv.types;
+        for( NodeId up = r.fromSymbol; up != kNoNode; up = types.enclosingSymbol( up ) )
+        {
+            if( isClass( types.ing.symbols[ up ] ) && fieldTakesAlias( up ) )
+            {
+                return true;
+            }
+        }
+        const std::string caller = types.declaredIn( r.fromSymbol ) + ".";
+        return typeDeclaredIn( r.memberRoot, [ & ]( const std::string& in ) { return in.size() > aliasIn.size() && caller.starts_with( in + "." ); } );
+    }
+
+    // Does the alias written at byte `at` hold for the call: it reaches the call's namespace (LangFacts::renamedImportReceiver), and no
+    // nearer declaration takes its name.
+    bool inForce( std::uint32_t at ) const
+    {
+        const Binding* const aliasIn = recvEv.types.namespaceAt( r.fileId, at );
+        const bool           around  = aliasIn == nullptr || ( aliasIn->spanStart <= r.startByte && r.startByte < aliasIn->spanEnd );
+        const bool           nested  = around && langFacts( r.lang ).renamedImportReceiver == ImportAliasScope::NestedNamespaces;
+        if( !nested && aliasIn != recvEv.types.namespaceAt( r.fileId, r.startByte ) )
+        {
+            return false;
+        }
+        return !r.memberCall || !hidden( aliasIn == nullptr ? std::string_view{} : std::string_view( aliasIn->var ) );
+    }
+
+    // The full name of the container the import's target is in. PHP writes it whole. C# reads the first segment of `using R = Lib.Real;` from
+    // the inside out: inside `namespace App.Web` it is App.Web.Lib where the tree declares that, else App.Lib, else Lib. The first one
+    // declared decides, whether or not it holds the class.
+    std::string container( const RenamedImportPins::Target& target ) const
+    {
+        const Binding* const aliasIn = recvEv.types.namespaceAt( r.fileId, target.at );
+        if( aliasIn == nullptr || langFacts( r.lang ).renamedImportReceiver != ImportAliasScope::NestedNamespaces )
+        {
+            return target.container;
+        }
+        const std::string head = target.container.substr( 0, target.container.find( '.' ) );
+        for( std::string around( aliasIn->var ); !around.empty(); )
+        {
+            if( pins.namespaces.contains( around + "." + head ) || typeDeclaredIn( head, [ & ]( const std::string& in ) { return in == around; } ) )
+            {
+                return around + "." + target.container;
+            }
+            const std::size_t dot = around.rfind( '.' );
+            around.resize( dot == std::string::npos ? 0 : dot );
+        }
+        return target.container;
+    }
+};
+
 // The import names ONE class, `Real` declared in the namespace `Lib` (a Namespace record holds it) of the caller's workspace root, so a
-// `Real` of another namespace is never the target. A method of that class is the answer. With none, the call is refused when no other
-// definition can be: the class is not in the tree at all (`use Vendor\Pkg\Real as R`), or it is and takes the name from nowhere, that is
-// it has no base (`chaUp`, by class name, so a namesake's base keeps the ladder), no `__callStatic` of its own or of a trait to forward an
-// unknown name, and no candidate is a trait's (the index does not record which class uses a trait). Everything else is undecided: an
-// inherited, forwarded or trait method, an alias two imports disagree on, and an alias written under another `namespace` than the call
-// (it is in force only in the namespace part that holds it).
+// `Real` of another namespace is never the target; a C# path may go on through the types that hold it (`using I = Lib.Outer.Inner;`). A
+// method of that class is the answer. With none, the call is refused when no other definition can be: the class is not in the tree at
+// all (`use Vendor\Pkg\Real as R`), or it is and takes the name from nowhere, that is it has no base (`chaUp`, by class name, so a
+// namesake's base keeps the ladder), no `__callStatic` of its own or of a trait to forward an unknown name, and no candidate is a
+// trait's (the index does not record which class uses a trait). Everything else is undecided: an inherited, forwarded or trait method,
+// an alias two imports disagree on, and an alias not in force at the call (AliasedCall::inForce).
 template <class Admits>
-inline RenamedReceiver renamedReceiverPin( const IngestResult& ing, const RenamedImportPins& pins, const CallResultTypes& types,
+inline RenamedReceiver renamedReceiverPin( const IngestResult& ing, const RenamedImportPins& pins, const ReceiverEvidence& recvEv,
                                            const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const HashMap<std::string, std::vector<std::string>>& chaUp,
                                            const Reference& r, const Admits& admits, std::vector<NodeId>& out )
 {
-    std::string key;
-    const auto  found   = pins.byAlias.find( fileNameKey( key, r.fileId, r.memberRoot ) );
-    const auto  callees = byName.find( std::string( r.calleeName ) );
-    if( found == pins.byAlias.end() || found->second.member.empty() || callees == byName.end() )
+    std::string       key;
+    const AliasedCall call{ .pins = pins, .recvEv = recvEv, .byName = byName, .r = r };
+    const auto        found   = pins.byAlias.find( fileNameKey( key, r.fileId, r.memberRoot ) );
+    const auto        callees = byName.find( std::string( r.calleeName ) );
+    if( found == pins.byAlias.end() || found->second.member.empty() || callees == byName.end() || !call.inForce( found->second.at ) )
     {
         return RenamedReceiver::Undecided;
     }
     const RenamedImportPins::Target& target = found->second;
-    if( types.namespaceAt( r.fileId, target.at ) != types.namespaceAt( r.fileId, r.startByte ) )
+    const std::string                inside = call.container( target );
+    const CallResultTypes&           types  = recvEv.types;
+    const auto isNamed = [ & ]( NodeId c )   // the class the import names (an enum has static methods too: a function that holds others is none)
     {
-        return RenamedReceiver::Undecided;
-    }
-    const auto isNamed = [ & ]( NodeId c )   // the class the import names (an enum has static methods too; a function that holds others is none)
-    {
-        const Symbol&  s  = ing.symbols[ c ];
-        const Binding* ns = types.namespaceAt( s.fileId, s.sigStartByte );
-        return isClassLikeKind( s.kind ) && std::string_view( s.name ) == target.member && ns != nullptr && std::string_view( ns->var ) == target.container && admits( c );
+        return isClassLikeKind( ing.symbols[ c ].kind ) && std::string_view( ing.symbols[ c ].name ) == target.member && admits( c ) && types.declaredIn( c ) == inside;
     };
     const auto        ofTrait = [ & ]( NodeId owner ) { return owner != kNoNode && ing.symbols[ owner ].kind == SymKind::Interface; };
     const std::size_t before  = out.size();

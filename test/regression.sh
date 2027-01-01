@@ -476,6 +476,7 @@ for _g in \
     crossdirincludecheck \
     crossrefcheck \
     crossrefdegradecheck \
+    csaliascallcheck \
     csharpcheck \
     csharpcondcheck \
     cudacheck \
