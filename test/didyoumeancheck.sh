@@ -7,7 +7,10 @@
 #   (b) --graph-query parse errors append a one-line grammar reminder + worked example ("grammar: ...")
 #       exactly once per error (not once per token consumed during the recursive-descent unwind).
 #   (F) flags: a valued flag typed bare (`--callers`) gets its `--callers=` empty-value refusal, never "unknown flag"
-#       (F1, every valued spelling).
+#       (F1, every valued spelling); an unknown flag with a close spelling names it — `unknown flag 'X' — did you mean Y?`
+#       (F2); nothing close gives the plain refusal (F3); a hint names only a flag src/cli.h lists in kSafeFlags, never one in
+#       kActingFlags (writes, runs a command, fetches, listens, drops a safety check): F4 the named near misses, F5 every 1-char
+#       deletion of every flag, bare and `=x`; a bare typo of a valued flag names its `--X=` (F6); `--callers target` (F7).
 #
 # Reuses test/queryfix (functions d1..d4, hot/caller_a/caller_b/rec, struct Gadget — already hand-verified
 # by querycheck.sh) so no new fixture is needed. Near-miss typos below are single/double-character edits
@@ -311,7 +314,7 @@ check_edit_miss "$DUP" foobar 'foo_bar, foo__bar, foo___bar, foo____bar, foo____
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo
-echo "=== flags: a valued flag typed bare ==="
+echo "=== flags: a valued flag typed bare, and the near miss of an unknown flag ==="
 # ═══════════════════════════════════════════════════════════════════════════
 # (F1) A valued flag typed BARE (`--callers`, no '=') is that flag with an empty value, so it gets the empty-value refusal
 # its row carries, never "unknown flag". Every `--X=` spelling is harvested twice — from --help=all and from parseArgs'
@@ -339,6 +342,140 @@ done < "$TMP/valued.txt"
 [ "$seen" -ge 100 ] && [ -z "$bad" ] \
     && ok "(F1) $seen valued spellings typed bare: none says 'unknown flag'" \
     || no "(F1) $seen valued spellings typed bare (need >= 100); 'unknown flag' for:$bad"
+
+# (F2) an unknown flag with a close known spelling names it: `unknown flag 'X' — did you mean Y?`, stderr only, exit 1.
+near_ok=0
+check_flag_near(){ # $1 = typed, $2 = the spelling the hint must name
+    runflag "$TMP/fn" "$1"; local rc=$?
+    if [ "$rc" = 1 ] && [ ! -s "$TMP/fn.out" ] && [ "$( cat "$TMP/fn.err" )" = "ripwire: unknown flag '$1' — did you mean $2?" ]; then
+        near_ok=$(( near_ok + 1 )); ok "(${NEARARM:-F2}) $1 -> did you mean $2?"
+    else
+        no "(${NEARARM:-F2}) $1 (rc=$rc): expected 'did you mean $2?', got: $( head -c 300 "$TMP/fn.err" )"
+    fi
+}
+check_flag_near --calers=x    --callers=
+check_flag_near --help-all    --help=all
+check_flag_near --hotspot     --hotspots
+check_flag_near --calees=x    --callees=
+check_flag_near --Skipped     --skipped
+[ "$near_ok" -ge 5 ] || no "(F2) only $near_ok near-miss hints held"
+
+# (F3) no hint when nothing is close.
+far_ok=0
+check_flag_far(){ # $1 = typed
+    runflag "$TMP/ff" "$1"; local rc=$?
+    if [ "$rc" = 1 ] && [ ! -s "$TMP/ff.out" ] && [ "$( cat "$TMP/ff.err" )" = "ripwire: unknown flag '$1'" ]; then
+        far_ok=$(( far_ok + 1 )); ok "(F3) $1 -> plain 'unknown flag', no hint"
+    else
+        no "(F3) $1 (rc=$rc): expected the plain refusal, got: $( head -c 300 "$TMP/ff.err" )"
+    fi
+}
+check_flag_far --zzzzzzzz
+check_flag_far --qqq=1
+check_flag_far --no-such-long-flag-here
+[ "$far_ok" -ge 3 ] || no "(F3) only $far_ok plain refusals held"
+
+# The classification the hint obeys, read from src/cli.h: kSafeFlags is the hint's whole pool, kActingFlags what it must never
+# name. The universe is test/flaguniverse.py's (the three tables and every hand-written arm), derived apart from both lists.
+python3 - "$ROOT/src/cli.h" >"$TMP/flagclass.tsv" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+for name, cls in (("kSafeFlags", "safe"), ("kActingFlags", "acts")):
+    body = src[src.index("inline constexpr std::string_view %s[] =" % name):]
+    body = re.sub(r'//[^\n]*', '', body[:body.index("};")])
+    for lit in re.findall(r'"(--[^"]+)"', body):
+        print(cls + "\t" + lit)
+PY
+python3 "$ROOT/test/flaguniverse.py" "$ROOT/src/cli.h" >"$TMP/universe.tsv" 2>/dev/null
+nsafe="$( grep -c '^safe' "$TMP/flagclass.tsv" )"; nacts="$( grep -c '^acts' "$TMP/flagclass.tsv" )"
+# (F4a) every table row and hand-written valued arm carries a class (the build's static_assert, re-derived here), and the flags
+# the 12-27 review found suggested — they write, run a command line, fetch, or drop a safety check — are classed acting.
+unclassified="$( awk -F'\t' 'NR==FNR { c[$2] = 1; next } ($2 ~ /^(bool|view|int|hand-value)$/) && !($1 in c) { printf " %s", $1 }' "$TMP/flagclass.tsv" "$TMP/universe.tsv" )"
+nuni="$( awk -F'\t' '$2 ~ /^(bool|view|int|hand-value)$/' "$TMP/universe.tsv" | wc -l | tr -d ' ' )"
+[ "$nuni" -ge 200 ] && [ "$nsafe" -ge 150 ] && [ "$nacts" -ge 20 ] && [ -z "$unclassified" ] \
+    && ok "(F4a) all $nuni table/valued spellings are classed ($nsafe safe, $nacts acting)" \
+    || no "(F4a) $nuni spellings, $nsafe safe, $nacts acting; unclassified:$unclassified"
+pinned_ok=0
+for f in --apply --baseline --baseline-update --quality-baseline --run-trace= --force --no-redact --refetch --html --html= --export= \
+         --index-out= --cache= --listen= --allow-dirty --allow-remote-edits --replace-symbol-body= --edit-plan= --note-add= --quality-ack=; do
+    if grep -qxF "acts	$f" "$TMP/flagclass.tsv"; then pinned_ok=$(( pinned_ok + 1 )); else no "(F4a) $f is not in kActingFlags"; fi
+done
+[ "$pinned_ok" = 20 ] && ok "(F4a) the 20 flags that write, run, fetch, listen or drop a check are all in kActingFlags" \
+                      || no "(F4a) only $pinned_ok of 20 pinned acting flags are classed acting"
+
+# (F4b) the near misses of acting flags the review typed: exit 1, stdout empty, and a hint (if any) names a safe flag only.
+nm_ok=0
+for typed in --baselin --baseline-updat --run-trac=true --forc --no-redac --refetc --htm=x --aply --alow-dirty \
+             --replace-symbol-bdy=x --quality-baselin --edit-pla=x --note-ad=x --listn=x --allow-remote-edit; do
+    runflag "$TMP/fa" "$typed"; rc=$?
+    hint="$( sed -n "s/^ripwire: unknown flag '.*' — did you mean \(.*\)?\$/\1/p" "$TMP/fa.err" )"
+    if [ "$rc" = 1 ] && [ ! -s "$TMP/fa.out" ] && grep -qF "ripwire: unknown flag '$typed'" "$TMP/fa.err" \
+       && { [ -z "$hint" ] || grep -qxF "safe	$hint" "$TMP/flagclass.tsv"; }; then
+        nm_ok=$(( nm_ok + 1 ))
+    else
+        no "(F4b) $typed (rc=$rc) named a flag outside kSafeFlags: $( head -c 300 "$TMP/fa.err" )"
+    fi
+done
+if [ "$nm_ok" = 15 ]; then ok "(F4b) 15 near misses of acting flags: none is answered with an acting flag"; else no "(F4b) only $nm_ok of 15 held"; fi
+
+# (F5) every flag, every 1-char deletion of its name, bare and `=x`: no hint ever names a flag outside kSafeFlags. A typo that
+# is itself an accepted spelling is not a typo and is skipped. Counts what it tried and what hinted, and fails on zero.
+python3 - "$BIN" "$FLAGDIR" "$TMP/universe.tsv" "$TMP/flagclass.tsv" "$TMP/f5" <<'PY'
+import os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+binp, root, uni, cls, work = sys.argv[1:6]
+os.makedirs(work, exist_ok=True)
+flags = [l.split("\t")[0] for l in open(uni) if l.strip()]
+safe = {l.split("\t")[1].strip() for l in open(cls) if l.startswith("safe")}
+acts = {l.split("\t")[1].strip() for l in open(cls) if l.startswith("acts")}
+accepted = set(flags) | safe | acts
+typos = set()
+for f in flags:
+    name = f[2:-1] if f.endswith("=") else f[2:]
+    if "=" in name:
+        continue   # an alias row that carries its value (--eval=knownitem) is reached through its own name's typos
+    for i in range(len(name)):
+        t = name[:i] + name[i + 1:]
+        for typed in ("--" + t, "--" + t + "=x"):
+            key = typed[:typed.index("=") + 1] if "=" in typed else typed
+            if t and key not in accepted and key + "=" not in accepted:
+                typos.add(typed)
+def run(typed):
+    p = subprocess.run([binp, root, typed, "--no-cache"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return typed, p.returncode, p.stdout, p.stderr
+tried = hinted = 0
+bad, other = [], []
+with ThreadPoolExecutor(4) as ex:
+    for typed, rc, out, err in ex.map(run, sorted(typos)):
+        tried += 1
+        m = re.search(r" — did you mean (.*)\?$", err.strip())
+        if m:
+            hinted += 1
+            if m.group(1) not in safe or m.group(1) in acts:
+                bad.append(f"{typed} -> {m.group(1)}")
+        elif err.strip() != f"ripwire: unknown flag '{typed}'" or rc != 1 or out:
+            other.append(f"{typed} rc={rc}: {err.strip()[:120]}")
+with open(os.path.join(work, "summary.txt"), "w") as fh:
+    fh.write(f"{tried}\t{hinted}\n" + "".join(f"BAD {b}\n" for b in bad) + "".join(f"OTHER {o}\n" for o in other))
+PY
+read -r f5tried f5hinted < "$TMP/f5/summary.txt"
+f5bad="$( grep -c '^BAD ' "$TMP/f5/summary.txt" )"; f5other="$( grep -c '^OTHER ' "$TMP/f5/summary.txt" )"
+[ "${f5tried:-0}" -ge 3000 ] && [ "${f5hinted:-0}" -ge 500 ] && [ "$f5bad" = 0 ] && [ "$f5other" = 0 ] \
+    && ok "(F5) $f5tried deletion typos of every flag: $f5hinted hinted, every hint a safe flag, the rest the plain refusal" \
+    || no "(F5) tried=${f5tried:-0} hinted=${f5hinted:-0} bad=$f5bad other=$f5other: $( grep -E '^(BAD|OTHER) ' "$TMP/f5/summary.txt" | head -8 | tr '\n' ';' )"
+
+# (F6) a valued flag typed bare AND mistyped gets the hint too, naming the valued spelling.
+NEARARM=F6
+check_flag_near --calers      --callers=
+check_flag_near --calees      --callees=
+check_flag_near --exemplr     --exemplar=
+[ "$near_ok" -ge 8 ] || no "(F6) only $near_ok near-miss hints held (F2 + F6)"
+
+# (F7) the value as a separate token is the empty-value refusal (the flag takes its value after '='), never a run.
+runflag "$TMP/f7" --callers parseArgs; rc=$?
+[ "$rc" = 1 ] && [ ! -s "$TMP/f7.out" ] && [ "$( cat "$TMP/f7.err" )" = "ripwire: --callers= is empty — it needs a symbol name, e.g. --callers=parseArgs" ] \
+    && ok "(F7) --callers parseArgs (value as its own token): the --callers= empty-value refusal, exit 1" \
+    || no "(F7) --callers parseArgs (rc=$rc): $( head -c 300 "$TMP/f7.err" )"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
