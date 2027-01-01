@@ -3258,18 +3258,16 @@ inline TSNode svOnlyItem( TSNode n )   // A4-F25: NOT noexcept — the cursor al
 // Is `stmt` (a statement_or_null) exactly one unlabelled statement holding an if (attributes and comments aside)?
 inline TSNode svWrappedIf( TSNode stmt )   // not noexcept: svOnlyItem
 {
-    const TSNode statement = svOnlyItem( stmt );
-    if( ts_node_is_null( statement ) || !kindIs( ts_node_type( statement ), "statement" ) )
+    TSNode n = stmt;
+    for( const std::string_view kind : { "statement", "statement_item", "conditional_statement" } )
     {
-        return TSNode {};
+        n = svOnlyItem( n );
+        if( ts_node_is_null( n ) || std::string_view( ts_node_type( n ) ) != kind )
+        {
+            return TSNode {};
+        }
     }
-    const TSNode item = svOnlyItem( statement );
-    if( ts_node_is_null( item ) || !kindIs( ts_node_type( item ), "statement_item" ) )
-    {
-        return TSNode {};
-    }
-    const TSNode cond = svOnlyItem( item );
-    return !ts_node_is_null( cond ) && kindIs( ts_node_type( cond ), "conditional_statement" ) ? cond : TSNode {};
+    return n;
 }
 
 // Is case item `n` no arm: every named child a compiler directive (`ifdef / `else / `endif written between the arms, which the

@@ -9574,6 +9574,28 @@ namespace coupling_kind
 inline void record( const IngestResult& ing, Facts& facts, Snapshot& part );   // defined in qdkind_coupling.h (a section below Regression)
 }
 
+// Snapshot::locBarExempt: the sorted keys whose every definition the function LOC bar skips (locBarJudges) — a key one judged
+// definition shares stays out. Empty in a build where no language sets LangFacts::locBarCallablesOnly.
+inline std::vector<std::uint64_t> locBarExemptKeys( const IngestResult& ing, const Graph& g, const std::vector<std::uint64_t>& keyOf,
+                                                    const std::vector<char>* fileInBaseline )
+{
+    std::vector<std::uint64_t> exempt;
+    std::vector<std::uint64_t> judged;
+    for( NodeId i = 0; i < ing.symbols.size() && i < g.canonId.size(); ++i )
+    {
+        const Symbol& s = ing.symbols[i];
+        if( g.canonId[i].empty() || !langFacts( s.lang ).locBarCallablesOnly || !fileIsInBaseline( fileInBaseline, s.fileId ) )
+        {
+            continue;
+        }
+        ( locBarJudges( s ) ? judged : exempt ).push_back( keyOf[i] );
+    }
+    rw::sortutil::sortUnique( exempt );
+    rw::sortutil::sortUnique( judged );
+    std::erase_if( exempt, [ & ]( std::uint64_t key ) { return rw::sortutil::binarySearch( judged.begin(), judged.end(), key ); } );
+    return exempt;
+}
+
 // `scope` (qd-memory-degrade): the kinds this snapshot will be compared for. A pass that feeds only unselected kinds is
 // not run and its records stay empty — the dead set without dead-code, the clone groups without either clone kind, the
 // construct counts without error-masking or placeholder, the defect sites without defect-shape, the body hashes without
@@ -9595,7 +9617,6 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     const MoveIdentities&             moveIds      = facts.moveIds();        // MOVED-BODY: the move identity of every body over a bar
     const std::vector<std::uint64_t>& moveCid      = moveIds.cid;
     const std::vector<std::uint8_t>&  publicByNode = facts.publicApi( ing ); // Q1: the public surface, one decision (publicapi.h)
-    std::vector<std::uint64_t>        locBarJudgedKeys;                       // the keys of judged symbols in a locBarCallablesOnly language
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
         if( i >= g.canonId.size() || g.canonId[i].empty() )
@@ -9608,10 +9629,6 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
             continue;   // IDENTITY BASIS: not a baseline file — every record below would be a phantom
         }
         const std::uint64_t key = keyOf[i];
-        if( langFacts( s.lang ).locBarCallablesOnly )
-        {
-            ( locBarJudges( s ) ? locBarJudgedKeys : snap.locBarExempt ).push_back( key );
-        }
         // overloads share a canonical id (scope+name) → keep the MAX of each per-symbol metric per id, not
         // last-writer-wins; otherwise a low-metric overload written last makes every later delta report a
         // phantom regression forever (THE trap). Every new per-symbol kind mirrors this MAX exactly.
@@ -9651,9 +9668,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     std::sort( snap.cloneGroups.begin(), snap.cloneGroups.end() );
     std::sort( snap.blockGroups.begin(), snap.blockGroups.end() );
     rw::sortutil::sortUnique( snap.publicApi );   // overloads collapse to one canonId
-    rw::sortutil::sortUnique( snap.locBarExempt );
-    rw::sortutil::sortUnique( locBarJudgedKeys );
-    std::erase_if( snap.locBarExempt, [ & ]( std::uint64_t key ) { return rw::sortutil::binarySearch( locBarJudgedKeys.begin(), locBarJudgedKeys.end(), key ); } );
+    snap.locBarExempt = locBarExemptKeys( ing, g, keyOf, fileInBaseline );
     return snap;
 }
 
@@ -13611,6 +13626,18 @@ inline std::optional<StaleAckWhy> staleForTangle( std::uint64_t key, const Snaps
     return StaleAckWhy::FindingGone;
 }
 
+// The value a metric ack is judged by now: the kind's record (absent = 0), and 0 for a verbosity key the function LOC bar no longer
+// judges (Snapshot::locBarExempt: a SystemVerilog module acked while its extent was still judged reads finding-gone).
+inline std::uint32_t ackedMetricNow( std::string_view base, std::uint64_t key, const Snapshot& snap, const gtl::btree_map<std::uint64_t, std::uint32_t>& m )
+{
+    if( base == "verbosity" && rw::sortutil::binarySearch( snap.locBarExempt.begin(), snap.locBarExempt.end(), key ) )
+    {
+        return 0;
+    }
+    const auto it = m.find( key );
+    return it == m.end() ? 0u : it->second;
+}
+
 inline std::optional<StaleAckWhy> staleForMetricKind( std::string_view base, std::uint64_t key, const Snapshot& snap )
 {
     if( snap.locBySym.find( key ) == snap.locBySym.end() )
@@ -13627,9 +13654,7 @@ inline std::optional<StaleAckWhy> staleForMetricKind( std::string_view base, std
         : ( base == "verbosity" )  ? kLocBar
         : ( base == "nesting" )    ? kNestBar
                                     : kParamBar;
-    const auto           it  = m->find( key );
-    const bool           exempt = base == "verbosity" && rw::sortutil::binarySearch( snap.locBarExempt.begin(), snap.locBarExempt.end(), key );   // the bar no longer judges it
-    const std::uint32_t  now = ( it == m->end() || exempt ) ? 0u : it->second;
+    const std::uint32_t  now = ackedMetricNow( base, key, snap, *m );
     return ( now <= bar ) ? std::optional<StaleAckWhy>( StaleAckWhy::FindingGone ) : std::nullopt;
 }
 
