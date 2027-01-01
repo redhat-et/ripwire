@@ -3015,7 +3015,7 @@ inline constexpr std::array<std::string_view, 34> kJsImportContainers = {
 };
 
 // ONE TABLE, not a per-language switch. Adding the TS/JS row made this function an 87-token clone of
-// inFileTestScope's dispatch further down — a --quality-delta duplication finding, and a fair one: two
+// inFileTestScope's dispatch as it stood then — a --quality-delta duplication finding, and a fair one: two
 // hand-maintained per-language switches are two places to forget a language. The table form is also what
 // CONTRIBUTING §3 asks for ("declarative constexpr tables over scattered switch/if"): which containers a
 // language has is DATA, and a language absent from the table simply has none.

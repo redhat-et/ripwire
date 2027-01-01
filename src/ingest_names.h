@@ -2680,34 +2680,8 @@ inline bool csharpNodeCarriesTestAttr( TSNode n, std::string_view src ) noexcept
     } );
 }
 
-// Python's rule, written as its own pass because the two halves are ORDERED: a `def test_*` counts
-// only at MODULE level (the pytest convention), so the enclosing-class question must be answered
-// before the name question. Walking outward once and testing names as they appear would mark a method
-// named `test_bar` inside a production class — precisely the over-trigger this shape forbids.
-inline bool pythonInFileTestScope( TSNode defNode, std::string_view src ) noexcept
-{
-    bool enclosedByClass = false;
-    for( TSNode n = defNode; !ts_node_is_null( n ); n = parentOf( n ) )
-    {
-        if( !kindIs( ts_node_type( n ), "class_definition" ) )
-        {
-            continue;
-        }
-        if( pyTestClassName( nodeTextOf( fieldChild( n, NodeField::Name ), src ) ) )
-        {
-            return true;    // a member of a Test* class, at any nesting depth
-        }
-        enclosedByClass = true;
-    }
-    if( enclosedByClass || !kindIs( ts_node_type( defNode ), "function_definition" ) )
-    {
-        return false;
-    }
-    return nodeTextOf( fieldChild( defNode, NodeField::Name ), src ).rfind( "test_", 0 ) == 0;
-}
-
-// Is `pred` true of `node` itself or of any of its ancestors? Three of the four in-file test rules ask
-// exactly that and differ ONLY in the predicate, so the walk lives here once. Written after
+// Is `pred` true of `node` itself or of any of its ancestors? The in-file test
+// scopes (inFileTestScope, below) and the recovered bit ask exactly that, so the walk lives here once. Written after
 // --quality-delta flagged the first hand-rolled copy as a 101-token clone of yamlKeyCaptureDropped's
 // unrelated ancestor scan — the detector was right that the loop is one body, and three more copies of
 // it would have been three more.
@@ -2746,64 +2720,66 @@ inline std::uint8_t parseRecoveredBits( TSNode defNode, SymKind kind, Lang lang,
     return isContainerShape ? extent::kRecoveredContainer : extent::kRecoveredOrphan;
 }
 
-// Rust: the def itself, or any enclosing `mod`/`fn`, carries a test attribute.
-inline bool rustInFileTestScope( TSNode defNode, std::string_view src ) noexcept
+// Python `class Test*`: the class and every def under it, at any depth.
+inline bool pyClassIsTest( TSNode cls, std::string_view src ) noexcept
 {
-    return anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept
-                                       {
-                                           const char* t = ts_node_type( n );
-                                           return    ( kindIs( t, "mod_item" ) || kindIs( t, "function_item" ) )
-                                                  && rustItemCarriesTestAttr( n, src );
-                                       } );
+    return pyTestClassName( nodeTextOf( fieldChild( cls, NodeField::Name ), src ) );
+}
+
+// Python `def test_*` with no class around it (the pytest convention): a method named `test_bar` of a production class is not a test.
+inline bool pyDefIsModuleTest( TSNode def, std::string_view src ) noexcept
+{
+    return nodeTextOf( fieldChild( def, NodeField::Name ), src ).starts_with( "test_" )
+        && !anySelfOrAncestor( def, []( TSNode n ) noexcept { return kindIs( ts_node_type( n ), "class_definition" ); } );
 }
 
 // JS/TS: the harness block is a CALL whose callee is one of three bare identifiers, and the def is
 // declared somewhere inside its arguments. The member forms (`it.only`, `test.each`, `describe.skip`)
 // are a DOCUMENTED GAP, not an oversight — they need their own probe and gate arm, and the bare forms
 // are what the measured corpora spell.
-inline bool jsInFileTestScope( TSNode defNode, std::string_view src ) noexcept
+inline bool jsCallIsTestBlock( TSNode call, std::string_view src ) noexcept
 {
-    return anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept
-                                       {
-                                           if( !kindIs( ts_node_type( n ), "call_expression" ) )
-                                           {
-                                               return false;
-                                           }
-                                           const std::string_view callee = nodeTextOf( fieldChild( n, NodeField::Function ), src );
-                                           return callee == "describe" || callee == "it" || callee == "test";
-                                       } );
+    const std::string_view callee = nodeTextOf( fieldChild( call, NodeField::Function ), src );
+    return callee == "describe" || callee == "it" || callee == "test";
 }
 
-// C#: the def itself, or an enclosing declaration, carries a test-marking attribute list.
-inline bool csharpInFileTestScope( TSNode defNode, std::string_view src ) noexcept
+// The in-file test conventions, one row per node kind that can open a test scope (#356, 11a). `marks` reads the node; `reach` is the
+// kScopeOwners column: a Python `def test_*` marks itself alone, every other row marks what it encloses too. A C# attribute list
+// hangs off any declaration, so its row takes every kind. A language joins with a row, never with a branch.
+struct TestScopeRow
 {
-    return anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept { return csharpNodeCarriesTestAttr( n, src ); } );
-}
+    Lang             lang;
+    std::string_view kind;   // "" = every kind
+    ScopeReach       reach;
+    bool ( *marks )( TSNode node, std::string_view src ) noexcept;   // nullptr = the kind alone says it
+};
+inline constexpr std::array<TestScopeRow, 8> kTestScopes = { {
+    { Lang::Rust, "mod_item", ScopeReach::SelfAndInside, rustItemCarriesTestAttr },        // `#[cfg(test)] mod`
+    { Lang::Rust, "function_item", ScopeReach::SelfAndInside, rustItemCarriesTestAttr },   // `#[test] fn`
+    { Lang::Python, "class_definition", ScopeReach::SelfAndInside, pyClassIsTest },
+    { Lang::Python, "function_definition", ScopeReach::SelfOnly, pyDefIsModuleTest },
+    { Lang::TypeScript, "call_expression", ScopeReach::SelfAndInside, jsCallIsTestBlock },
+    { Lang::JavaScript, "call_expression", ScopeReach::SelfAndInside, jsCallIsTestBlock },
+    { Lang::CSharp, "", ScopeReach::SelfAndInside, csharpNodeCarriesTestAttr },            // `[Fact]` / `[Test]` / `[TestMethod]`
+    { Lang::Zig, "test_declaration", ScopeReach::SelfAndInside, nullptr },
+} };
 
 // The one entry point: is this def (or an enclosing scope of it) test code by an IN-FILE convention?
-// A language with no modeled convention returns false and keeps path-only classification — a zero
-// here means "no in-file convention found", never "this is production" (filter.h::isTestSymbol ORs
-// the path signal back in). One flat dispatch, one walk per language: the rules have genuinely
-// different SHAPES (Rust reads preceding siblings, Python must answer the enclosing-class question
-// before the name question, JS/TS reads a callee, C# reads child attribute lists, Zig tests are
-// `test_declaration` nodes), so folding them into a single loop bought a nested language test on
-// every ancestor and nothing else.
+// A language with no row returns false and keeps path-only classification — a zero here means "no
+// in-file convention found", never "this is production" (filter.h::isTestSymbol ORs the path signal
+// back in). A language without a row pays no walk.
 inline bool inFileTestScope( TSNode defNode, std::string_view src, Lang lang ) noexcept
 {
-    if( ts_node_is_null( defNode ) )
+    const auto isOfLang = [ lang ]( const TestScopeRow& row ) noexcept { return row.lang == lang; };
+    return std::ranges::any_of( kTestScopes, isOfLang ) && anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept
     {
-        return false;
-    }
-    switch( lang )
-    {
-        case Lang::Rust:       return rustInFileTestScope( defNode, src );
-        case Lang::Python:     return pythonInFileTestScope( defNode, src );
-        case Lang::TypeScript:
-        case Lang::JavaScript: return jsInFileTestScope( defNode, src );
-        case Lang::CSharp:     return csharpInFileTestScope( defNode, src );
-        case Lang::Zig:        return anySelfOrAncestor( defNode, []( TSNode n ) noexcept { return kindIs( ts_node_type( n ), "test_declaration" ); } );
-        default:               return false;
-    }
+        const std::string_view kind( ts_node_type( n ) );   // one strlen per ancestor, then a compare per row
+        return std::ranges::any_of( kTestScopes, [ & ]( const TestScopeRow& row ) noexcept
+        {
+            return isOfLang( row ) && ( row.kind.empty() || row.kind == kind ) && ( row.reach == ScopeReach::SelfAndInside || ts_node_eq( n, defNode ) )
+                && ( row.marks == nullptr || row.marks( n, src ) );
+        } );
+    } );
 }
 
 // ---- a FUNCTION-LOCAL definition: a name bound inside another function's body ----------------------------------
