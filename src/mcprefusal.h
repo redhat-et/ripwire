@@ -996,16 +996,16 @@ inline std::string notFound( const IngestResult& ing, std::string_view noun, std
 
 // The FILE-spelling variant (`cochange`, `situational_awareness`). didYouMean's pool is symbol names, which
 // can only ever suggest nonsense for a path, so the candidate search runs over the indexed file paths —
-// didyoumean.h::nearestIndexedFile, which the CLI FILE-list selectors now call too (H6/F11): this refusal
+// didyoumean.h::nearestIndexedFileShown, which the CLI FILE-list selectors call too (H6/F11): this refusal
 // was the ONE surface that had the suggestion, and a second copy on the CLI side would be a second tuning.
 inline std::string fileNotFound( const IngestResult& ing, std::string_view spelling )
 {
-    const std::string_view best = nearestIndexedFile( ing, spelling );
+    const std::string_view shown = nearestIndexedFileShown( ing, spelling );   // root-relative, like the CLI's clause
 
     std::string msg = "file not found: '" + cappedEcho( spelling ) + "'";
-    if( !best.empty() && best != spelling )
+    if( !shown.empty() )
     {
-        msg += " (did you mean '" + std::string( best ) + "'?)";
+        msg += " (did you mean '" + std::string( shown ) + "'?)";
     }
     msg += " — a path SUFFIX is enough";
     return msg;

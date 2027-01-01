@@ -417,17 +417,25 @@ inline std::string_view nearestIndexedFile( const IngestResult& ing, std::string
     return best;
 }
 
+// The nearest indexed file to a typed path as a hint prints it: root-relative, like every p= (rootRelPath), or "" when nothing
+// is close or the nearest is what was typed. `ing.files` keep the root as it was typed, so a root spelled `fix` or `/abs/fix`
+// printed 'fix/src/core.c' or '/abs/fix/src/core.c', a spelling no answer row uses. Every FILE-selector hint reads this: the
+// CLI clause below and the MCP `cochange` refusal (mcprefusal.h fileNotFound).
+inline std::string_view nearestIndexedFileShown( const IngestResult& ing, std::string_view typed )
+{
+    const std::string_view best = nearestIndexedFile( ing, typed );
+    const auto             file = std::ranges::find_if( ing.files, [ best ]( const std::string& f ) { return f.data() == best.data(); } );
+    const std::string_view shown = file == ing.files.end() ? best : rootRelPath( ing, std::uint32_t( file - ing.files.begin() ) );
+    return best.empty() || best == typed || shown == typed ? std::string_view() : shown;
+}
+
 // " (did you mean 'PATH'? a path SUFFIX is enough)" for a FILE selector that matched nothing, or "" when no
 // indexed path is close. Appended by each FILE-selector verb to its OWN sentence — the sentence differs per
 // verb (each explains what its argument grammar is); the suggestion does not.
 inline std::string nearestIndexedFileClause( const IngestResult& ing, std::string_view typed )
 {
-    const std::string_view best = nearestIndexedFile( ing, typed );
-    if( best.empty() || best == typed )
-    {
-        return {};
-    }
-    return " (did you mean '" + std::string( best ) + "'? a path SUFFIX is enough)";
+    const std::string_view shown = nearestIndexedFileShown( ing, typed );
+    return shown.empty() ? std::string() : " (did you mean '" + std::string( shown ) + "'? a path SUFFIX is enough)";
 }
 
 // The nearest indexed symbol name from a FILTERED pool — the one place the corpus is walked for a near-miss

@@ -13,6 +13,7 @@
 #       deletion of every flag, bare and `=x`; a bare typo of a valued flag names its `--X=` (F6); `--callers target` (F7).
 #   (H) `--help=FLAG` for a flag no row defines prints the rows that name it on their first line, else every row that names
 #       it (H1, with byte bounds); a miss still misses (H2).
+#   (P) the path near miss ("did you mean 'PATH'? a path SUFFIX is enough") prints PATH root-relative (P1).
 #
 # Reuses test/queryfix (functions d1..d4, hot/caller_a/caller_b/rec, struct Gadget — already hand-verified
 # by querycheck.sh) so no new fixture is needed. Near-miss typos below are single/double-character edits
@@ -520,6 +521,26 @@ n="$( grep -cE '^    -' "$TMP/h3.out" )"
 [ "$rc" = 0 ] && [ "$n" = 1 ] && head -1 "$TMP/h3.out" | grep -qE '^    --around=' \
     && ok "(H2) --help=--around prints its own row only ($n entry)" \
     || no "(H2) --help=--around (rc=$rc) printed $n entries"
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo
+echo "=== the path near miss prints the path root-relative, like every p= ==="
+# ═══════════════════════════════════════════════════════════════════════════
+# (P1) `--affected=src/cor.c` on a root spelled `pfix` (relative) and on the same root spelled absolute: the hint names
+# 'src/core.c', never 'pfix/src/core.c' or '/…/pfix/src/core.c'.
+mkdir -p "$TMP/pwd/pfix/src" || exit 2
+printf 'int target( int x ) { return x; }\n' > "$TMP/pwd/pfix/src/core.c"
+( cd "$TMP/pwd/pfix" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm init ) >/dev/null 2>&1
+path_ok=0
+for spelled in pfix "$TMP/pwd/pfix" ./pfix/ ; do
+    err="$( cd "$TMP/pwd" && "$BIN" "$spelled" --affected=src/cor.c --no-cache 2>&1 >/dev/null )"
+    if printf '%s' "$err" | grep -qF "(did you mean 'src/core.c'? a path SUFFIX is enough)"; then
+        path_ok=$(( path_ok + 1 )); ok "(P1) root '$spelled': the hint is root-relative"
+    else
+        no "(P1) root '$spelled': $err"
+    fi
+done
+[ "$path_ok" -ge 3 ] || no "(P1) only $path_ok root spellings gave a root-relative hint"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
