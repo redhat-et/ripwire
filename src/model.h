@@ -1960,7 +1960,8 @@ enum class LocalBindKind : std::uint8_t
                    //     C++ (fix round 2): a using-declaration `using a::C;` (var `C`) and a using-directive `using namespace
                    //     a;` (var "*", importedName `a`), with spanStart/spanEnd = the scope it is declared in (a namespace
                    //     body, a function body (fix round 4: a local class's member result sits inside it), or the whole
-                   //     file: 0 .. 0xFFFFFFFF) — the span marks a C++ row: Java/Kotlin/Rust rows carry none ({0,0}). A
+                   //     file: 0 .. 0xFFFFFFFF). A Rust `use` of a nested block carries that block, and isFromAssignment to
+                   //     tell it from a C++ row; every other Rust row and every Java/Kotlin row carries none ({0,0}). A C++
                    //     class-scope using records nothing. Java (fix round 4): a single-static-import `import static a.B.N;`
                    //     (var `N`: it imports every static member named N, a member TYPE included) and a static-import-on-
                    //     demand (var "*", importedName `a.B`).
@@ -2253,6 +2254,7 @@ struct Binding
                                               //   a function's name as often as a class's, so buildGraph drops it unless a class of
                                               //   that name exists (resolve.h assignmentNamesNoClass). Rides the padding after `kind`.
                                               // kind==ReturnType (Rust): the result is written `Self` (LocalBindKind::ReturnType).
+                                              // kind==TypeImport (Rust): the `use` is written in a nested block, which spanStart/spanEnd hold.
     std::uint8_t  resultIndex = kWholeResult; // kind==CallResult/ReturnType: the result position (see LocalBindKind). Rides the padding.
     std::uint8_t  unwrapDepth = 0;            // kind==CallResult/ReturnType: unwrap operators / layers (see LocalBindKind); C++ Type/ParamType: kDirectDeclaratorBit. Rides the padding.
     std::uint32_t startByte  = 0;         // the record's own position (RawBind::startByte). ONE declaration's

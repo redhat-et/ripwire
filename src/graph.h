@@ -10482,7 +10482,9 @@ inline bool isClassLikeKind( SymKind k ) noexcept { return CallResultTypes::clas
 // var != typeName names (Kotlin `import a.build as make`: "a" and "build"; PHP `use Lib\Real as R`: "Lib" and "Real"), and the byte the
 // import is written at; two rows that give one alias different targets leave
 // an empty member (poisoned: no decision), and so does any other explicit import that binds the alias name (`import d.make`,
-// `import x.make as make`): Kotlin's overload resolution may pick that one, so the rename alone decides nothing.
+// `import x.make as make`): Kotlin's overload resolution may pick that one, so the rename alone decides nothing. `scoped`:
+// "<fileId>#alias" of a rename that binds only where it is written (ModulePath, a Rust `use`): a filter, no answer — which `use`
+// is in force at a call is read per call (CallResultTypes::rustRenamedUseFn).
 struct RenamedImportPins
 {
     struct Target
@@ -10493,7 +10495,8 @@ struct RenamedImportPins
         bool          anyCase = false;   // LangFacts::classNamesAnyCase of the importing file
     };
     HashMap<std::string, Target> byAlias;
-    [[nodiscard]] bool           empty() const noexcept { return byAlias.empty(); }
+    HashSet<std::string>         scoped;
+    [[nodiscard]] bool           empty() const noexcept { return byAlias.empty() && scoped.empty(); }
 };
 
 // The PHP class names the tree declares, for the targets of `pins` only: the path in lower case → each spelling, as (namespace, class).
@@ -10532,6 +10535,23 @@ inline ClassSpellings phpTargetSpellings( const IngestResult& ing, const Renamed
                 of->second.emplace_back( ns->var, s.name );
             }
         }
+    }
+    return out;
+}
+
+// RenamedImportPins::scoped: every rename of a language whose import names a module of the crate layout
+inline HashSet<std::string> scopedRenames( const IngestResult& ing )
+{
+    HashSet<std::string> out;
+    std::string          key;
+    const auto           renames = [ & ]( const Binding& b )
+    {
+        return b.kind == LocalBindKind::TypeImport && !b.var.empty() && b.var != b.typeName && b.fileId < ing.files.size()
+            && langFacts( langOfPath( ing.files[ b.fileId ] ) ).renamedImport == RenamedImport::ModulePath;
+    };
+    for( const Binding& b : ing.bindings | std::views::filter( renames ) )
+    {
+        out.insert( fileNameKey( key, b.fileId, b.var ) );
     }
     return out;
 }
@@ -10594,6 +10614,7 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
         }
     }
     spellTargetsAsDeclared( ing, out );
+    out.scoped = scopedRenames( ing );
     return out;
 }
 
@@ -10635,12 +10656,23 @@ inline bool aliasBoundBeforeImport( const IngestResult& ing, const CallResultTyp
 // import: never an in-tree namesake), when no such definition is left, when two imports of the alias disagree, and when another
 // definition takes the call first (aliasBoundBeforeImport). A local or parameter of the alias in the caller is the caller's to test
 // (the resolve worker reads its local-name tables first); a call written on a receiver (`t.make()`) never comes here (memberCall).
+// #445: a Rust rename is decided by the `use` in force at the call and the module its path names (CallResultTypes::rustRenamedUseFn).
 template <class SameRoot>
 inline bool renamedImportPin( const IngestResult& ing, const RenamedImportPins& pins, const CallResultTypes& types,
                               const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r, const SameRoot& sameRoot,
                               std::vector<NodeId>& out )
 {
     std::string key;
+    if( langFacts( r.lang ).renamedImport == RenamedImport::ModulePath )
+    {
+        const NodeId fn = pins.scoped.contains( fileNameKey( key, r.fileId, r.calleeName ) ) ? types.rustRenamedUseFn( r, byName ) : kNoNode;
+        if( fn == kNoNode || !sameRoot( fn ) )
+        {
+            return false;
+        }
+        out.push_back( fn );
+        return true;
+    }
     const auto  found = pins.byAlias.find( fileNameKey( key, r.fileId, r.calleeName ) );
     if( found == pins.byAlias.end() || found->second.member.empty() || aliasBoundBeforeImport( ing, types, byName, r ) )
     {

@@ -434,7 +434,11 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 498;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 504;          // bump on any grammar/.scm/extraction change
+                                                      // 504 = 2026-12-31, #445 Rust `use .. as` (PLACEHOLDER above main's 498, whose rich file tag is 499; the landing
+                                                      //   renumbers): a Rust file keeps the untyped local and parameter names its `use`s also rename an item to, and
+                                                      //   a `use` of a nested block records that block as its span. A cache written by 498 holds neither, which a warm
+                                                      //   run would serve. No record format moves: kCacheVersion unchanged (66).
                                                       // 498 = 2026-12-31, #552 PHP `use .. as` (PLACEHOLDER above main's 496, whose rich file tag is 497; the landing
                                                       //   renumbers): a PHP file records a TypeImport per aliased class import and a Namespace per `namespace`, and a
                                                       //   static call on a plain class name carries it in memberRoot. A cache written by 496 holds none of the three,

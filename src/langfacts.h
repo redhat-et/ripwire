@@ -109,11 +109,14 @@ enum class DefScopeWalker : std::uint8_t
 /// DeclaredContainer: the import's path names a container the tree declares (a Kotlin `package`, a PHP `namespace`), read from the
 /// TypeImport records. renamedImportCallee: renamedImportPin keeps the definitions of the member that container declares (`import
 /// a.build as make`). renamedImportReceiver: renamedReceiverPin keeps the methods of the class it declares (`use Lib\Real as R`).
+/// ModulePath: the path names a module of the crate layout, and the import binds where it is written (Rust `use crate::real::build
+/// as make;`, #445).
 enum class RenamedImport : std::uint8_t
 {
     None,
     Python,
     DeclaredContainer,
+    ModulePath,
 };
 
 /// Lane arch-honest: can this language's files carry a file→file edge in this build? Resolved: a directive resolves to an indexed
@@ -534,7 +537,7 @@ struct LangFacts
     /// A bare call through a renamed import is pinned to the imported member (RenamedImport; graph.h renamedImportPin, #487).
     RenamedImport renamedImport = RenamedImport::None;
 
-    /// The renamed import names the CALLEE itself (`import a.build as make; make()`), not a receiver's type. Kotlin.
+    /// The renamed import names the CALLEE itself (`import a.build as make; make()`), not a receiver's type. Kotlin, Rust.
     bool renamedImportCallee = false;
 
     /// The renamed import names the class a static call is written on (`use Lib\Real as R; R::build()`; graph.h renamedReceiverPin, #552). PHP.
@@ -1008,7 +1011,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .memberNeverReachesFreeFunction = true, .moduleCallReachesFunctionsOnly = true, .signatureRows = true, .outOfLineMembers = true,
       .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go, .evCounted = true, .legoContract = LegoContract::InterfacesOnly, .subjectDeclKeywords = kGoSubjectKeywords, .parenReceiverSpelling = true, .declTypeSpelling = DeclTypeSpelling::NameThenType, .api = { .mark = ApiMark::CapitalName, .packageDirs = kApiInternalDirs, .packageLine = "package main" } },
     { .lang = Lang::Rust, .defScopeWalker = DefScopeWalker::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
-      .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
+      .renamedImport = RenamedImport::ModulePath, .renamedImportCallee = true, .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
       .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords, .packageWords = kApiRustPackage, .packageDirs = kApiRustBinDirs, .programFiles = kApiRustProgramFiles, .libraryTarget = true }, .decoratorForm = DecoratorForm::HashBracket, .attributesAboveDef = true },
     { .lang = Lang::Swift, .defScopeWalker = DefScopeWalker::SwiftTypes, .implementorTieNeedsSameFile = true, .implementorWrittenPath = true, .localHidesBareCall = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .defChildParams = "parameter", .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },

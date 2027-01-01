@@ -390,7 +390,7 @@ struct CallResultTypes
     static bool isCppScopeRow( const Binding& b ) noexcept
     {
         constexpr LocalBindKind kSpanned[] = { LocalBindKind::TypeImport, LocalBindKind::TypeAlias };   // the kinds a C++ scope span rides on
-        return b.spanEnd != 0 && std::ranges::find( kSpanned, b.kind ) != std::end( kSpanned );
+        return b.spanEnd != 0 && !b.isFromAssignment && std::ranges::find( kSpanned, b.kind ) != std::end( kSpanned );   // isFromAssignment: a Rust `use` of a block
     }
     // fix round 4: a TypeAlias row that binds its spelling with no alias target — a forward declaration, a type declaration
     // the index keeps no class for, an unparsed region (model.h kTypeBind* constants)
@@ -1380,7 +1380,8 @@ struct CallResultTypes
     };
     mutable RustGlobLast rustGlobLast;
     // the `use` rows binding `name` in force at byte `at` of file `f`: those of the innermost level (a fn body, then the
-    // module) that holds one — a `use` binds where it is written (fix round 3), never file-wide
+    // module) that holds one — a `use` binds where it is written (fix round 3), never file-wide, and one written in a nested
+    // block of the body (its row carries the block as its span) binds in that block only
     template <class Fn>
     void forEachRustUseAt( std::uint32_t f, std::uint32_t at, std::string_view name, Fn&& fn ) const
     {
@@ -1389,7 +1390,8 @@ struct CallResultTypes
             bool found = false;
             forEachImport( f, name, [ & ]( const Binding& b )
             {
-                if( b.kind == LocalBindKind::TypeImport && levelAt( f, b.startByte ) == lv )
+                const bool blockHolds = b.spanEnd == 0 || ( b.spanStart <= at && at < b.spanEnd );
+                if( b.kind == LocalBindKind::TypeImport && blockHolds && levelAt( f, b.startByte ) == lv )
                 {
                     found = true;
                     fn( b );
@@ -1555,6 +1557,7 @@ struct CallResultTypes
         std::span<const NodeId>  fns;         // empty: a class-like item; else the Rust free functions of the name asked for (graph.h's candidates)
         std::vector<std::string> seen;        // the "<crate>#<module>#<item>" questions already asked: asked again (a cycle, a diamond), one brings nothing new
         std::uint32_t            reasked = 0; // how often that happened: a step that found nothing below a re-asked question says nothing either way
+        bool                     everyArm = false;   // a name one re-export leads outside the tree and another into it names nothing (a `cfg` picks one)
     };
     // What a module answers for an item name: the ONE in-tree item (kNoNode: outside the tree, ambiguous, an alias), and
     // whether the module has the name at all (`found` false: it declares, re-exports and globs in no such item).
@@ -1624,6 +1627,40 @@ struct CallResultTypes
             const auto [ modPath, item ] = splitLast( b.importedName, "::" );
             RustItemWalk walk{ 0, fns, {}, 0 };
             bound.vote( modPath.empty() ? kNoNode : rustItemOfPath( { r.fileId, b.startByte }, modPath, item, walk ).id );
+        } );
+        return bound.verdict();
+    }
+    // RUST-USE-RENAME (#445): the ONE in-tree free function a bare call `make()` reaches through the renaming `use` in force at the
+    // call (`use crate::real::build as make;`): the item `build` of the module the path names, re-exports followed, never another
+    // module's `build`. kNoNode when no `use` binds the alias there, one of them is no rename, leads outside the tree or names no one
+    // function, two disagree (as do two `cfg`'d re-exports, one of them leading outside), or an item `make` of the file is in scope at the call too: one of a fn body around it (it shadows a
+    // `use` of the module), or one of the level the `use` is written at (two `cfg` arms, only one of which is compiled).
+    NodeId rustRenamedUseFn( const Reference& r, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName ) const
+    {
+        const auto   namesakes     = byName.find( std::string( r.calleeName ) );
+        const auto   itemAliasedAt = [ & ]( const Level& useLevel )
+        {
+            return namesakes != byName.end() && std::ranges::any_of( namesakes->second, [ & ]( NodeId c )
+            {
+                const Symbol& s     = ing.symbols[ c ];
+                const NodeId  outer = s.fileId == r.fileId ? enclosingSymbol( c ) : kNoNode;
+                const bool    inFnBodyAroundCall = outer != kNoNode && ing.symbols[ outer ].kind != SymKind::Other
+                                                   && ing.symbols[ outer ].sigStartByte <= r.startByte && r.startByte < ing.symbols[ outer ].endByte;
+                return s.fileId == r.fileId && ( inFnBodyAroundCall || levelAt( r.fileId, s.sigStartByte ) == useLevel );
+            } );
+        };
+        Ballot bound;
+        forEachRustUseAt( r.fileId, r.startByte, r.calleeName, [ & ]( const Binding& b )
+        {
+            const auto [ modPath, item ] = splitLast( b.importedName, "::" );
+            const auto              named = byName.find( std::string( item ) );
+            rw::SmallVec<NodeId, 2> fns;
+            if( !modPath.empty() && b.var != b.typeName && named != byName.end() && !itemAliasedAt( levelAt( r.fileId, b.startByte ) ) )
+            {
+                std::ranges::copy_if( named->second, std::back_inserter( fns ), [ & ]( NodeId c ) { return ing.symbols[ c ].kind == SymKind::Function && ing.symbols[ c ].lang == r.lang; } );
+            }
+            RustItemWalk walk{ 0, std::span<const NodeId>( fns.begin(), fns.end() ), {}, 0, true };
+            bound.vote( fns.empty() ? kNoNode : rustItemOfPath( { r.fileId, b.startByte }, modPath, item, walk ).id );
         } );
         return bound.verdict();
     }
@@ -1732,8 +1769,9 @@ struct CallResultTypes
         const std::size_t classes = classesNamed( cls, CallResultFamily::Rust, owned, one );
         if( !walk.fns.empty() )
         {
-            const std::size_t fns = static_cast<std::size_t>( std::ranges::count_if( walk.fns, owned ) );
-            return { fns == 1 ? *std::ranges::find_if( walk.fns, owned ) : kNoNode, fns + classes > 0 };
+            const auto        named = [ & ]( NodeId c ) { return std::string_view( ing.symbols[ c ].name ) == cls && owned( c ); };   // a renaming re-export (`pub use deep::assemble as build;`) asks for another name than the walk's
+            const std::size_t fns   = static_cast<std::size_t>( std::ranges::count_if( walk.fns, named ) );
+            return { fns == 1 ? *std::ranges::find_if( walk.fns, named ) : kNoNode, fns + classes > 0 };
         }
         bool aliased = false;
         nameKey.assign( cls );
@@ -1757,8 +1795,9 @@ struct CallResultTypes
         // one binding that spells the name, resolving to `c` (kNoNode: outside the tree, which carries no class)
         void take( NodeId c )
         {
+            const bool oneLeadsOut = bound && ( c == kNoNode ) != ( one == kNoNode );
+            clash = clash || ( c != kNoNode && one != kNoNode && one != c ) || ( oneLeadsOut && walk->everyArm );
             bound = true;
-            clash = clash || ( c != kNoNode && one != kNoNode && one != c );
             one   = one == kNoNode ? c : one;
         }
     };
