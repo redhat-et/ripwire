@@ -2154,12 +2154,12 @@ call edges, bound by name. A class's `extends` base is a base edge, followed thr
 (`typedef base #(int) base_t;`), and `super.m()` binds along that chain, nearest base first (a base outside the tree,
 such as a UVM class, binds nothing). Floors of that walk: classes are keyed without their package, so `extends pa::base`
 also lists a same-named class of another package (`prov="split"`), and a base written as a type parameter binds nothing.
-Complexity counts each `if` / `else if`, case arm, loop, ternary and `&&` / `||`; the `--quality-delta` function length
-bar judges functions and tasks, not modules, interfaces, programs, packages or classes. Stated floors: `import pkg::*;`
-and `` `include `` are not file edges (`no_file_edges="sv"`), a caller set is never exact (`set="floor" why="lang"`), and
-constructors (`new`), extern prototypes, `implements` lists, DPI, macros, parameters, nets, typedefs (beyond that base
-walk) and system tasks are not symbols or edges. A default build leaves these files unindexed
-and says so (`unindexed="sv:N"`, `--skipped` `why="unsupported-ext"`); `ripwire --version` prints
+Complexity counts each `if` / `else if`, non-default case arm, loop, ternary and `&&` / `||`; the `--quality-delta`
+function length bar judges functions and tasks, not modules, interfaces, programs, packages or classes. Stated floors:
+`import pkg::*;` and `` `include `` are not file edges (`no_file_edges="sv"`), a caller set is never exact
+(`set="floor" why="lang"`), and constructors (`new`), extern prototypes, `implements` lists, DPI, macros, parameters,
+nets, typedefs (beyond that base walk) and system tasks are not symbols or edges. A default build leaves these files
+unindexed and says so (`unindexed="sv:N"`, `--skipped` `why="unsupported-ext"`); `ripwire --version` prints
 `grammars+=systemverilog` when the grammar is compiled in.
 
 Want another language? The pipeline is language-agnostic past the parse: a new language is a
