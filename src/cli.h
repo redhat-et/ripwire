@@ -6643,6 +6643,56 @@ inline bool resolveForTaskInput( Config& c )
     return true;
 }
 
+// ── a flag the parser did not take: a valued flag typed bare, else the near miss ─────────────────────
+// The hand-written arms in parseArgs that take `--X=VALUE` (the three tables carry their own prefixes). Listed here only
+// so a BARE `--X` can be read as `--X=`; test/didyoumeancheck.sh (F1) harvests every `startsWith( a, "--X=" )` arm from
+// this file and fails when a bare spelling still says "unknown flag", so an arm missing from this list cannot ship.
+inline constexpr std::string_view kHandWrittenValuePrefixes[] =
+{
+    "--and=", "--color-by=", "--exclude=", "--expand=", "--export=", "--format=", "--grep-in=", "--grep-scope=",
+    "--legend-have=", "--legend-seen=", "--limit=", "--max-file-size=", "--max-memory=", "--mcp-legend=", "--not=",
+    "--offset=", "--order=", "--outline=", "--pack-budget-bytes=", "--rank-by=", "--token-budget=", "--whereis-listing="
+};
+
+// The `--X=` spelling a bare `--X` stands for, "" when `bare` carries a value or names no valued flag. The view returned
+// is the table's own string literal (static storage, NUL-terminated), because Config keeps views into argv.
+inline std::string_view valuedSpellingOf( std::string_view bare ) noexcept
+{
+    const auto spells = [ bare ]( std::string_view prefix ) noexcept
+    { return prefix.size() == bare.size() + 1 && prefix.back() == '=' && prefix.starts_with( bare ); };
+    if( bare.find( '=' ) != std::string_view::npos )
+    {
+        return {};
+    }
+    for( const ViewFlag& vf : kViewFlags )
+    {
+        if( spells( vf.prefix ) ) { return vf.prefix; }
+    }
+    for( const IntFlag& f : kIntFlags )
+    {
+        if( spells( f.prefix ) ) { return f.prefix; }
+    }
+    const auto hand = std::ranges::find_if( kHandWrittenValuePrefixes, spells );
+    return hand == std::ranges::end( kHandWrittenValuePrefixes ) ? std::string_view() : *hand;
+}
+
+// A valued flag typed BARE (`--callers`, no '=') is that flag with an empty value: the argv slot is re-read once as the
+// `--callers=` spelling, so the refusal that spelling already owns answers it ("--callers= is empty — it needs a symbol
+// name, e.g. --callers=parseArgs") instead of "unknown flag". A flag that is legitimately bare as well (`--html`, `--dmm`,
+// `--quality-ack`) never reaches here: its bare arm matched first. False, with argv untouched, when `argv[i]` is no such
+// spelling; true after stepping `i` back so the caller's loop reads the slot again.
+inline bool retryBareValuedFlag( char** argv, int& i ) noexcept
+{
+    const std::string_view valued = valuedSpellingOf( argv[i] );
+    if( valued.empty() )
+    {
+        return false;
+    }
+    argv[i] = const_cast<char*>( valued.data() );
+    --i;
+    return true;
+}
+
 inline Config parseArgs( int argc, char** argv ) noexcept
 {
     Config c;
@@ -7043,7 +7093,7 @@ inline Config parseArgs( int argc, char** argv ) noexcept
                 if( fmt == "cc.json" || fmt == "ccjson" ) { c.exportCcJson = true; c.exportFile = file; }
                 else { rw::emitTo( stderr, "ripwire: --export: unknown format '{}' (supported: cc.json)\n", std::string_view( fmt.data(), fmt.size() ) ); c.ok = false; return c; }
             }
-            else { rw::emitTo( stderr, "ripwire: unknown flag '{}'\n", std::string_view( a.data(), a.size() ) ); c.ok = false; return c; }
+            else if( !retryBareValuedFlag( argv, i ) ) { rw::emitTo( stderr, "ripwire: unknown flag '{}'\n", std::string_view( a.data(), a.size() ) ); c.ok = false; return c; }   // --callers is --callers=
         }
         else
         {

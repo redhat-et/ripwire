@@ -6,6 +6,8 @@
 #       the corpus. Covers --callers/--callees/--around/--expand/--lego/--path/--impact/--mentions/--owners.
 #   (b) --graph-query parse errors append a one-line grammar reminder + worked example ("grammar: ...")
 #       exactly once per error (not once per token consumed during the recursive-descent unwind).
+#   (F) flags: a valued flag typed bare (`--callers`) gets its `--callers=` empty-value refusal, never "unknown flag"
+#       (F1, every valued spelling).
 #
 # Reuses test/queryfix (functions d1..d4, hot/caller_a/caller_b/rec, struct Gadget — already hand-verified
 # by querycheck.sh) so no new fixture is needed. Near-miss typos below are single/double-character edits
@@ -306,6 +308,37 @@ for inv in fahrenheit_to_celsius string_to_int int2str second_per_bytes away_vs_
     check_edit_miss "$CONV" "$inv"
 done
 check_edit_miss "$DUP" foobar 'foo_bar, foo__bar, foo___bar, foo____bar, foo_____bar'
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo
+echo "=== flags: a valued flag typed bare ==="
+# ═══════════════════════════════════════════════════════════════════════════
+# (F1) A valued flag typed BARE (`--callers`, no '=') is that flag with an empty value, so it gets the empty-value refusal
+# its row carries, never "unknown flag". Every `--X=` spelling is harvested twice — from --help=all and from parseArgs'
+# own `startsWith( a, "--X=" )` arms in src/cli.h — so a new hand-written arm missing from kHandWrittenValuePrefixes fails here.
+FLAGDIR="$TMP/flagfix"; mkdir -p "$FLAGDIR/src" || exit 2
+printf 'int parseArgs( int n ) { return n; }\n' > "$FLAGDIR/src/a.c"
+runflag(){ # $1 = out prefix, $2.. = args; stdin closed, 60 s guard (macOS has no timeout)
+    local o="$1"; shift
+    perl -e 'alarm 60; exec @ARGV' "$BIN" "$FLAGDIR" "$@" --no-cache </dev/null >"$o.out" 2>"$o.err"
+}
+runflag "$TMP/f1" --callers; rc=$?
+[ "$rc" = 1 ] && [ ! -s "$TMP/f1.out" ] \
+    && [ "$( cat "$TMP/f1.err" )" = "ripwire: --callers= is empty — it needs a symbol name, e.g. --callers=parseArgs" ] \
+    && ok "(F1) bare --callers is --callers= : the empty-value refusal, exit 1, stdout empty" \
+    || no "(F1) bare --callers (rc=$rc): $( head -c 300 "$TMP/f1.err" )"
+{ "$BIN" --help=all 2>/dev/null | grep -oE -- '--[a-z][a-z0-9-]*=' ; grep -oE 'startsWith\( a, "--[a-z][a-z0-9-]*="' "$ROOT/src/cli.h" | grep -oE -- '--[a-z][a-z0-9-]*='; } \
+    | sort -u > "$TMP/valued.txt"
+seen=0; bad=""
+while IFS= read -r spelling; do
+    bare="${spelling%=}"
+    runflag "$TMP/fb" "$bare"
+    seen=$(( seen + 1 ))
+    grep -qF "unknown flag '$bare'" "$TMP/fb.err" && bad="$bad $bare"
+done < "$TMP/valued.txt"
+[ "$seen" -ge 100 ] && [ -z "$bad" ] \
+    && ok "(F1) $seen valued spellings typed bare: none says 'unknown flag'" \
+    || no "(F1) $seen valued spellings typed bare (need >= 100); 'unknown flag' for:$bad"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
