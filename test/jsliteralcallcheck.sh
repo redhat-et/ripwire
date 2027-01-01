@@ -15,7 +15,7 @@
 #   (B)  a literal that only an unrelated class defines stays hedged, never proven
 #   (G)  KNOWN GAPS, the other two languages #375 names: Python `getattr(s, "on_save")()` and Go `reflect.ValueOf(s).MethodByName("OnSave")`
 #        give no caller. When one of them lands, its arm fails here and moves to (D).
-# RED-FIRST (measured 2027-01-01 on origin/main 20d77f9b1): every (D), (U) and (B) arm, 12 of 21, fails there because the literal
+# RED-FIRST (measured 2027-01-01 on origin/main 20d77f9b1): every (D), (U) and (B) arm, 13 of 23, fails there because the literal
 # spelling reaches nothing; (N) and (G) pass.
 # Every arm counts what it saw: a function that ripwire does not know FAILS, so a fixture the parser stops reading cannot pass.
 set -u
@@ -69,6 +69,17 @@ export function escaped( s: any ) { return s["on\u004coad"]() }
 export function readOnly( s: any ) { return s["onLoad"] }
 export function stored( s: any, f: any ) { s["onLoad"] = f }
 EOF
+cat >"$T/names.ts" <<'EOF'
+export class Names {
+  $(): number { return 1 }
+  $$(): number { return 2 }
+  $1(): number { return 3 }
+  éclair(): number { return 4 }
+}
+export function oddDotted( n: Names ) { return n.$() + n.$$() + n.$1() + n.éclair() }
+export function oddLiteral( n: Names ) { return n["$"]() + n["$$"]() + n["$1"]() + n["éclair"]() }
+export function digitFirst( n: any ) { return n["1st"]() + n["1"]() }
+EOF
 cat >"$T/view.tsx" <<'EOF'
 import { Svc } from "./svc"
 export function viewDotted( s: Svc ) { return <b>{ s.onLoad() }</b> }
@@ -104,13 +115,14 @@ func ( Svc ) OnSave() {}
 func Run( s Svc ) { reflect.ValueOf( s ).MethodByName( "OnSave" ).Call( nil ) }
 EOF
 
-ask(){ "$BIN" "$1" --no-cache "$2" 2>/dev/null | perl -0pe 's/<!--.*?-->//gs'; }
+# no output when the binary fails, which no arm accepts
+ask(){ local raw; raw="$( "$BIN" "$1" --no-cache "$2" 2>/dev/null )" || return 1; printf '%s' "$raw" | perl -0pe 's/<!--.*?-->//gs'; }
 # callees TREE CALLER: sets CALLEES to the callee rows, each `name@path:line` with its via= when hedged, one space between; "?" for an unknown caller
 callees(){
     local out
     out="$( ask "$1" "--callees=$2" )"
     case "$out" in
-        *'<callees '*' of="'"$2"'"'*) CALLEES="$( printf '%s' "$out" | grep -oE '<s [^>]*>' | sed -E 's/.* n="([^"]*)".* p="([^"]*)".*/\1@\2&/; s/<s [^>]*via="([^"]*)".*/~\1/; s/<s [^>]*>//' | sort | paste -sd' ' - )" ;;
+        *'<callees '*' of="'"$2"'"'*) CALLEES="$( printf '%s' "$out" | grep -oE '<s [^>]*>' | sed -E 's/.* n="([^"]*)".* p="([^"]*)".*/\1@\2&/; s/<s [^>]*via="([^"]*)".*/~\1/; s/<s [^>]*>//' | LC_ALL=C sort | paste -sd' ' - )" ;;
         *) CALLEES='?' ;;
     esac
 }
@@ -137,6 +149,7 @@ same "$T" anyDotted    anyLiteral    "$LOAD~name" "(D) a receiver of unknown typ
 same "$T" arityDotted  arityLiteral  "Svc.two@svc.ts:4~name" "(D) three arguments for a method of two (JavaScript drops the third)"
 same "$T" viewDotted   viewLiteral   "$LOAD" "(D) .tsx"
 same "$J" boxDotted    boxLiteral    "Box.open@box.js:2 Box@box.js:1" "(D) .js"
+same "$T" oddDotted    oddLiteral    'Names.$$@names.ts:3 Names.$1@names.ts:4 Names.$@names.ts:2 Names.éclair@names.ts:5' "(D) names that start with a dollar sign or a letter outside ASCII"
 same "$T" otherDotted  otherLiteral  "Other.onlyOther@svc.ts:10~name" "(B) a name only an unrelated class defines is hedged"
 callees "$T" privLiteral
 if [ "$CALLEES" = "Svc.onSave@svc.ts:3" ]; then ok "privLiteral: (D) a private method, and not the other class's onSave"; else no "privLiteral: '$CALLEES', want 'Svc.onSave@svc.ts:3'"; fi
@@ -145,6 +158,7 @@ none computed "(N) a computed key"
 none holed    "(N) a template with a hole"
 none joined   "(N) a key joined with +"
 none notAName "(N) keys that are no identifier"
+none digitFirst "(N) a key that starts with a digit"
 none escaped  "(N) an escape in the key (a floor: the name is not decoded)"
 none readOnly "(N) a read without a call"
 none stored   "(N) a store"
