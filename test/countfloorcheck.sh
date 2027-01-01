@@ -260,6 +260,16 @@ R_ED="$( root_tag "$( run py --safe-delete=BACKEND )" safe-delete )"
 [ "$( attr "$R_ED" uses_floor )" = 1 ] && [ "$( attr "$R_ED" risk )" = uses-exist ] && [ "$( attr "$R_ED" uses )" = 1 ] && [ "$( attr "$R_ED" next )" = "--uses=BACKEND" ] \
     && ok "(E) --safe-delete=BACKEND: uses=\"1\" (the read at pkg/app.py:4; BACKEND's own initialising write is not a use) uses_floor=\"1\" risk=\"uses-exist\" next=\"--uses=BACKEND\" (it reads the index --uses reads since CU-2; the floor stays on a variable)" \
     || no "(E) --safe-delete=BACKEND: $R_ED"
+# PR #1223 review: uses= above counts a READ, so the uses_floor= reading beside it may not say this kind's reads go unseen in
+# this run; what it still misses is a type mention (and reads only in a language whose reads are never indexed), in both dialects
+for dialect in compact full; do
+    L_ED="$( run py --safe-delete=BACKEND --legend=$dialect )"
+    UF_ED="$( comments "$L_ED" | tr '\n' ' ' | grep -oE 'uses_floor=[^;.]*' | head -1 )"
+    if [ "$( attr "$( root_tag "$L_ED" safe-delete )" uses )" -lt 1 ] || [ -z "$UF_ED" ]; then no "(E/$dialect) premise: uses=$( attr "$( root_tag "$L_ED" safe-delete )" uses ), uses_floor reading [$UF_ED]"
+    elif printf '%s' "$UF_ED" | grep -q 'type mentions' && ! { printf '%s' "$UF_ED" | grep -q 'reads' && ! printf '%s' "$UF_ED" | grep -q 'language'; }; then
+        ok "(E/$dialect) beside uses=1 (a read) the uses_floor reading names the type-mention gap, reads only per language: $UF_ED"
+    else no "(E/$dialect) beside uses=1 (a read) the uses_floor reading says reads go unseen: $UF_ED"; fi
+done
 
 # ── F: a declined call ───────────────────────────────────────────────────────────────────────────────────
 echo "=== F: grep <enc> on a method whose one call was declined ==="
