@@ -1273,4 +1273,340 @@ inline std::size_t appendCleanRun( const char* d, std::size_t i, std::size_t n, 
     return i + clean;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//  5. MultiNeedle / forEachMultiMatch — up to eight short needles in ONE pass over a text
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// A caller with k needles for the same text (grep's --and=/--not= terms, the literal patterns one FOR-SCAN-ONCE read serves) used to
+// make k passes, one find per needle. This section makes one: every start of the text is tested against all k needles at once, and
+// every (needle, start) where the needle occurs is reported, in ascending start order and, at one start, in ascending needle order. So
+// the starts reported for needle j are exactly the ones a walk of std::string_view::find( needle j, hit + 1 ) visits, overlaps
+// included. The proof is D4a-D4d in test/verify_strkern.cpp, against that per-needle walk.
+//
+// THE FINGERPRINT (Teddy: Geoff Langdale's Hyperscan literal matcher, as ported in Andrew Gallant's aho-corasick crate). Needle j owns
+// bit j of a byte. For each of the needles' first `prefix` bytes (prefix = min( 3, the shortest needle )) two 16-entry tables say
+// which needles allow a low nibble and which a high nibble there; one vqtbl1q / pshufb per table looks a whole block of text bytes up,
+// and the AND of every table over the prefix leaves, per start, the needles whose first `prefix` bytes could be there. Because each
+// needle has its OWN bit, the nibble split loses nothing: bit j survives at a byte iff its low nibble AND its high nibble are needle j's,
+// i.e. iff the byte IS needle j's byte. A candidate is therefore an exact prefix match, and the verify (the whole needle, compared at
+// that start) rejects only the longer needles whose tails differ. The case-folded mode puts both spellings of a lowered letter in the
+// tables (same low nibble, high nibble 4/5 or 6/7: still exactly those two bytes), so the text is never folded in the hot loop.
+//
+// The scalar twin (always compiled, the oracle, the code a target with neither ISA runs) derives its own table — one 256-entry byte ->
+// needle-bits row for the first byte — and shares only the verify with the vector path; STRKERN_MUTATE corrupts the SIMD tables alone.
+//
+// Preconditions, checked by make(): 1..8 needles, none empty (an empty needle occurs everywhere: no caller has one, and a k = 0 or
+// k > 8 set, or an empty needle, yields an unusable MultiNeedle whose scan reports nothing — `usable()` says which, and the caller keeps
+// its per-needle finds). The needles are VIEWS: their bytes must outlive the MultiNeedle. In the folded mode they are the lowered
+// needles, as ciFindLiteral takes them: an upper-case byte in one never matches, bytes >= 0x80 never fold.
+inline constexpr std::size_t kMultiNeedleMax      = 8;   // one bucket bit per needle in a byte lane
+inline constexpr std::size_t kMultiFingerprintMax = 3;   // table pairs: past three bytes the verify is cheaper than another AND
+
+enum class MultiCase : std::uint8_t
+{
+    Exact,       // byte for byte, as std::string_view::find
+    AsciiFold,   // A-Z folded, as ciFindLiteral: the needles arrive lowered
+};
+
+struct MultiNeedle
+{
+    std::string_view needles[ kMultiNeedleMax ] {};
+    std::uint8_t     count   = 0;                  // needles in use; 0 = unusable (make() refused the set)
+    std::uint8_t     prefix  = 0;                  // fingerprint bytes: min( kMultiFingerprintMax, shortest needle )
+    MultiCase        caseMode = MultiCase::Exact;
+    std::uint8_t     lowNibble[ kMultiFingerprintMax ][ 16 ] {};    // bit j of [i][x]: needle j's byte i may have low nibble x (SIMD)
+    std::uint8_t     highNibble[ kMultiFingerprintMax ][ 16 ] {};   // bit j of [i][x]: needle j's byte i may have high nibble x (SIMD)
+    std::uint8_t     firstByte[ 256 ] {};                           // bit j of [b]: needle j may start with byte b (the scalar twin's)
+
+    [[nodiscard]] bool usable() const noexcept { return count != 0; }
+    [[nodiscard]] std::uint32_t allBits() const noexcept { return ( std::uint32_t( 1 ) << count ) - 1; }
+
+    // Build the tables for `needleCount` needles. Refuses (count stays 0) an empty set, more than kMultiNeedleMax, or an empty needle.
+    [[nodiscard]] static MultiNeedle make( const std::string_view* needleList, std::size_t needleCount, MultiCase mode = MultiCase::Exact ) noexcept
+    {
+        MultiNeedle out;
+        out.caseMode = mode;
+        if( needleCount == 0 || needleCount > kMultiNeedleMax )
+        {
+            return out;
+        }
+        std::size_t shortest = SIZE_MAX;
+        for( std::size_t j = 0; j < needleCount; ++j )
+        {
+            if( needleList[ j ].empty() )
+            {
+                return out;
+            }
+            shortest = std::min( shortest, needleList[ j ].size() );
+        }
+        out.prefix = std::uint8_t( std::min( kMultiFingerprintMax, shortest ) );
+        for( std::size_t j = 0; j < needleCount; ++j )
+        {
+            out.needles[ j ]       = needleList[ j ];
+            const std::uint8_t bit = std::uint8_t( 1u << j );
+            for( std::size_t i = 0; i < out.prefix; ++i )
+            {
+                forEachSpelling( static_cast<unsigned char>( needleList[ j ][ i ] ), mode, [ & ]( unsigned char b ) {
+                    out.lowNibble[ i ][ b & 0x0F ] |= bit;
+                    out.highNibble[ i ][ b >> 4 ] |= bit;
+                } );
+            }
+            forEachSpelling( static_cast<unsigned char>( needleList[ j ][ 0 ] ), mode, [ & ]( unsigned char b ) { out.firstByte[ b ] |= bit; } );
+        }
+#if defined( STRKERN_MUTATE )
+        // MUTATION: the last needle loses its high-nibble-6 row at byte 0 ('`'..'o'), so the vector path misses every occurrence of
+        // a needle that starts with a lower-case a..o. SIMD only: firstByte, the scalar twin's table, is untouched.
+        out.highNibble[ 0 ][ 6 ] &= std::uint8_t( ~( 1u << ( needleCount - 1 ) ) );
+#endif
+        out.count = std::uint8_t( needleCount );
+        return out;
+    }
+
+    // Does the text at `at` (with at least the needle's length left) hold needle j? The one verify both paths share.
+    [[nodiscard]] bool matchesAt( std::size_t j, const char* at ) const noexcept
+    {
+        const std::string_view nd = needles[ j ];
+        if( caseMode == MultiCase::Exact )
+        {
+            // the last byte first: a one-byte test that rejects most prefix-only candidates before the call
+            return at[ nd.size() - 1 ] == nd.back() && std::memcmp( at, nd.data(), nd.size() ) == 0;
+        }
+        return lowerFoldedEquals( at, nd.data(), nd.size() );
+    }
+
+private:
+    // The text bytes a needle byte `b` matches: b itself, and in the folded mode a lowered letter's upper-case twin too. An upper-case
+    // byte in a lowered needle matches nothing in the folded mode (the folded text never holds one), so it has no spelling at all.
+    template<class Fn>
+    static void forEachSpelling( unsigned char b, MultiCase mode, Fn&& fn ) noexcept
+    {
+        if( mode == MultiCase::Exact )
+        {
+            fn( b );
+            return;
+        }
+        if( b >= 'A' && b <= 'Z' )
+        {
+            return;
+        }
+        fn( b );
+        if( b >= 'a' && b <= 'z' )
+        {
+            fn( static_cast<unsigned char>( b - 0x20 ) );
+        }
+    }
+};
+
+// Report the candidates of one start whose bucket byte is `bits`: verify each needle in ascending order, stop when the sink says so.
+// Shared by both paths so the report order cannot drift. Returns false when the sink stopped the scan.
+template<class Sink>
+inline bool multiVerifyStart( const MultiNeedle& mn, std::string_view hay, std::size_t at, std::uint32_t bits, Sink& sink ) noexcept
+{
+    while( bits != 0 )
+    {
+        const std::size_t j = std::size_t( std::countr_zero( bits ) );
+        bits &= bits - 1;
+        if( mn.needles[ j ].size() <= hay.size() - at && mn.matchesAt( j, hay.data() + at ) && !sink( j, at ) )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The scalar twin: the first-byte row narrows the needles at each start, the shared verify decides. `sink( needleIndex, start )` returns
+// false to stop. Returns false when the sink stopped the scan, true when every start was visited.
+template<class Sink>
+inline bool forEachMultiMatch_scalar( const MultiNeedle& mn, const char* p, std::size_t n, Sink&& sink ) noexcept
+{
+    const std::string_view hay( p, n );
+    for( std::size_t at = 0; at < n; ++at )
+    {
+        const std::uint32_t bits = mn.firstByte[ static_cast<unsigned char>( p[ at ] ) ];
+        if( bits != 0 && !multiVerifyStart( mn, hay, at, bits, sink ) )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The vector block: the fingerprint tables, loaded once per scan (a sink that writes memory would otherwise force a reload per block),
+// and `reportBlock`, which looks one block of starts up and verifies its candidates in start order. Tables past the prefix are all zero
+// and never consulted.
+#if defined( __ARM_NEON )
+struct MultiBlockScan
+{
+    static constexpr std::size_t kStarts = 16;   // one uint8x16_t of starts
+    uint8x16_t                   low[ kMultiFingerprintMax ];
+    uint8x16_t                   high[ kMultiFingerprintMax ];
+
+    explicit MultiBlockScan( const MultiNeedle& mn ) noexcept
+    {
+        for( std::size_t i = 0; i < kMultiFingerprintMax; ++i )
+        {
+            low[ i ]  = vld1q_u8( mn.lowNibble[ i ] );
+            high[ i ] = vld1q_u8( mn.highNibble[ i ] );
+        }
+    }
+    // fingerprint byte i over sixteen starts: the needles that allow both nibbles of the text byte there
+    uint8x16_t lookup( std::size_t i, const char* at ) const noexcept
+    {
+        const uint8x16_t v = vld1q_u8( reinterpret_cast<const std::uint8_t*>( at + i ) );
+        return vandq_u8( vqtbl1q_u8( low[ i ], vandq_u8( v, vdupq_n_u8( 0x0F ) ) ), vqtbl1q_u8( high[ i ], vshrq_n_u8( v, 4 ) ) );
+    }
+    // the AND over the first F fingerprint bytes (F a template argument, so the loop unrolls: a runtime count cost ~12 %)
+    template<std::size_t F>
+    uint8x16_t bucket( const char* at ) const noexcept
+    {
+        uint8x16_t out = lookup( 0, at );
+        for( std::size_t i = 1; i < F; ++i )
+        {
+            out = vandq_u8( out, lookup( i, at ) );
+        }
+        return out;
+    }
+    template<std::size_t F, class Sink>
+    bool reportBlock( const MultiNeedle& mn, std::string_view hay, std::size_t k, Sink& sink ) const noexcept
+    {
+        const uint8x16_t b    = bucket<F>( hay.data() + k );
+        std::uint64_t    mask = neonNibbleMask( vtstq_u8( b, b ) );   // one NIBBLE per start: see findByEndBytes
+        if( mask == 0 )
+        {
+            return true;
+        }
+        alignas( 16 ) std::uint8_t lanes[ kStarts ];
+        vst1q_u8( lanes, b );
+        while( mask != 0 )
+        {
+            const std::size_t lane = std::size_t( std::countr_zero( mask ) ) >> 2;
+            if( !multiVerifyStart( mn, hay, k + lane, lanes[ lane ], sink ) )
+            {
+                return false;
+            }
+            mask &= ~( 0xFull << ( lane * 4 ) );   // the candidate's whole nibble
+        }
+        return true;
+    }
+};
+#elif defined( __AVX2__ )
+struct MultiBlockScan
+{
+    static constexpr std::size_t kStarts = 32;   // one __m256i of starts
+    __m256i                      low[ kMultiFingerprintMax ];
+    __m256i                      high[ kMultiFingerprintMax ];
+
+    // pshufb looks up within each 128-bit lane, so each 16-entry table is broadcast to both
+    explicit MultiBlockScan( const MultiNeedle& mn ) noexcept
+    {
+        for( std::size_t i = 0; i < kMultiFingerprintMax; ++i )
+        {
+            low[ i ]  = _mm256_broadcastsi128_si256( _mm_loadu_si128( reinterpret_cast<const __m128i*>( mn.lowNibble[ i ] ) ) );
+            high[ i ] = _mm256_broadcastsi128_si256( _mm_loadu_si128( reinterpret_cast<const __m128i*>( mn.highNibble[ i ] ) ) );
+        }
+    }
+    // fingerprint byte i over thirty-two starts: the needles that allow both nibbles of the text byte there
+    __m256i lookup( std::size_t i, const char* at ) const noexcept
+    {
+        const __m256i v   = _mm256_loadu_si256( reinterpret_cast<const __m256i*>( at + i ) );
+        const __m256i nib = _mm256_set1_epi8( 0x0F );
+        return _mm256_and_si256( _mm256_shuffle_epi8( low[ i ], _mm256_and_si256( v, nib ) ),
+                                 _mm256_shuffle_epi8( high[ i ], _mm256_and_si256( _mm256_srli_epi16( v, 4 ), nib ) ) );
+    }
+    // the AND over the first F fingerprint bytes (F a template argument, so the loop unrolls)
+    template<std::size_t F>
+    __m256i bucket( const char* at ) const noexcept
+    {
+        __m256i out = lookup( 0, at );
+        for( std::size_t i = 1; i < F; ++i )
+        {
+            out = _mm256_and_si256( out, lookup( i, at ) );
+        }
+        return out;
+    }
+    template<std::size_t F, class Sink>
+    bool reportBlock( const MultiNeedle& mn, std::string_view hay, std::size_t k, Sink& sink ) const noexcept
+    {
+        const __m256i b    = bucket<F>( hay.data() + k );
+        std::uint32_t mask = ~std::uint32_t( _mm256_movemask_epi8( _mm256_cmpeq_epi8( b, _mm256_setzero_si256() ) ) );
+        if( mask == 0 )
+        {
+            return true;
+        }
+        alignas( 32 ) std::uint8_t lanes[ kStarts ];
+        _mm256_store_si256( reinterpret_cast<__m256i*>( lanes ), b );
+        for( ; mask != 0; mask &= mask - 1 )
+        {
+            const std::size_t lane = std::size_t( std::countr_zero( mask ) );
+            if( !multiVerifyStart( mn, hay, k + lane, lanes[ lane ], sink ) )
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+#endif
+
+#if defined( __ARM_NEON ) || defined( __AVX2__ )
+// The block loop for an F-byte fingerprint: every whole block of starts whose fingerprint bytes are in range, `k` left at the first start
+// it did not take. Returns false when the sink stopped the scan.
+template<std::size_t F, class Sink>
+inline bool multiScanBlocks( const MultiNeedle& mn, std::string_view hay, std::size_t& k, Sink& sink ) noexcept
+{
+    const MultiBlockScan scan( mn );
+    for( ; k + MultiBlockScan::kStarts + F - 1 <= hay.size(); k += MultiBlockScan::kStarts )
+    {
+        if( !scan.reportBlock<F>( mn, hay, k, sink ) )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
+// Every (needle, start) where the needle occurs in p[0..n), in ascending start order, ascending needle order at one start; `sink(
+// needleIndex, start )` returns false to stop. Returns false when the sink stopped the scan. An unusable MultiNeedle reports nothing.
+template<class Sink>
+inline bool forEachMultiMatch( const MultiNeedle& mn, const char* p, std::size_t n, Sink&& sink ) noexcept
+{
+    if( !mn.usable() )
+    {
+        return true;
+    }
+    std::size_t k = 0;
+#if defined( __ARM_NEON ) || defined( __AVX2__ )
+    const bool finished = mn.prefix == 1 ? multiScanBlocks<1>( mn, std::string_view( p, n ), k, sink )
+                        : mn.prefix == 2 ? multiScanBlocks<2>( mn, std::string_view( p, n ), k, sink )
+                                         : multiScanBlocks<3>( mn, std::string_view( p, n ), k, sink );
+    if( !finished )
+    {
+        return false;
+    }
+#endif
+    // the starts the block loop could not take: the scalar twin over the rest of the text, offsets shifted back to the caller's
+    return forEachMultiMatch_scalar( mn, p + k, n - k, [ &sink, k ]( std::size_t j, std::size_t at ) { return sink( j, k + at ); } );
+}
+
+// The path-dispatching entry, for the property test: the compiled vector path, or the scalar twin every target compiles.
+template<class Sink>
+inline bool forEachMultiMatchOn( KernelPath path, const MultiNeedle& mn, std::string_view hay, Sink&& sink ) noexcept
+{
+    return path == KernelPath::Scalar ? forEachMultiMatch_scalar( mn, hay.data(), hay.size(), sink ) : forEachMultiMatch( mn, hay.data(), hay.size(), sink );
+}
+
+// Which needles occur in `hay` at all: bit j set iff needle j occurs (the first hit per needle is all a boolean filter needs). The scan
+// stops as soon as every needle has been seen. An unusable MultiNeedle returns 0.
+[[nodiscard]] inline std::uint32_t multiNeedlePresent( const MultiNeedle& mn, std::string_view hay, KernelPath path = KernelPath::Vector ) noexcept
+{
+    std::uint32_t seen = 0;
+    const std::uint32_t all  = mn.usable() ? mn.allBits() : 0;
+    forEachMultiMatchOn( path, mn, hay, [ & ]( std::size_t j, std::size_t ) {
+        seen |= std::uint32_t( 1 ) << j;
+        return seen != all;
+    } );
+    return seen;
+}
+
 }   // namespace rw::strkern

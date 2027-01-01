@@ -1273,6 +1273,8 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxBlockBytes` | `32` | — | — |
+| `kMultiFingerprintMax` | `3` | — | table pairs: past three bytes the verify is cheaper than another AND |
+| `kMultiNeedleMax` | `8` | — | one bucket bit per needle in a byte lane |
 
 ### `src/infra/tsparent.h`
 
