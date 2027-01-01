@@ -22,7 +22,9 @@
 #           a foreign outer segment over an in-tree inner one (Q1), the same stored in a called table, no slot caller (Q2), a
 #           namespace variable never binds a same-tail function of another namespace (Q3), a std chain through a namespace alias
 #           (Q4), a block-local namespace alias ends with its block (Q5: one row each for alpha::tick and Pn::tick). Positive:
-#           a qualifier relative to the enclosing namespace (P14) and through a using-directive (P15).
+#           a qualifier relative to the enclosing namespace (P14) and through a using-directive (P15). A namespace-body alias is in
+#           force where a using-directive names its namespace (P16: vLLM's `namespace ar = vllm::mnnvl;` in vllm::beam, used
+#           after `using namespace vllm::beam;`), and not at a global site that no directive reaches (Q6: the real namespace Pq).
 #   S arm   a std-rooted value without `&` records no row even when the tree defines that name in namespace std (S1).
 #
 # Usage:  test/tmplvaluecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/tmplvaluecheck.sh
@@ -132,6 +134,15 @@ namespace chq = std::chrono;
 void wireQ() { regI(extlib::detail::onEvent); takeB(config::verbose); regL(chq::now); regC(std::clampv); }
 void f1() { namespace Pn = alpha; regV(Pn::tick); }
 void f2() { regV(Pn::tick); }'
+mk nsb.cpp 'namespace nb { namespace impl { void nbKern(float* p) { p[0] = 1; } } }
+namespace nb { namespace front { namespace ar = nb::impl; } }
+namespace alpha2 { void tock() {} }
+namespace Pq { void tock() {} }
+namespace nc { namespace Pq = alpha2; }
+void regF(void (*)(float*));
+void regT(void (*)());
+void nbUse() { using namespace nb::front; regF(ar::nbKern); }
+void pqUse() { regT(Pq::tock); }'
 mk t2.cpp 'struct Cfg2 { int g; };
 template <int W> void cppTmplA(float* p) { p[0] = W; }
 void launchAllCpp(Cfg2* c, float* p)
@@ -196,6 +207,7 @@ positive P12 cppTmplA      ".cpp &tmpl<4> argument"
 positive P13 nestKern      "file-scope alias of a C++17 nested namespace, dn::kern<1>"
 positive P14 relKern       "inner::kern written inside namespace outer (relative qualifier)"
 positive P15 dirKern       "inner::kern after using namespace outer;"
+positive P16 nbKern        "ar::kern, ar a namespace-body alias reached by using namespace nb::front;"
 echo "-- N: no value use"
 negative N1  nsKernX       "zz:: names no namespace of the tree"           'zz::nsKernX<4>'
 negative N2  nsKernY       "wrong:: is not the function's namespace"      'wrong::nsKernY<1>'
@@ -219,6 +231,8 @@ vrcount  Q3  verbose          "config::verbose (a variable) is not logx::config:
 vrcount  Q4  now              "chq::now through namespace chq = std::chrono"     'regL(chq::now)' 0
 vrcount  Q5a alpha::tick      "f1's block-local Pn = alpha names alpha::tick once" 'regV(Pn::tick)' 1
 vrcount  Q5b Pn::tick         "f2's Pn::tick is namespace Pn's, the alias ended with f1" 'regV(Pn::tick)' 1
+vrcount  Q6a alpha2::tock    "nc's alias Pq = alpha2 is not in force at a global site" 'regT(Pq::tock)' 0
+vrcount  Q6b Pq::tock        "the global site's Pq::tock is namespace Pq's"     'regT(Pq::tock)' 1
 echo "-- S: a std-rooted value without &"
 vrcount  S1  clampv           "std::clampv without & records nothing"            'regC(std::clampv)' 0
 
