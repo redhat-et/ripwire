@@ -2131,8 +2131,8 @@ static_assert( kForExemplarFamilyLegend.find( "--", 4 ) == kForExemplarFamilyLeg
 // TOUCH-SYM: the innermost indexed definition holding each touch row's line (kNoNode: none does), by byte-span containment as
 // @FILE:LINE resolves a line (graph.h resolveAtSeed): a definition holds the line when its [sigStartByte, endByte) meets the line's
 // text, the innermost is the latest start, then the shorter span, then the one declared ON the line. Two DISJOINT definitions sharing
-// the line, or two with the same span neither or both declared on it (a Go `const (` group stores the group's span on every
-// constant), are no claim: kNoNode, never a pick. A file's module-scope pseudo-definition holds every line and names none.
+// the line, or two with the same span neither or both declared on it (both names of a Go `var a, b = 1, 2`), are
+// no claim: kNoNode, never a pick. A file's module-scope pseudo-definition holds every line and names none.
 // HOISTING: one pass over the symbols for all the rows (at most kExemplarTouchRows), never one pass per row.
 namespace exemplar_detail
 {

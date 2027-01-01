@@ -1345,8 +1345,7 @@ private:
         std::size_t open = 0, close = 0;               // the bytes between the braces
         std::size_t paramsOpen = 0, paramsClose = 0;   // the inside of `[TypeParams]`, empty when none
     };
-    // `t`'s `Name [TypeParams] interface {` … `}` inside its span (a grouped `type ( … )` declaration spans every spec);
-    // open == close when not found
+    // `t`'s `Name [TypeParams] interface {` … `}` inside its span; open == close when not found
     static InterfaceBody interfaceBody( std::string_view text, const Symbol& t )
     {
         const std::size_t last = std::min<std::size_t>( t.endByte, text.size() );

@@ -49,9 +49,9 @@
 #   (e6) TOUCH-SYM: a <touch> row names the innermost indexed definition holding its line, n= as the other rows spell it: a Go
 #        function body (defaults.go:4 n="defaultPlugins"), a Rust match arm (pure.rs:3 n="is_pure"), a TS method in a class
 #        (registry.ts:3 n="DialectRegistry.all", the method and not its class); a line no definition holds (an `export *` line, an
-#        import line) prints no n=; a Go `const (` group stores the group's span on every constant, so a line inside it names the
-#        constant declared on it (kinds.go:5 n="Second") or nothing, never the group's first or last constant; a continuation
-#        line inside the group, where no constant is declared, prints no n= (kinds2.go:6: the span tie stands); own fixture gok
+#        import line) prints no n=; a line inside a Go `const (` group names the constant it belongs to, never the group's
+#        first or last one: the line that declares it (kinds.go:5 n="Second") and a continuation line of its value (kinds2.go:6
+#        n="Two"); own fixture gok
 #   (s1) --json carries no block; (s2) a token budget holds it (held="budget", no rows); (x1) MCP `for`: the same element bytes
 #   (a1) the block's own legend defines every attribute it prints; the answer is well-formed XML; the block closes right before </ctx>
 
@@ -505,9 +505,8 @@ touch_n e6 "$TMP/e_ts.xml" src/registry.ts:3 DialectRegistry.all
 touch_n e6 "$TMP/e_ts.xml" src/index.ts:2 ""
 touch_n e6 "$TMP/e_py.xml" app/handlers/__init__.py:1 ""
 run gok "--for=add a new in-tree plugin" >"$TMP/e_gok.xml"
-if touchrows "$TMP/e_gok.xml" | grep -q '<touch p="kinds/kinds.go:5"\( n="Second"\)\? share='; then ok "(e6) kinds.go:5 inside a const group: n=\"Second\" or none, never First/Third"
-else no "(e6) kinds.go:5 const group: $( touchrows "$TMP/e_gok.xml" | grep -o '<touch p="kinds/kinds.go[^>]*>' || touchrows "$TMP/e_gok.xml" | head -c 400 )"; fi
-touch_n e6 "$TMP/e_gok.xml" kinds/kinds2.go:6 ""
+touch_n e6 "$TMP/e_gok.xml" kinds/kinds.go:5 Second
+touch_n e6 "$TMP/e_gok.xml" kinds/kinds2.go:6 Two
 cp "$TMP/e_go.xml" "$TMP/e_goa.xml"
 
 # t1 / t2: wordings
