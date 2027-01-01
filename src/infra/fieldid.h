@@ -63,12 +63,13 @@ namespace rw
 
 // The field names the tree actually asks for, harvested from the call sites this header replaced.
 // ORDER IS THE CONTRACT: kNodeFieldNames below is indexed by this enum, and the static_assert under it
-// is what keeps a name added in one place and not the other from compiling. Alphabetical so a new field
-// has one obvious home — the enum carries no meaning beyond being an index.
+// is what keeps a name added in one place and not the other from compiling. The first block is alphabetical; a NEW field
+// goes at the END, before Count: tanglelang.h's armField is a NodeField, so kTangleLangRowsHash (pinned in ingest_cache.h
+// beside kParserVer) folds these ordinals, and an insert mid-list renumbers every field after it and moves that pin.
 enum class NodeField : std::uint8_t
 {
     Alias, Alternative, Argument, Arguments, Attribute,
-    Body, Captures, Collection, Condition, Consequence, Constructor,
+    Body, Captures, Condition, Consequence, Constructor,
     Declaration, Declarator, DefaultValue, Definition, Directive,
     Expression, Field, Function, Initializer, Key, Left,
     Method, ModuleName, Name, Namespace, Object, Operand, Operator,
@@ -78,6 +79,7 @@ enum class NodeField : std::uint8_t
     Value,
     Op,
     Result, ReturnType, TypeParameters,
+    Collection,
     Count
 };
 
@@ -97,7 +99,7 @@ struct NodeFieldName
 inline constexpr std::array<NodeFieldName, kNodeFieldCount> kNodeFieldNames = { {
     { NodeField::Alias, "alias", 5 },                 { NodeField::Alternative, "alternative", 11 },    { NodeField::Argument, "argument", 8 },
     { NodeField::Arguments, "arguments", 9 },         { NodeField::Attribute, "attribute", 9 },         { NodeField::Body, "body", 4 },
-    { NodeField::Captures, "captures", 8 },           { NodeField::Collection, "collection", 10 },      { NodeField::Condition, "condition", 9 },         { NodeField::Consequence, "consequence", 11 },
+    { NodeField::Captures, "captures", 8 },           { NodeField::Condition, "condition", 9 },         { NodeField::Consequence, "consequence", 11 },
     { NodeField::Constructor, "constructor", 11 },    { NodeField::Declaration, "declaration", 11 },    { NodeField::Declarator, "declarator", 10 },
     { NodeField::DefaultValue, "default_value", 13 }, { NodeField::Definition, "definition", 10 },      { NodeField::Directive, "directive", 9 },
     { NodeField::Expression, "expression", 10 },      { NodeField::Field, "field", 5 },                 { NodeField::Function, "function", 8 },           { NodeField::Initializer, "initializer", 11 },
@@ -111,6 +113,7 @@ inline constexpr std::array<NodeFieldName, kNodeFieldCount> kNodeFieldNames = { 
     { NodeField::Type, "type", 4 },                   { NodeField::Update, "update", 6 },               { NodeField::Value, "value", 5 },
     { NodeField::Op, "op", 2 },
     { NodeField::Result, "result", 6 },               { NodeField::ReturnType, "return_type", 11 },     { NodeField::TypeParameters, "type_parameters", 15 },
+    { NodeField::Collection, "collection", 10 },
 } };
 
 // ORDER, COUNT AND LENGTH, checked at compile time. The old assert compared kNodeFieldNames.size() with the extent the
