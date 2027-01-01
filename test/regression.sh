@@ -404,6 +404,7 @@ for _g in \
     ccheck \
     ccjsoncheck \
     ceilingverdictcheck \
+    censusfuzzcheck \
     chacheck \
     chaconecheck \
     chainguardcheck \

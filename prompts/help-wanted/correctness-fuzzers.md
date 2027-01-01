@@ -128,6 +128,9 @@ should come back, and it is the shape to copy. Before you call it done, run
   - The header gauges (`declined=`, `external=`, `unresolved=`) equal the census buckets
     `test/declinecheck.sh` re-derives them from.
 - **Prerequisite satisfied.** #136 landed the dispositions this oracle reads.
+- **Landed (#1138).** `test/censusfuzzcheck.sh` replays a committed table of generated trees whose call sites the
+  writer counted (`test/censusfuzz.py`; its `sweep` command tries new seeds). Not covered: two-root runs, and trees whose
+  files include or import each other's real paths.
 
 ---
 
