@@ -3358,8 +3358,13 @@ private:
         }
         if( kindIs( t, "namespace_alias_definition" ) )
         {
-            const bool inBlock = !m_anc.empty() && kindIs( m_anc.back().kind, "compound_statement" );   // m_anc.back() is the parent
-            m_nsAliases.note( n, m_src, inBlock ? &m_anc.back().node : nullptr,
+            std::size_t up = m_anc.size();   // m_anc.back() is the parent; CR-1224: an `#if` / `#ifdef` / `#else` wrapper is no scope
+            while( up > 0 && std::string_view( m_anc[ up - 1 ].kind ).starts_with( "preproc_" ) )
+            {
+                --up;
+            }
+            const bool inBlock = up > 0 && kindIs( m_anc[ up - 1 ].kind, "compound_statement" );
+            m_nsAliases.note( n, m_src, inBlock ? &m_anc[ up - 1 ].node : nullptr,
                                 inBlock ? std::string() : vrEnclosingScopePath( m_anc, m_anc.size(), m_src ) );
             return;
         }
