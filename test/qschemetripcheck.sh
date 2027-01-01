@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2027-01-01, fix/sv-super-and-decisions (#1225 CodeRabbit round; rebased on main 9d58de0dc above #1224 on train/gpuhw-0102): RE-PINNED with UPDATE_GOLDEN=1.
+#   Watched text: computeSnapshot fills Snapshot::locBarExempt (built by locBarExemptKeys), which is never serialized, so no
+#   persisted field changes meaning: kQSnapCacheScheme unchanged. kParserVer and kIngestParserVerMirror stay at #1224's 500 and
+#   kCacheVersion 66 (the branch bumps only the SV-only kSvExtractionRev to 2). Hash 951d1710ae…9b9c3d1502.
 # 2027-01-01, lane gpu-hw CU-1 (fix/cuda-template-id-uses, C++/CUDA template-id / qualified / template-argument values; rebased on main
 #   9d58de0dc): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 498 -> 500 (PLACEHOLDER above main's 498
 #   and its rich 499; rich 501; the landing renumbers) with their history comments. kCacheVersion 66 and kQSnapCacheScheme unchanged.
