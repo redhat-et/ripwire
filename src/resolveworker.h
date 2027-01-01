@@ -487,6 +487,33 @@ struct ResolveWorker : ResolveRefs
     // MULTI-ROOT (sameWorkspaceRoot above): is a candidate in the same workspace root as the reference?
     bool sameRoot( NodeId candSym, std::uint32_t refFileId ) const noexcept { return sameWorkspaceRoot( ing, multiRoot, candSym, refFileId ); }
 
+    // Swift (LangFacts::localHidesBareCall): does a parameter, closure parameter or local spelled like bare call `r` hide it — visible
+    // at the call in the caller or a function enclosing it (FE-B's spanned evidence), with no function of that name `namesakes` declares
+    // in a nearer scope (`func outer(send:) { func inner() { func send() {}; send() } }` calls the local function: candidates decide)
+    bool swiftLocalHidesCall( const Reference& r, const rw::SmallVec<NodeId, 2>* namesakes ) const
+    {
+        std::array<NodeId, 8> nearer{};   // the scopes the walk passed before the one that binds the name (walkScopes visits at most 8)
+        std::size_t           passed = 0;
+        const NodeId binder = recvEv.walkScopes( r.fromSymbol, [ & ]( NodeId scope )
+        {
+            if( recvEv.seenLocal( scope, r.calleeName, r.startByte ).has_value() )
+            {
+                return true;
+            }
+            nearer[ passed++ ] = scope;
+            return false;
+        } );
+        if( binder == kNoNode || passed == 0 || namesakes == nullptr )
+        {
+            return binder != kNoNode;
+        }
+        const std::span<const NodeId> scopes( nearer.data(), passed );
+        return std::ranges::none_of( *namesakes, [ & ]( NodeId c )
+        {
+            return ing.symbols[ c ].fileId == r.fileId && std::ranges::find( scopes, recvEv.enclosingFn( c ) ) != scopes.end();
+        } );
+    }
+
     // Issue #74: the same Narrower over Java's containment-derived `Class::method` map (ResolveRefs::javaTypeMembers), so a
     // proven `Type::method` receiver resolves through the ONE type-side probe (methodOnTypeOrBases) instead of a second
     // copy of its base walk.
@@ -766,6 +793,14 @@ struct ResolveWorker : ResolveRefs
     auto ownerIsClass( NodeId c ) -> std::string_view
     {
         return ownerClassBit[ c ] != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
+    }
+    // A Swift definition with a scope that is no type is an EXTENSION member (DefScopeWalker::SwiftTypes scopes no other member,
+    // audit S1): a member of its type even where the tree defines no class of that name (`extension Array { func m() }`).
+    auto swiftExtensionMember( NodeId c ) const noexcept -> bool
+    {
+        const Symbol& s = ing.symbols[ c ];
+        return !s.scope.empty() && langFacts( s.lang ).defScopeWalker == DefScopeWalker::SwiftTypes
+            && ( s.kind == SymKind::Function || s.kind == SymKind::Method || s.kind == SymKind::Var );
     }
     // LADDER-GROUPS: Narrower::scopeNamesClass's answer for a symbol's written scope (a string assign and a string-keyed probe
     // per ask), kept per symbol in this worker's own byte and read on the first ask: the class table it reads is final before
@@ -1166,6 +1201,13 @@ struct ResolveWorker : ResolveRefs
         {
             const std::string_view owner = ownerIsClass( c );
             ladderCaller( f );
+            if( owner.empty() && swiftExtensionMember( c ) )
+            {
+                // every Swift extension member lands here (a Swift member never has an owner class, whether or not the tree defines
+                // its type: `extension UIView { func m() }`, `extension Cap { … }`): it is no free function, so a bare call reaches it
+                // only from its type's cone — that type's own members and extensions, or a subclass's (audit S1)
+                return recvEv.inCone( f.callerCls, ing.symbols[ c ].scope );
+            }
             if( owner.empty() )
             {
                 // a free / top-level function (CPP-BASE-BY-NAME: unless a member hides it — then only a member of a class the owner table could not name)
@@ -2177,6 +2219,26 @@ struct ResolveWorker : ResolveRefs
                 disposition = CallDisposition::Unresolved;
                 continue;
             }
+            // Swift: a bare call by a name a parameter, closure parameter or local declares at this byte calls that value (FE-B's spanned
+            // local evidence), never a same-spelled definition: no edge — unresolved= when a definition carries the spelling, as for the
+            // written binding above, else undefined as before
+            if( !scipPinned && langFacts( r.lang ).localHidesBareCall && r.role == RefRole::Call && r.recv == RecvKind::None && r.qualifier.empty()
+                && !r.memberCall && swiftLocalHidesCall( r, namesakeIds ) )
+            {
+                if( it == byName.end() )
+                {
+                    disposition = CallDisposition::Undefined;
+                    continue;
+                }
+                if( multiRoot && std::ranges::none_of( it->second, [ & ]( NodeId c ) { return sameRoot( c, r.fileId ); } ) )
+                {
+                    disposition = CallDisposition::OtherRoot;   // only another root defines the name: a solo run of this root counts no unresolved=
+                    continue;
+                }
+                ++out.unresolvedOut[ r.fromSymbol ];
+                disposition = CallDisposition::Unresolved;
+                continue;
+            }
             // …and a MEMBER call through a written root is not receiver-typed by its spelling (jsMemberRootWritten): it goes on to the by-name ladder
             const JsWrittenRoot writtenRoot = !scipPinned && !jsImports.rebinds.empty() && langFacts( r.lang ).writtenBindingUndecided
                                                   ? jsMemberRootWritten( jsImports, r ) : JsWrittenRoot::None;
@@ -3113,7 +3175,7 @@ struct ResolveWorker : ResolveRefs
                     const auto unreachable = [ & ]( NodeId c )
                     {
                         const SymKind k = ing.symbols[ c ].kind;
-                        return ownerIsClass( c ).empty()
+                        return ownerIsClass( c ).empty() && !swiftExtensionMember( c )
                             && ( k == SymKind::Function || ( goTypes && namespaceCompatible( RefRole::Type, k ) ) );
                     };
                     std::erase_if( cand, unreachable );
@@ -3436,7 +3498,11 @@ struct ResolveWorker : ResolveRefs
             // Issue #74: a proven `Type::method` receiver is excluded on the same ground — the type receiver
             // names the target outright, so the caller's own scope is anti-evidence. Two same-named classes both
             // declaring the member is a genuine split (the shape Rule 2c also keeps whole), not a locality race.
+            // A Swift extension member's scope names its type while a member of that type's body keeps none (its owner is its container),
+            // so the shared-scope credit would rank an extension overload above the body member `self.run(a:)` means: such a caller, the
+            // only Swift caller with a scope, keeps the tie as before it had one (audit S1).
             if( !scipPinned && !bindingPinned && !overloadSetPinned && r.lang != Lang::Elixir && tier.size() > 1 && !ing.symbols[ r.fromSymbol ].scope.empty()
+             && !swiftExtensionMember( r.fromSymbol )
              && r.recv != RecvKind::FieldOfThis && r.recv != RecvKind::FieldOfVar && r.recv != RecvKind::SuperObj && !identityClaim
              && !methodSetAll   // GO-DISPATCH: every implementor runs for some receiver, the caller's neighbour no likelier than another
              && !isJsTsLitRecv( r.recv ) && r.recv != RecvKind::JavaTypeCandidate && !nameOnly   // FE-B: a name-only call keeps every candidate
