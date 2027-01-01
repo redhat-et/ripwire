@@ -8,8 +8,10 @@
 # LangFacts says so (locBarCallablesOnly) and quality.h locBarJudges skips those rows; a function or task is still judged.
 #
 #   (P) premise   --quality-delta answers on the two-commit tree and the head side holds every grown symbol (--defs).
-#   (N) container no verbosity row for the grown module, interface, program, package, class, or the module holding the task.
-#   (T) task      the grown task still gates (verbosity, gating="1", exit 2): the bar is not off for the language.
+#   (N) container no verbosity row for the grown module, interface, program, package, class, the module holding the task, or
+#                 the class holding the method.
+#   (T) callable  the grown task and the grown class method still gate (verbosity, gating="1", exit 2): the bar is not off for
+#                 the language, and a method is judged whatever holds it.
 #   (C) control   the same growth in a C++ struct still gates: no other language moved (that wider question stays open).
 # Red on a build before the fix: (N). Mutant killed: every SystemVerilog symbol exempt (T).
 #
@@ -53,25 +55,29 @@ write(){   # write N: every construct holds N item lines
     { echo "package big_pkg;"; lines "$1" "  localparam int P%d = %d;"; echo "endpackage"; } >"$D/pkg.sv"
     { echo "class big_cls;"; lines "$1" "  int f%d = %d;"; echo "endclass"; } >"$D/cls.sv"
     { echo "module host;"; echo "  task automatic big_task(inout int n);"; lines "$1" "    n = n + %d; // %d"; echo "  endtask"; echo "endmodule"; } >"$D/task.sv"
+    { echo "class mcls;"; echo "  function void big_meth(inout int n);"; lines "$1" "    n = n + %d; // %d"; echo "  endfunction"; echo "endclass"; } >"$D/meth.sv"
     { echo "struct BigS {"; lines "$1" "  int f%d = %d;"; echo "};"; } >"$D/s.cpp"
 }
 write 50; "${G[@]}" add -A; "${G[@]}" commit -q -m base
 write 80; "${G[@]}" add -A; "${G[@]}" commit -q -m head
 
 "$BIN" "$D" --no-cache --quality-delta=HEAD~1..HEAD --legend=compact >"$TMP/qd.xml" 2>"$TMP/qd.err"; qrc=$?
-"$BIN" "$D" --no-cache --defs=big_mod,big_if,big_prog,big_pkg,big_cls,host,big_task,BigS >"$TMP/defs.xml" 2>/dev/null
+"$BIN" "$D" --no-cache --defs=big_mod,big_if,big_prog,big_pkg,big_cls,host,big_task,mcls,big_meth,BigS >"$TMP/defs.xml" 2>/dev/null
 defs="$( grep -o '<d [^>]*>' "$TMP/defs.xml" | grep -c . )"
-if grep -q '<quality-delta ' "$TMP/qd.xml" && [ "$defs" -ge 8 ]; then ok "(P) --quality-delta answered (exit $qrc); --defs sees $defs grown symbols"
-else no "(P) --quality-delta gave no answer (exit $qrc: $( head -c 200 "$TMP/qd.err" )) or --defs saw $defs/8"; fi
+if grep -q '<quality-delta ' "$TMP/qd.xml" && [ "$defs" -ge 10 ]; then ok "(P) --quality-delta answered (exit $qrc); --defs sees $defs grown symbols"
+else no "(P) --quality-delta gave no answer (exit $qrc: $( head -c 200 "$TMP/qd.err" )) or --defs saw $defs/10"; fi
 
 row(){ grep -o "<r kind=\"verbosity\" sym=\"[^\"]*$1\"[^>]*>" "$TMP/qd.xml" | head -1; }
-for s in big_mod big_if big_prog big_pkg big_cls host; do
+for s in big_mod big_if big_prog big_pkg big_cls host mcls; do
     r="$( row "$s" )"
     if [ -z "$r" ]; then ok "(N) container $s: no verbosity row"; else no "(N) container $s still judged by the function bar: $r"; fi
 done
 r="$( row big_task )"
 if printf '%s' "$r" | grep -q 'gating="1"' && [ "$qrc" = 2 ]; then ok "(T) the grown task still gates: $r (exit $qrc)"
 else no "(T) the grown task does not gate (exit $qrc): ${r:-no row}"; fi
+r="$( row big_meth )"
+if printf '%s' "$r" | grep -q 'gating="1"'; then ok "(T) the grown class method still gates: $r"
+else no "(T) the grown class method does not gate: ${r:-no row}"; fi
 r="$( row BigS )"
 if printf '%s' "$r" | grep -q 'gating="1"'; then ok "(C) a C++ struct grown the same way still gates: $r"
 else no "(C) the C++ control moved: ${r:-no row}"; fi
