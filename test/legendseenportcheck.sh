@@ -4,7 +4,8 @@
 # The shared shell hook (hooks/ripwire-legend-seen.sh, gated by legendseenhookcheck.sh) owns every rule; the ports only
 # translate a client's payload into it. So the arms here hold the translation and the posture, the same way:
 #   (A) Codex: hooks/ripwire-codex-legend-seen.sh records what a Codex PostToolUse received (tool_response as a string
-#       or as {output}), names the FILE on the next PreToolUse, never returns a permissionDecision, forgets on
+#       or as {output}), names the FILE on the next PreToolUse with Codex's required
+#       permissionDecision:"allow" envelope, strips permission fields when there is no updatedInput, forgets on
 #       SessionStart compact, keeps its state apart from Claude Code's, and honours RIPWIRE_LEGEND_SEEN=0
 #   (B) the installers, DEFAULT-ON since owner ruling 111 (2026-11-20): --hook / --codex --hook REGISTER it, as do
 #       --hook-legend-seen (Claude), --codex --hook-legend-seen and --opencode --hook-legend-seen, once each however
@@ -68,10 +69,35 @@ if [ -s "$SEEN" ] && [ ! -e "$H/.ripwire/legend-seen/cx1" ]; then ok "(A) a Post
 else no "(A) Codex PostToolUse not recorded where expected ($( ls -R "$H/.ripwire" 2>/dev/null | head -5 | tr '\n' ' ' ))"; fi
 out="$( cxpre "$C1" | cx )"
 got="$( printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.command // empty' )"
-if [ "$got" = "ripwire --legend-seen=$SEEN . --callers=helper" ] && printf '%s' "$out" | jq -e '.hookSpecificOutput | has("permissionDecision") | not' >/dev/null; then
-    ok "(A) Codex second call: updatedInput names the FILE after the binary word, no permissionDecision"
+rewritten="$got"
+if [ "$got" = "ripwire --legend-seen=$SEEN . --callers=helper" ] && printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecision == "allow"' >/dev/null; then
+    ok "(A) Codex second call: updatedInput names the FILE after the binary word, with permissionDecision allow"
 else no "(A) Codex rewrite wrong: $out"; fi
-( cd "$REPO" && env PATH="$HPATH" bash -c "$got" ) >"$TMP/cx.out" 2>/dev/null; rc=$?
+
+# The allow value is not an independent approval. Codex's PreToolUse parser discards updatedInput unless allow accompanies
+# it, and its normal approval flow still runs afterwards. Pin the adapter shape independently of the shared hook: every
+# other field survives, allow is added only beside updatedInput, and a stray permission field without updatedInput is
+# removed. Direct inputs isolate this adapter from changes to the shared hook's output shape.
+FA="$TMP/codex-adapter"; mkdir -p "$FA"
+cp "$CX" "$FA/ripwire-codex-legend-seen.sh"
+cat >"$FA/ripwire-legend-seen.sh" <<'SH'
+#!/usr/bin/env bash
+cat >/dev/null
+printf '%s\n' "$FAKE_SHARED_OUT"
+SH
+chmod +x "$FA/ripwire-codex-legend-seen.sh" "$FA/ripwire-legend-seen.sh"
+fake_out(){ printf '%s' "$1" | env HOME="$H" PATH="$HPATH" FAKE_SHARED_OUT="$2" bash "$FA/ripwire-codex-legend-seen.sh"; }
+FAKE_WITH='{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"ripwire --legend-seen=/tmp/seen . --callers=helper","description":"keep me","timeout":120000}},"tracking":"keep"}'
+got="$( fake_out "$(cxpre "$C1")" "$FAKE_WITH" )"
+if [ "$got" = "$( printf '%s' "$FAKE_WITH" | jq -c '.hookSpecificOutput.permissionDecision="allow"' )" ]; then
+    ok "(A) Codex adapter: updatedInput gets permissionDecision allow and every other field is byte-preserved"
+else no "(A) Codex adapter changed fields or omitted allow: $got"; fi
+FAKE_WITHOUT='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"},"tracking":"keep"}'
+got="$( fake_out "$(cxpre "$C1")" "$FAKE_WITHOUT" )"
+if [ "$got" = "$( printf '%s' "$FAKE_WITHOUT" | jq -c 'del(.hookSpecificOutput.permissionDecision)' )" ]; then
+    ok "(A) Codex adapter: permissionDecision is stripped when no updatedInput is present"
+else no "(A) Codex adapter kept or altered a permission field without updatedInput: $got"; fi
+( cd "$REPO" && env PATH="$HPATH" bash -c "$rewritten" ) >"$TMP/cx.out" 2>/dev/null; rc=$?
 if [ "$rc" -eq 0 ] && [ "$( wc -c <"$TMP/cx.out" | tr -d ' ' )" -lt "$PLAINB" ] && [ "$( strip "$TMP/cx.out" )" = "$( strip "$TMP/plain" )" ]; then
     ok "(H) Codex rewritten call: rc 0, $( wc -c <"$TMP/cx.out" | tr -d ' ' ) B against $PLAINB B, rows byte-identical"
 else no "(H) Codex rewritten call rc=$rc"; fi

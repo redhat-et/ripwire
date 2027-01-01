@@ -6,7 +6,10 @@
 #   PostToolUse  (Bash)  -> records the entry hashes of the stdout Codex received
 #   SessionStart (startup|resume|clear|compact) -> forgets the FILE (Codex has no PreCompact; its compact source is it)
 # Codex's own state dir keeps its sessions apart from Claude Code's: ${RIPWIRE_LEGEND_STATE:-${RIPWIRE_HOME:-~/.ripwire}/legend-seen-codex}.
-# Never a permissionDecision: Codex runs the rewritten call through its own approval flow. Any surprise -> silence, exit 0.
+# Codex applies updatedInput only when permissionDecision:"allow" accompanies it, so this adapter adds that field only
+# beside updatedInput. It is not an approval bypass: Codex still runs the rewritten call through its normal approval
+# policy after applying the input. Any output without updatedInput has any permission field removed. Any surprise ->
+# silence, exit 0.
 set -u
 
 dir="$( cd "$( dirname "$0" )" && pwd )"
@@ -20,5 +23,12 @@ input="$( printf '%s' "$input" | jq -c 'if (.tool_response | type) == "string" t
                                         then .tool_response.stdout = .tool_response.output else . end' 2>/dev/null )" || exit 0
 out="$( printf '%s' "$input" | "$dir/ripwire-legend-seen.sh" )" || exit 0
 [ -n "$out" ] || exit 0
-# the shared hook never sets one; strip it anyway so no future change can widen Codex's permissions through here
-printf '%s\n' "$out" | jq -c 'del(.hookSpecificOutput.permissionDecision)' 2>/dev/null || exit 0
+# The shared hook never sets permissionDecision. Add Codex's required envelope only for its updatedInput, and strip any
+# stray permission field otherwise so a future shared-hook change cannot widen permissions without a rewrite.
+printf '%s\n' "$out" | jq -c '
+    if (.hookSpecificOutput | type) == "object"
+       and (.hookSpecificOutput | has("updatedInput"))
+       and (.hookSpecificOutput.updatedInput | type) == "object"
+    then .hookSpecificOutput.permissionDecision = "allow"
+    else del(.hookSpecificOutput.permissionDecision)
+    end' 2>/dev/null || exit 0
