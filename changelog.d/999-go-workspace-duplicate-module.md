@@ -7,4 +7,4 @@ edge and for the call, as `go build` does it, also over a `replace` in the impor
 root included. The nearest `go.work` at or above the module counts, so a monorepo cloned next to other clones is read by its
 own. No `go.work`, a list that names neither copy or both, a file Go refuses (a directory in `'` or a backquote), or an
 importer outside the list: as before. A `replace` line inside `go.work` is not read.
-Gate: `test/goidentitycheck.sh` (W1 to W9).
+Gate: `test/goidentitycheck.sh`.
