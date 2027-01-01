@@ -351,6 +351,7 @@ def runTree( binary, root, tree, askCallers ):
     writeFiles( root, tree.files )
     run = lambda *args: subprocess.run( [ binary, ".", "--no-cache", *args ], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8" )
     censusPath = root + ".census"
+    pathlib.Path( censusPath ).unlink( missing_ok=True )                    # `sweep --keep` leaves the last one here; a run that writes none must not read it
     done = run( "--pin-census=" + censusPath )
     census = open( censusPath, encoding="utf-8" ).read() if os.path.exists( censusPath ) else ""
     calls, buckets = parseCensus( census )
@@ -369,10 +370,17 @@ def runTree( binary, root, tree, askCallers ):
         # call belongs to one name only, so the answers of all names together hold every declined call
         declined = 0
         for name in tree.names:
-            answer = re.search( r"<callers [^>]*>", run( "--callers=" + name ).stdout )
+            asked = run( "--callers=" + name )
+            answer = re.search( r"<callers [^>]*>", asked.stdout )
+            if "DISCLOSE" in asked.stderr:
+                bad.append( "--callers=%s stderr: %s" % ( name, asked.stderr.strip().split( "\n" )[ 0 ] ) )
             if answer is None:
-                bad.append( "--callers=%s has no answer" % name )
-            elif ' found="0"' not in answer.group( 0 ):
+                bad.append( "--callers=%s has no answer, exit %d" % ( name, asked.returncode ) )
+                continue
+            missing = ' found="0"' in answer.group( 0 )                     # a name with no definition in the tree answers found="0" and exits 1
+            if asked.returncode != int( missing ):
+                bad.append( "--callers=%s exit %d" % ( name, asked.returncode ) )
+            if not missing:
                 if ' set="exact"' not in answer.group( 0 ):
                     bad += judgeGauges( "--callers=" + name, dict( unresolved=numberIn( answer.group( 0 ), r' graph_unresolved="(\d+)"' ) ), buckets )
                 declined += numberIn( answer.group( 0 ), r' declined_calls="(\d+)"' )
