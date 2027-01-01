@@ -302,6 +302,11 @@ struct LangFacts
     /// svSuperMethodCall), read as RecvKind::SuperObj so the resolver walks the caller class's bases only.
     bool superClassHandle = false;
 
+    /// SystemVerilog: `typedef Base #(int) base_t;` records the type-alias record C/C++ typedefs write (ingest_relations.h
+    /// svCaptureTypeAlias), so a class that `extends base_t` walks on to Base (resolve.h addTypeAliasBases) and its `super.m()`
+    /// binds Base::m instead of reading the base as out of tree.
+    bool typeDeclarationAliases = false;
+
     /// Ruby: an element access `recv[ k ]` whose receiver the shape rules cannot classify (a call result, a richer expression) is
     /// still recorded as a site on that receiver, because the typing walk may type it later (`Report.new[ :x ]`). Python and the
     /// rest record nothing for such a receiver (ingest_binds.h subscriptOperatorRef).
@@ -1067,7 +1072,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     // Optional grammar. `pkg::f` and `Cls::m` are the language's own member spelling. Package imports and `include are not
     // read as file edges (DepDialect::None), so fileEdges stays Unmeasured and coupling verbs disclose no_file_edges=.
     // A class's `extends` base is a tags.scm @reference.base capture. The function LOC bar judges functions and tasks only.
-    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .itemsAfterHeader = true, .controlViaKeywordFacts = true, .locBarCallablesOnly = true, .memberSeparator = "::" },
+    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .typeDeclarationAliases = true, .itemsAfterHeader = true, .controlViaKeywordFacts = true, .locBarCallablesOnly = true, .memberSeparator = "::" },
 #endif
 } };
 

@@ -16,7 +16,12 @@
 #   (C) outside   a super call whose parent is out of tree binds nothing: base_test's and my_env's methods call nothing.
 #   (D) controls  `obj.m()` and `this.m()` bind exactly as before (by name / the own method).
 #   (E) verbs     --safe-delete=base_test::build_phase counts the callers --callers lists (two super calls, one by-name call).
-# Every arm counts what it saw and fails on zero. Red on a build before the fix: (A), (B), (C), (E).
+#   (F) typedef   a base named through an in-tree typedef (`typedef tbase #(int) tbase_t; class tchild extends tbase_t`, and a
+#                 typedef of that typedef) walks on to the class it names (ingest_relations.h svCaptureTypeAlias): tbase::tm is
+#                 called by tchild's super call only, never the sibling tsib::tm, and --safe-delete=tbase::tm never reads
+#                 none-found; a typedef of an out-of-tree class (uvm_object) still binds nothing.
+# Every arm counts what it saw and fails on zero. Red on a build before the fix: (A), (B), (C), (E); (F) also on the first cut
+# of this branch (the typedef read as out of tree, tbase::tm none-found).
 #
 # SVCHECK_EXPECT is test/svcheck.sh's switch: `on` makes a build without the grammar a FAILURE; unset, the gate prints one SKIP
 # line there and exits 0 (svcheck.sh's OFF arm covers what a default build says about .sv).
@@ -114,8 +119,41 @@ package env_pkg;
 endpackage
 SV
 
+cat >"$FIX/tb/alias.sv" <<'SV'
+class tbase #(type T = int);
+  virtual function void tm();
+  endfunction
+  virtual function void tn();
+  endfunction
+endclass
+class tsib;
+  virtual function void tm();
+  endfunction
+  virtual function void tn();
+  endfunction
+endclass
+typedef tbase #(int) tbase_t;
+typedef tbase_t tbase_t2;
+typedef uvm_object ext_t;
+class tchild extends tbase_t;
+  virtual function void tm();
+    super.tm();
+  endfunction
+endclass
+class tchild2 extends tbase_t2;
+  virtual function void tn();
+    super.tn();
+  endfunction
+endclass
+class ochild extends ext_t;
+  virtual function void tm();
+    super.tm();
+  endfunction
+endclass
+SV
+
 run(){ local out="$1"; shift; "$BIN" "$FIX" --no-cache "$@" >"$TMP/$out.xml" 2>"$TMP/$out.err"; }
-run defs --defs=build_phase,report_phase,run_phase,drive_all,helper,kick
+run defs --defs=build_phase,report_phase,run_phase,drive_all,helper,kick,tm,tn
 for s in base_test::build_phase base_test::report_phase base_test::run_phase smoke_test::build_phase base_drv::run_phase \
          my_env::build_phase my_env::report_phase deep_test::build_phase stress_test::build_phase; do
     run "callers_$s" "--callers=$s"
@@ -124,6 +162,13 @@ for s in base_test::build_phase base_test::report_phase base_test::run_phase my_
     run "callees_$s" "--callees=$s"
 done
 run sdel --safe-delete=base_test::build_phase
+for s in tbase::tm tbase::tn tsib::tm tsib::tn; do
+    run "callers_$s" "--callers=$s"
+done
+for s in ochild::tm; do
+    run "callees_$s" "--callees=$s"
+done
+run sdel_tbase --safe-delete=tbase::tm
 
 python3 - "$TMP" <<'PY' || fail=1
 import sys
@@ -146,7 +191,8 @@ def rows(name, tag):
 defs = {d.get("n") for d in ET.parse(tmp / "defs.xml").getroot().iter("d")}
 want_defs = {"base_test::build_phase", "smoke_test::build_phase", "stress_test::build_phase", "deep_test::build_phase", "my_env::build_phase",
              "base_test::report_phase", "deep_test::report_phase", "my_env::report_phase", "base_test::run_phase", "stress_test::run_phase",
-             "base_drv::run_phase", "drv::run_phase", "base_drv::drive_all", "user::helper", "user::kick"}
+             "base_drv::run_phase", "drv::run_phase", "base_drv::drive_all", "user::helper", "user::kick",
+             "tbase::tm", "tbase::tn", "tsib::tm", "tsib::tn", "tchild::tm", "tchild2::tn", "ochild::tm"}
 (ok if want_defs <= defs else no)(f"(P) --defs sees {len(want_defs & defs)}/{len(want_defs)} class methods{'' if want_defs <= defs else ': missing ' + str(sorted(want_defs - defs))}")
 
 # (A) each in-tree parent method: exactly its subclasses' super calls
@@ -194,6 +240,25 @@ _, listed = rows("callers_base_test::build_phase", "callers")
 (ok if attrs.get("callers") == "3" == str(len(listed)) and attrs.get("risk") != "none-found" else no)(
     f"(E) --safe-delete=base_test::build_phase callers={attrs.get('callers')} risk={attrs.get('risk')}, --callers lists {len(listed)} "
     "(want 3: two super calls and user::kick's by-name call, never none-found)")
+
+# (F) a base named through an in-tree typedef (and a typedef of it) reaches the class the typedef names; an out-of-tree one does not
+fseen = 0
+for callee, want in (("tbase::tm", {"tchild::tm"}), ("tbase::tn", {"tchild2::tn"})):
+    node, got = rows("callers_" + callee, "callers")
+    fseen += len(got & want)
+    (ok if node is not None and got == want else no)(f"(F) --callers={callee}: {sorted(got)} (want {sorted(want)}: the typedef'd base's super call)")
+for callee in ("tsib::tm", "tsib::tn"):
+    node, got = rows("callers_" + callee, "callers")
+    (ok if node is not None and not got else no)(f"(F) --callers={callee}: {sorted(got) if got else 'none'} (a sibling, off every chain)")
+node, got = rows("callees_ochild::tm", "callees")
+(ok if node is not None and not got else no)(f"(F) --callees=ochild::tm: {sorted(got) if got else 'none'} (typedef of uvm_object: out of tree)")
+sd = ET.parse(tmp / "sdel_tbase.xml").getroot()
+node = sd if sd.tag == "safe-delete" else sd.find("safe-delete")
+attrs = node.attrib if node is not None else {}
+(ok if attrs.get("callers") == "1" and attrs.get("risk") not in (None, "none-found") else no)(
+    f"(F) --safe-delete=tbase::tm callers={attrs.get('callers')} risk={attrs.get('risk')} (want 1, never none-found on a live parent)")
+(ok if fseen == 2 else no)(f"(F) premise: {fseen}/2 typedef'd super->parent edges seen")
+
 sys.exit(bad)
 PY
 
