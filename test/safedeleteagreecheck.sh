@@ -26,7 +26,8 @@
 #           no row on --uses, the MCP uses verb or --safe-delete's uses= (X1, X9). Controls keep rows: an extern function
 #           (X2), the static's own-file rows (X3), a header static (X4), a source another file #includes (X5), a row in a
 #           file naming the def's source (X6, cffi set_source), Swift/cgo/cffi calls of a header static inline (X7), a
-#           pybind11 registration and the Python call the resolver binds (X8). The premise arm counts the Python names and
+#           pybind11 registration with the Python call and read of the bound name (X8), a C-family file's import row
+#           (X10, transmission's `#include <set>` beside a static `set`). The premise arm counts the Python names and
 #           fails unless the ingest records the extern twin's read.
 #
 # Usage:  test/safedeleteagreecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/safedeleteagreecheck.sh
@@ -177,7 +178,10 @@ mkl st.c 'static int lk_static(int x) { return x; }
 int lk_extern(int x) { return x; }
 static int lk_own(int x) { return x; }
 static int (*own_tbl[])(int) = { lk_own };
-int own_call(int v) { return lk_own(v) + own_tbl[0](v); }'
+int own_call(int v) { return lk_own(v) + own_tbl[0](v); }
+static int lk_imp(int x) { return x; }'
+mkl imp.c '#include <lk_imp>
+int imp(int v) { return v; }'
 mkl x.py 'XS = [lk_static, lk_extern, lk_own, lk_hdr, lk_incd]'
 mkl hs.h 'static inline int lk_hdr(int x) { return x; }'
 mkl u1.c '#include "hs.h"
@@ -209,7 +213,8 @@ mkl bind.cpp '#include <pybind11/pybind11.h>
 static int twice(int x) { return 2 * x; }
 PYBIND11_MODULE(m, mod) { mod.def("twice", &twice); }'
 mkl usebind.py 'import m
-print(m.twice(3))'
+print(m.twice(3))
+cb = m.twice'
 
 lraw(){ "$BIN" "$LK" --no-cache --legend=compact "$@" 2>/dev/null; }
 lsd(){ lraw --safe-delete="$1" | grep -o '<safe-delete [^>]*' | head -1; }
@@ -258,10 +263,11 @@ keep_arm X6  s_fn2          build_ffi.py 1 "a .c static named by a file that nam
 keep_arm X7a clampi         main.swift 1 "a header static inline called from Swift (Clang importer)"
 keep_arm X7b clampi         cgo/w.go 1 "… from Go (cgo preamble #include)"
 keep_arm X7c clampi         clamp_ffi.py 1 "… from Python (cffi API mode)"
-keep_arm X8a twice          usebind.py 1 "a pybind11-registered static: the Python call the resolver binds is kept"
+keep_arm X8a twice          usebind.py 2 "a pybind11-registered static (a binding declaration names it): the Python call and read are kept"
 s8="$( lsd twice )"; u8="$( lraw --uses=twice )"
 if [ "$( at "$s8" callers )" -ge 1 ] && [ "$( rows "$u8" bind.cpp )" -eq 1 ]; then ok "X8b twice: --safe-delete callers=$( at "$s8" callers ) and --uses keeps the registration value at bind.cpp (--callers and --uses consistent)"
 else no "X8b twice: callers=$( at "$s8" callers ) bind.cpp rows=$( rows "$u8" bind.cpp ) (want >=1 / 1)"; fi
+keep_arm X10 lk_imp         imp.c 1 "a C-family file's own row (\`#include <lk_imp>\`, an import with no language) is untouched"
 m1="$( lmcp lk_static )"; m2="$( lmcp lk_extern )"
 if [ "$( rows "$m2" x.py )" -lt 1 ]; then no "X9 premise: the MCP uses verb lists no x.py row for lk_extern — it reads no Python read to judge"
 elif [ "$( rows "$m1" x.py )" -eq 0 ] && [ "$( at "$( printf '%s' "$m1" | grep -o '<uses [^>]*' | head -1 )" count )" = "0" ]; then ok "X9 MCP uses: lk_static has no x.py row (count=0), lk_extern keeps its own — the CLI's rule, one filter"
