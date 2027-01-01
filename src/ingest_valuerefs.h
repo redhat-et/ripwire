@@ -683,38 +683,66 @@ struct VrUsings
         return rw::commaJoin( directives );
     }
 
-    // CU-1: this file's namespace aliases so far, `namespace kk = a::b;` as ( kk, "a::b" ) (aliasdef.h reads the target), each
-    // with the byte span of the scope that declares it (fix round 1: a block's alias ends with its block, a namespace body's
-    // with that body; a reopened namespace body does not see it, so its `kk::f` is read unexpanded).
+    // CU-1: this file's namespace aliases so far, `namespace kk = a::b;` as ( kk, "a::b" ) (aliasdef.h reads the target). Fix round 1:
+    // one declared in a BLOCK is in force only inside that block (its byte span); one declared at file scope everywhere after it;
+    // one declared in a namespace body N where the use sits inside N, or where the file has a `using namespace` naming N (a
+    // directive anywhere in the file: the floor directives already are).
     struct NsAlias
     {
         std::string   alias;
         std::string   target;
-        std::uint32_t scopeStart = 0;
-        std::uint32_t scopeEnd   = 0;
+        std::string   declPath;           // the namespaces and classes around a non-block declaration ("" at file scope)
+        std::uint32_t blockStart = 0;     // a block declaration's span; both 0 for a file or namespace one
+        std::uint32_t blockEnd   = 0;
     };
     std::vector<NsAlias> nsAliases;
-    void noteAlias( TSNode n, std::string_view src )
+    void noteAlias( TSNode n, std::string_view src, const TSNode* block, std::string declPath )
     {
         const TSNode     name  = fieldChild( n, NodeField::Name );
         const AliasShape shape = aliasShapeOf( Lang::Cpp, n );
         if( !ts_node_is_null( name ) && shape.form == AliasForm::NamespaceAlias )
         {
-            const TSNode scope = ts_node_parent( n );
-            const bool   whole = ts_node_is_null( scope );
-            nsAliases.push_back( { std::string( nodeTextOf( name, src ) ), std::string( nodeTextOf( shape.target, src ) ),
-                                   whole ? 0u : ts_node_start_byte( scope ), whole ? UINT32_MAX : ts_node_end_byte( scope ) } );
+            nsAliases.push_back( { std::string( nodeTextOf( name, src ) ), std::string( nodeTextOf( shape.target, src ) ), std::move( declPath ),
+                                   block != nullptr ? ts_node_start_byte( *block ) : 0u, block != nullptr ? ts_node_end_byte( *block ) : 0u } );
         }
     }
-    // The target of the alias `seg` names at byte `at`, the latest declaration in force there; "" when `seg` is no alias there.
-    std::string_view aliasTarget( std::string_view seg, std::uint32_t at ) const noexcept
+    // The target of the alias `seg` names at byte `at` (`site()`: the scope path enclosing `at`, read only when a namespace-body alias
+    // of that name is met), the latest declaration in force there; "" when `seg` is no alias there.
+    template <class Site>
+    std::string_view aliasTarget( std::string_view seg, std::uint32_t at, const Site& site ) const
     {
         std::string_view target;
+        std::string      here;
+        bool             hereRead = false;
         for( const NsAlias& a : nsAliases )
         {
-            target = a.alias == seg && a.scopeStart <= at && at < a.scopeEnd ? std::string_view( a.target ) : target;   // the latest declaration wins
+            if( a.alias != seg )
+            {
+                continue;
+            }
+            bool inForce = a.blockEnd != 0 ? ( a.blockStart <= at && at < a.blockEnd ) : a.declPath.empty();
+            if( a.blockEnd == 0 && !a.declPath.empty() )
+            {
+                if( !hereRead )
+                {
+                    here     = site();
+                    hereRead = true;
+                }
+                inForce = vrPathLeads( a.declPath, here ) || std::ranges::any_of( directives, [ & ]( const std::string& d ) { return vrPathTail( a.declPath, d ); } );
+            }
+            target = inForce ? std::string_view( a.target ) : target;   // the latest declaration wins
         }
         return target;
+    }
+    // `head` is `path` or leads it on a "::" boundary / `tail` is `path` or ends it on one
+    static bool vrPathLeads( std::string_view head, std::string_view path ) noexcept
+    {
+        return path.starts_with( head ) && ( path.size() == head.size() || path.substr( head.size() ).starts_with( "::" ) );
+    }
+    static bool vrPathTail( std::string_view path, std::string_view tail ) noexcept
+    {
+        tail = tail.starts_with( "::" ) ? tail.substr( 2 ) : tail;
+        return !tail.empty() && path.ends_with( tail ) && ( path.size() == tail.size() || path.substr( 0, path.size() - tail.size() ).ends_with( "::" ) );
     }
 };
 
@@ -2427,11 +2455,12 @@ private:
     {
         return kindIs( m_anc[i - 1].kind, "pointer_expression" ) && text( ts_node_child( m_anc[i - 1].node, 0 ) ) == "&";
     }
-    // CU-1: a leading segment naming a namespace alias of this file in force at byte `at` (`namespace kk = a::b;`, fix round 1: in
-    // its own block or namespace body only) read as the alias's target. False when the expansion leaves no segment (no owner to name).
+    // CU-1: a leading segment naming a namespace alias of this file in force at byte `at` (`namespace kk = a::b;`, fix round 1: a
+    // block's alias in its block only, VrUsings::aliasTarget) read as the alias's target. False when the expansion leaves no segment (no owner to name).
     bool expandAlias( WrittenChain& w, std::uint32_t at ) const
     {
-        const std::string_view target = w.anchored ? std::string_view() : m_usings.aliasTarget( w.segs.front(), at );
+        const auto             site   = [ & ] { return vrEnclosingScopePath( m_anc, m_anc.size() - 1, m_src ); };
+        const std::string_view target = w.anchored ? std::string_view() : m_usings.aliasTarget( w.segs.front(), at, site );
         if( target.empty() )
         {
             return true;
@@ -3295,7 +3324,9 @@ private:
         }
         if( kindIs( t, "namespace_alias_definition" ) )
         {
-            m_usings.noteAlias( n, m_src );
+            const bool inBlock = !m_anc.empty() && kindIs( m_anc.back().kind, "compound_statement" );   // m_anc.back() is the parent
+            m_usings.noteAlias( n, m_src, inBlock ? &m_anc.back().node : nullptr,
+                                inBlock ? std::string() : vrEnclosingScopePath( m_anc, m_anc.size(), m_src ) );
             return;
         }
         if( !kindIs( t, "using_declaration" ) )
