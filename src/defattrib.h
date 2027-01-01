@@ -1141,6 +1141,31 @@ inline std::size_t endpointDefinitionCount( const IngestResult& ing, std::span<c
     }
     return candidateGroupCount( defGroupsOf( ing, defs ) );
 }
+// --slice reads ONE body. When a selector's matches are one definition and its own declarations — a prototype in a header,
+// an in-class declaration and its out-of-class body, TS overload signatures and their implementation, an extern "C" pair —
+// they are one function, and `matches` becomes its bodied member. Which declaration declares which body is the group rule
+// above, the one --defs, --callers and --path read: an interface, abstract or pure-virtual member and an override or
+// implementation of it are two groups (so are two overloads), and the ambiguity refusal answers them. An untied C-family
+// declaration (the identity rule could not prove it either way) is no second candidate, as on --path (candidateGroupCount).
+// `matches` is untouched unless exactly one candidate group is left and that group has a body.
+inline void foldDeclarationsIntoSoleBody( const IngestResult& ing, std::vector<NodeId>& matches )
+{
+    if( matches.size() < 2 )
+    {
+        return;
+    }
+    const DefGroups groups = defGroupsOf( ing, matches );
+    const auto      tied   = std::ranges::find( groups.untied, char( 0 ) );
+    if( candidateGroupCount( groups ) != 1 || tied == groups.untied.end() )
+    {
+        return;   // two or more candidates, or declarations only
+    }
+    const std::size_t k = std::size_t( tied - groups.untied.begin() );
+    if( !groups.bodyless[k] )
+    {
+        matches.assign( 1, groups.rep[k] );
+    }
+}
 // a hop row (i > 0) whose edge into it is a split arm (Q1: on every path, whatever the endpoints' defs=)
 inline bool pathHopSplitArm( const Graph& g, std::span<const NodeId> path, std::size_t i ) noexcept
 {

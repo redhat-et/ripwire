@@ -2454,7 +2454,8 @@ std::optional<int> runSlice( const MainDispatch& d )
         return 1;
     }
 
-    // ── §A6a ambiguity refusal ─────────────────────────────────────────────────────────────────────────
+    // ── §A6a ambiguity refusal — after a definition's own declarations are folded into its body ─────────
+    rw::foldDeclarationsIntoSoleBody( ing, matches );
     if( matches.size() > 1 )
     {
         const std::vector<EditCheckGroup> groups = editCheckGroups( ing, d.g, matches );
