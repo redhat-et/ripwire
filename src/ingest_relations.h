@@ -1533,18 +1533,15 @@ inline void emitTypeAlias( TypeAliasCtx& cx, TSNode aliasNode, TSNode spec, std:
 // simple_identifier (`pkg::Base #(T)` -> Base, `Outer #(T)::Inner` -> Inner) — the rule tags.scm's `extends` capture uses. An
 // unpacked dimension (`typedef Base arr_t [4];`), any other data type (enum, struct, logic [3:0]), a forward `typedef class C;`
 // and a typedef inside a function or task body (the name graph has no scopes to keep it local) record nothing.
-// true => `n` sits in a function or task body (SystemVerilog), where a typedef is local to it. The walk runs to the root (a
-// node has finitely many ancestors): a depth cap answering false would let a deeply nested local typedef into the global graph.
-inline bool svInsideSubroutine( TSNode n ) noexcept
+// true => `n` sits in a function or task body (SystemVerilog), where a typedef is local to it. The nearest function or task body,
+// or the nearest scope that holds items (a class, package, module, interface, program, or the file), decides. An ancestor chain
+// longer than ancestorWhere's 64 levels with neither in it answers true: an unsure typedef records nothing rather than entering
+// the global alias graph (CodeRabbit on #1225: the first cut answered false past 64 hops).
+inline bool svInsideSubroutine( TSNode n )
 {
-    for( TSNode up = parentOf( n ); !ts_node_is_null( up ); up = parentOf( up ) )
-    {
-        if( kindIs( ts_node_type( up ), "function_body_declaration" ) || kindIs( ts_node_type( up ), "task_body_declaration" ) )
-        {
-            return true;
-        }
-    }
-    return false;
+    const TSNode scope = ancestorOfKind( n, { "function_body_declaration", "task_body_declaration", "class_declaration", "package_declaration",
+                                             "module_declaration", "interface_declaration", "program_declaration", "source_file" } );
+    return ts_node_is_null( scope ) || kindIs( ts_node_type( scope ), "function_body_declaration" ) || kindIs( ts_node_type( scope ), "task_body_declaration" );
 }
 
 // The class a typedef's data_type names: its one class_type's LAST simple_identifier, or its one bare name; null otherwise.
