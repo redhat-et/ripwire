@@ -367,7 +367,7 @@ help_all@--map-diff --exclude fba8185fdd1482188bdbdeb99159bc3d3a95254e6bec150c1b
 help_all@--match --handles 5788cca6ebb31346561a5a21a19bd537f819c592d25e076c170efad803235e15
 help_all@--max-file-size --no-ignore c086238522adc50dd59e555771e7596c26fb96ccd214a464efb0f9ec3f593e9b
 help_all@--max-memory --max-file-size 52e477b61d22308c71e4f1c2df3db6e5ac89cf6f4e9e03b4afaed7c483a89c65
-help_all@--max-tokens --no-inventory 2c3c4ec036e6d34ab6c80455e408722d6cf61c118f7097eb5bc8d201e76c1c4d
+help_all@--max-tokens --no-inventory 065b2d33eca466bda4526e161831397abb97714f552171127a6e2345ef61a5f5
 help_all@--mcp --pin-census bc2d4836582eb752a11d9c09c16b058d02d51e5a791d3c283b8651bb841e7e1e
 help_all@--mcp-legend --mcp fe22755268cd6cd911c045647f0b6e3ec7da2432f60200380eb0f233349f516f
 help_all@--mcp-token --listen b3c220b2ef1f680904f27f30d9dfdfc8c84f0ccb35b32256e84484b1ceb35bd3

@@ -33,6 +33,11 @@
 #   Z  a zero mean prints no conf=: the merged x=2 row whose lowest arm is 0 (Z1), the JSON twin keeps the 0.5 arm and drops the
 #      0 one (Z2), and no answer in this gate prints conf="0" or "conf":0 anywhere (Z3)
 #   K  --format=columnar has no conf column, so its legend does not define conf= (K1; #1101 review, CodeRabbit)
+#   S  a --max-tokens map sheds conf=: no conf= on a row or in the legend, shed="conf" on the root, defined in its own legend
+#      (S1-S3); the JSON twin drops "conf" and says "shed":"conf" (S4); a corpus with no split sheds nothing (S5). Budget rule
+#      (#1101 review, joyful): when a budget binds, optional attributes go before answer rows, and conf= is a ranking hint
+#   N  an answer whose split row prints no conf= still says why in its legend: "listed by name, never weighted" (N1, full and
+#      compact; #1101 review, joyful: so the phrase is not dropped later)
 #   D  determinism: two runs, byte-identical and non-empty (D1)
 #   Every run checks the binary's exit status: an answer that crashed to empty output fails here, never passes an absence arm.
 #
@@ -119,6 +124,27 @@ for lg in full compact; do
         rc=$?
         [ "$rows" -ge 1 ] && [ "$rc" = 0 ]; say $? "[L1] $n: $rows conf= row(s), and its legend defines conf=" "[L1] $n: rows=$rows legend-defines=$(( 1 - rc ))"
     done
+done
+
+echo "(S) a --max-tokens map sheds conf="
+run s_cpp "$CPP" --max-tokens=4000 --legend=full
+has s_cpp 'prov="split"' "[S0] premise: the --max-tokens=4000 map still prints PutInt's prov=\"split\" rows"
+! grep -q 'conf=' "$DIR/s_cpp.out"; say $? "[S1] --max-tokens map: no conf= on any row or in the legend" "[S1] --max-tokens map still prints conf="
+python3 -c 'import re,sys; d=open(sys.argv[1]).read(); r=re.search(r"<r [^>]*>",d); sys.exit(0 if r and " shed=\"conf\"" in r.group(0) else 1)' "$DIR/s_cpp.out"
+say $? "[S2] --max-tokens map: the <r> root carries shed=\"conf\"" "[S2] --max-tokens map root lacks shed=\"conf\""
+python3 -c 'import re,sys; d=open(sys.argv[1]).read(); head="".join(re.findall(r"<!--.*?-->",d,re.S)); sys.exit(0 if re.search(r"(^|[ (,;])shed=",head) else 1)' "$DIR/s_cpp.out"
+say $? "[S3] --max-tokens map: its own legend defines shed=" "[S3] --max-tokens map prints shed= with no definition"
+run s_cppj "$CPP" --max-tokens=4000 --json
+[ "$( count s_cppj '"prov":"split"' )" -ge 2 ] && ! grep -q '"conf":' "$DIR/s_cppj.out" && grep -qF '"shed":"conf"' "$DIR/s_cppj.out"
+say $? "[S4] --max-tokens --json: split rows without \"conf\", and \"shed\":\"conf\"" "[S4] --max-tokens --json kept \"conf\" or lacks \"shed\":\"conf\""
+run s_clean "$CLEAN" --max-tokens=4000 --legend=full
+! grep -q 'shed=' "$DIR/s_clean.out"; say $? "[S5] a --max-tokens map of a corpus with no split sheds nothing" "[S5] shed= printed on a corpus with no split"
+
+echo "(N) a split row without conf= still has its reading"
+for lg in full compact; do
+    run n_zero_$lg "$FIX/zero" --legend=$lg
+    python3 -c 'import re,sys; d=open(sys.argv[1]).read(); head="".join(re.findall(r"<!--.*?-->",d,re.S)); sys.exit(0 if re.search(r"listed[ -]by[ -]name,[ -]?never[ -]weighted",head) and "<c n=\"new\" prov=\"split\" via=\"name\"" in d else 1)' "$DIR/n_zero_$lg.out"
+    say $? "[N1] $lg: the conf-less split row's legend reads \"listed by name, never weighted\"" "[N1] $lg: the conf-less split row's legend lost \"listed by name, never weighted\""
 done
 
 echo "(D) determinism"

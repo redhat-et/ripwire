@@ -883,6 +883,8 @@ inline constexpr char kHelpHead[] =
         "                               even one symbol emitted — that map says over_ceiling=1 rather than overshoot in\n"
         "                               silence, and its est_tokens can then exceed N. XML only: the --json map carries\n"
         "                               no max_tokens=/fit_bytes= keys yet, and its fit is measured in XML bytes.\n"
+        "                               Optional attributes go before rows: a split arm's conf= is left off, and the\n"
+        "                               root says shed=\"conf\" (the --json map: \"shed\":\"conf\").\n"
         "                               On --recall it SHAPES the doc bundle, and the ceiling is SPLIT ACROSS the docs\n"
         "                               rather than handed to the top hit: the budget serves the longest rank PREFIX it\n"
         "                               can give each doc a readable slice, then divides the bytes equally — a doc\n"

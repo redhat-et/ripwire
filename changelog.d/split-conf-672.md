@@ -4,4 +4,6 @@ Every arm of a call the resolver split between same-named definitions now carrie
 
 It rides on the map's `<c>` rows, on `--callees`, `--callers` and `--safe-delete` rows, on `--for`'s `<calls>` rows, and on their JSON twins (`"conf":0.5`), only beside `prov="split"`. A merged `x=N` row carries the lowest of its edges. An arm listed by name and never weighted (a mean of 0) prints no `conf=`: `via="name"` already says how it was matched, and a printed `0` read as "this edge is false". An edge drawn by both a unique site and a split site reports the blended mean, the one its weight uses. A row with no split, and a corpus with none, keeps its bytes: `test/golden.xml` is unchanged. Path hops (`--path`, the hop bodies), `--for`'s file-symbol rows, the columnar `<split>` column and the HTML export still print `prov="split"` without it.
 
+A `--max-tokens` map leaves `conf=` and its legend reading off, since the rows are the answer and `conf=` is a ranking hint, and its root says `shed="conf"` (`"shed":"conf"` in JSON). A split row with no `conf=` elsewhere still has its reading in the compact legend: listed by name, never weighted.
+
 It is not a probability. It orders splits against each other, so the one the resolver was nearly sure about can be read last. Gate: `test/splitconfcheck.sh`.

@@ -3212,6 +3212,16 @@ inline std::string mapRowSplitConf( const std::vector<float>* outConf, std::uint
     return splitConfText( lowest );
 }
 
+// #1101 review (joyful): when a budget binds, optional attributes go before answer rows. conf= is a ranking hint and the rows are
+// the answer, so a --max-tokens map drops every conf= (and its legend clause) and says so on the root, the way --for
+// --token-budget names what it shed. Only a graph that kept split means has anything to shed: a corpus with no split says nothing.
+inline bool mapShedsConf( const Graph& g, const MapAnnotations& ann ) noexcept
+{
+    return ann.maxTokensFit != nullptr && !g.outConf.empty();
+}
+inline constexpr std::string_view kMapShedConfAttr   = " shed=\"conf\"";
+inline constexpr std::string_view kMapShedConfLegend = "<!-- shed=conf: the split arms' confidence left off to fit max_tokens -->";
+
 // FE-B: one map <s>'s <c> rows over out-edges [from, to). A via="name" row (matched by name alone) that the symbol would
 // print several times byte for byte — N same-named by-name candidates, one row each, carrying only n=/prov=/via= — is
 // written ONCE, at its first edge, with x="N": the count, and --callees on the <s> lists each candidate with its file
@@ -4181,6 +4191,7 @@ struct MapRootFacts
     const MapAnnotations& ann;
     std::string_view      rootArg;
     const MapPlan&        plan;   // the byte-stable prefix (emit order), data_sections_cut= and stem_cut=
+    bool                  isConfShed = false;   // #1101 review: shed="conf", a --max-tokens map that dropped conf= (mapShedsConf)
 };
 
 inline std::string renderMapRootTag( const MapRootFacts& r, std::size_t estTokens, bool estModelled, std::vector<char>& esc )
@@ -4231,6 +4242,7 @@ inline std::string renderMapRootTag( const MapRootFacts& r, std::size_t estToken
     {
         h += " stem_cut=\"";  h += std::to_string( stemCut );  h += "\"";   // MAP-STEM: absent unless a --max-tokens fit left stem rows out
     }
+    h += r.isConfShed ? kMapShedConfAttr : std::string_view();   // #1101 review: beside stem_cut=, the other thing a --max-tokens fit left out
     h += ">";   // K51: history_unread='s definition rides the leading legend (HISTORY-UNREAD-LEGEND), not behind this tag
     return h;
 }
@@ -4642,7 +4654,8 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     const std::vector<std::uint32_t>& outOff        = g.outOff;
     const std::vector<NodeId>&        outTargets    = g.outTargets;
     const std::vector<std::uint8_t>*  outProv       = g.outProv.empty() ? nullptr : &g.outProv;
-    const std::vector<float>*         outConf       = g.outConf.empty() ? nullptr : &g.outConf;   // #672
+    const bool                        shedsConf     = mapShedsConf( g, ann );   // #1101 review: --max-tokens sheds conf=
+    const std::vector<float>*         outConf       = g.outConf.empty() || shedsConf ? nullptr : &g.outConf;   // #672
     const std::vector<std::uint8_t>*  outNameOnly   = g.outNameOnly.empty() ? nullptr : &g.outNameOnly;
     const SparseLabels*               bind          = g.bindLabel.empty() ? nullptr : &g.bindLabel;
     const std::vector<std::uint32_t>* ambOut        = &g.ambOut;
@@ -4671,6 +4684,7 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
 
     // ── the legend, clause group by clause group, in the order the reader meets them ──────────────────────────────
     std::string legend = mapOpeningLegend( outProv != nullptr, outConf != nullptr );   // #672: conf= rides with a split
+    legend += shedsConf ? kMapShedConfLegend : std::string_view();                     // #1101 review: and says when it was shed
     legend += moduleScopeLegend( ing );
     legend += keptImplEdgeLegend( outOff, outProv, plan.kept(), plan.groups.inventory.entries );
     legend += typeKindLegend( ing );
@@ -4695,7 +4709,7 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     const bool          statsTrail    = emitOrderTraits( plan.emitOrder ).stablePrefix && !statsFirstScreen;
     const std::string   coverageAttrs = renderMapCoverageAttrs( ing, mapCoverageFacts( ing, outProv ), ann ) + mapFitAttrs( ann );
     const MapStatsFacts statsFacts{ .plan = plan, .files = ing.files.size(), .edges = outTargets.size(), .coverageAttrs = coverageAttrs };
-    const MapRootFacts  rootFacts{ .ann = ann, .rootArg = rootArg, .plan = plan };
+    const MapRootFacts  rootFacts{ .ann = ann, .rootArg = rootArg, .plan = plan, .isConfShed = shedsConf };
     MapEstimate         estimate{ ann.payloadUncharged };   // the est_tokens measurement's DISCLOSE sink — read by the builders
     const auto buildHead = [ & ]( std::size_t estTokens ) -> std::string
     {
@@ -12422,6 +12436,7 @@ struct JsonMapHeader
                                              // passes one.
     std::string_view        memoryPeakJson;  // buildMemoryPeakAttr( ing, true ), read ONCE per serializeJson call (the peak
                                              // reading only rises and the seam counts calls)
+    bool                    isConfShed = false;   // #1101 review: the twin of the XML root's shed="conf" (mapShedsConf)
 };
 
 // §B1.2: the PROVENANCE stamp — the JSON half of the XML `<r at= rank_by= window=>` attributes. Without it
@@ -12630,6 +12645,10 @@ inline void writeJsonMapHeader( JsonWriter& w, std::string& esc, const JsonMapHe
     }
 
     writeJsonMapStamp( w, esc, h.ann );   // §B1.2 — see its header
+    if( h.isConfShed )
+    {
+        w.write( ",\"shed\":\"conf\"" );   // #1101 review: the XML root's shed="conf"
+    }
 
     // W2-F: the convergence disclosure, in the dialect's own spelling. §B1.2's rule is that the two dialects'
     // headers carry the SAME KEYSET for the same run, so this is not an XML-side courtesy — a JSON consumer
@@ -12888,7 +12907,8 @@ inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const
     const std::vector<std::uint32_t>& outOff        = g.outOff;
     const std::vector<NodeId>&        outTargets    = g.outTargets;
     const std::vector<std::uint8_t>*  outProv       = g.outProv.empty() ? nullptr : &g.outProv;
-    const std::vector<float>*         outConf       = g.outConf.empty() ? nullptr : &g.outConf;   // #672
+    const bool                        shedsConf     = mapShedsConf( g, ann );   // #1101 review: --max-tokens sheds conf=
+    const std::vector<float>*         outConf       = g.outConf.empty() || shedsConf ? nullptr : &g.outConf;   // #672
     const std::vector<std::uint8_t>*  outNameOnly   = g.outNameOnly.empty() ? nullptr : &g.outNameOnly;   // FE-B → "via":"name"
     const SparseLabels*               bind          = g.bindLabel.empty() ? nullptr : &g.bindLabel;
     const std::vector<std::uint32_t>* ambOut        = &g.ambOut;
@@ -12933,7 +12953,8 @@ inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const
     {
         JsonWriter hw( dst );
         writeJsonMapHeader( hw, esc, JsonMapHeader{ .ing = ing, .plan = plan, .coverage = coverage, .edgeCount = outTargets.size(), .estTokens = estTokens,
-                                                    .isEstModelled = estimate.isModelled, .ann = ann, .rootArg = rootArg, .memoryPeakJson = memoryPeakJson } );
+                                                    .isEstModelled = estimate.isModelled, .ann = ann, .rootArg = rootArg, .memoryPeakJson = memoryPeakJson,
+                                                    .isConfShed = shedsConf } );
         hw.write( ",\"r\":[" );
     };
 
