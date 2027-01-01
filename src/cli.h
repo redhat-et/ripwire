@@ -2056,8 +2056,8 @@ inline constexpr char kHelpHead[] =
         // R-I: the WAVE-level form. Its own row rather than a bracket on the one above, because the floor it
         // compares against is a different KIND of thing (a commit, not a sidecar or the working tree) and the
         // row above spends eight lines on sidecar staleness that this form never touches.
-        "    --quality-delta=REV|A..B   the same 15-kind report between two commits — a whole branch at once (=A..: the working tree vs A)\n"
-        "                               the same 15-kind report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
+        "    --quality-delta=REV|A..B   the same report between two commits — a whole branch at once (=A..: the working tree vs A)\n"
+        "                               the same report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
         "                               =REV = that commit against its FIRST PARENT; an empty LEFT side of the range means HEAD). Same grammar --dmm= takes, and A...B is REFUSED rather than read as A..B.\n"
         "                               A range with no right side (=A..) is the WORKING TREE against commit A, uncommitted edits included: check a multi-commit branch before\n"
         "                               its next commit (baseline=\"worktree-range\", worktree_base= the full sha of A, at= present, --scope=diff refused), and --dmm reads that form the same way.\n"
@@ -2899,7 +2899,7 @@ inline constexpr char kHelpTail[] =
         "                               vouch for. <f p= why= bytes=/> per DROPPED file: why=oversize (limit= names the ceiling\n"
         "                               — --max-file-size, or the fixed .json/.yaml config ceilings it does not raise),\n"
         "                               why=excluded (--exclude hit), why=unsupported-ext (ext= has no grammar in this build —\n"
-        "                               the class that hides a whole LANGUAGE). <h p= why= err= err_ratio= ws_freq= min_bytes=/>\n"
+        "                               the class that hides a whole LANGUAGE; .sv/.svh/.vh: build with -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON). <h p= why= err= err_ratio= ws_freq= min_bytes=/>\n"
         "                               per INDEXED-but-suspect file: why=degraded-parse (the parse holds ERROR/MISSING nodes — a\n"
         "                               parser-state fact, never a syntax verdict; nothing dropped) and/or why=minified-suspect\n"
         "                               (min_bytes= bytes sit on minified lines: 1000 B or more of code under 7 % whitespace,\n"
