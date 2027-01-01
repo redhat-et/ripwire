@@ -2244,9 +2244,9 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         {
             arms.uses = &useCtx;
         }
-        if( le.lang == Lang::Cpp || le.lang == Lang::ObjC || le.lang == Lang::C )
+        if( le.lang == Lang::Cpp || le.lang == Lang::ObjC || le.lang == Lang::C || langFacts( le.lang ).typeDeclarationAliases )
         {
-            arms.alias = &aliasCtx;
+            arms.alias = &aliasCtx;   // SystemVerilog's typedefs too (ingest_relations.h svCaptureTypeAlias)
         }
 
         streamSideCaptures( root, arms );
