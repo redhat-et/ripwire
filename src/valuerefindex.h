@@ -3424,8 +3424,10 @@ private:
 //   1. every def is a Function of a language whose facts row says staticLinkage, with Symbol::internalLinkage set;
 //   2. every def's file is a translation-unit source (resolve.h cxxSourceFile: a header's `static inline` is compiled into
 //      Swift's Clang importer, cgo's preamble and cffi's set_source unit), and no #include of the tree names its basename
-//      (a unity build or a cgo preamble including the .c);
-//   3. the row's language is outside the defs' family (graph.h langCompatible);
+//      (a unity build or a cgo preamble including the .c), and no FFI binding declaration (IngestResult::bindingAliases:
+//      pybind, extern "C", ctypes) targets its name;
+//   3. the row's language is a code language (model.h isCodeLang: an import row carries none, and a row with no known
+//      language keeps) outside the defs' family (graph.h langCompatible);
 //   4. the row is a Read, Write or Import — a call and a value the resolver bound are never skipped here;
 //   5. the row's file text does not name any def's file basename (cffi `set_source( …, '#include "s.c"' )`, a cgo preamble
 //      the include capture does not read); an unreadable file keeps its rows.
@@ -3457,12 +3459,16 @@ public:
             }
             return std::ranges::any_of( m_baseNames, [ & ]( std::string_view b ) { return written == b; } );
         };
-        m_armed = std::ranges::none_of( ing.includes, includesDefFile );
+        const auto boundByName = [ & ]( const BindingAlias& b )
+        {
+            return std::ranges::any_of( defs, [ & ]( NodeId d ) { return b.targetName == ing.symbols[ d ].name; } );
+        };
+        m_armed = std::ranges::none_of( ing.includes, includesDefFile ) && std::ranges::none_of( ing.bindingAliases, boundByName );
     }
     // True when reference `r` is NOT a use-site row of this answer.
     bool skip( const Reference& r ) const
     {
-        if( !m_armed || ( r.role != RefRole::Read && r.role != RefRole::Write && r.role != RefRole::Import )
+        if( !m_armed || ( r.role != RefRole::Read && r.role != RefRole::Write && r.role != RefRole::Import ) || !isCodeLang( r.lang )
             || std::ranges::any_of( m_defLangs, [ & ]( Lang l ) { return langCompatible( r.lang, l ); } ) )
         {
             return false;
