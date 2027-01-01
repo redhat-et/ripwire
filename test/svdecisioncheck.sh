@@ -13,8 +13,11 @@
 #   (S) values    cx, ccx and nest of each SV def equal the hand count — the same numbers the C++ twin of each def reads.
 #   (C) control   the C++ twins in the same tree read their known values (no other language moved), and the module itself is
 #                 still not measured (cx="0").
-# Red on a build before the fix: (S). Mutants killed: the case container counted (f_case), the default arm counted (f_case,
-# f_casezx), the nested else-if read as a fresh if (decode's nest and ccx).
+#   (W) twins     each SV chain reads its C++ twin's numbers, read from this run (dec_c / dec_l: a comment between `else` and
+#                 `if`, in a chain long enough for the parse to take the nested shape).
+# Red on a build before the fix: (S); dec_c / dec_l and (W) also on the first cut of this branch (the comment broke the link:
+# 16/35/6). Mutants killed: the case container counted (f_case), the default arm counted (f_case, f_casezx), the nested else-if
+# read as a fresh if (decode's nest and ccx), the comment not skipped (dec_c, dec_l).
 #
 # SVCHECK_EXPECT is test/svcheck.sh's switch: `on` makes a build without the grammar a FAILURE; unset, the gate prints one SKIP
 # line there and exits 0.
@@ -119,6 +122,70 @@ module cxm;
     else if (o == 4'he) return ~x;
     return ~x;
   endfunction
+  function automatic logic dec_c(input logic [3:0] o, input logic x);
+    if (o == 4'h0) return x;
+    else /* arm 1 */ if (o == 4'h1) return ~x;
+    else /* arm 2 */ if (o == 4'h2) return x;
+    else /* arm 3 */ if (o == 4'h3) return ~x;
+    else /* arm 4 */ if (o == 4'h4) return x;
+    else /* arm 5 */ if (o == 4'h5) return ~x;
+    else /* arm 6 */ if (o == 4'h6) return x;
+    else /* arm 7 */ if (o == 4'h7) return ~x;
+    else /* arm 8 */ if (o == 4'h8) return x;
+    else /* arm 9 */ if (o == 4'h9) return ~x;
+    else /* arm 10 */ if (o == 4'ha) return x;
+    else /* arm 11 */ if (o == 4'hb) return ~x;
+    else /* arm 12 */ if (o == 4'hc) return x;
+    else /* arm 13 */ if (o == 4'hd) return ~x;
+    else /* arm 14 */ if (o == 4'he) return x;
+    return ~x;
+  endfunction
+  function automatic logic dec_l(input logic [3:0] o, input logic x);
+    if (o == 4'h0) return x;
+    else
+      // arm 1
+      if (o == 4'h1) return x;
+    else
+      // arm 2
+      if (o == 4'h2) return x;
+    else
+      // arm 3
+      if (o == 4'h3) return x;
+    else
+      // arm 4
+      if (o == 4'h4) return x;
+    else
+      // arm 5
+      if (o == 4'h5) return x;
+    else
+      // arm 6
+      if (o == 4'h6) return x;
+    else
+      // arm 7
+      if (o == 4'h7) return x;
+    else
+      // arm 8
+      if (o == 4'h8) return x;
+    else
+      // arm 9
+      if (o == 4'h9) return x;
+    else
+      // arm 10
+      if (o == 4'ha) return x;
+    else
+      // arm 11
+      if (o == 4'hb) return x;
+    else
+      // arm 12
+      if (o == 4'hc) return x;
+    else
+      // arm 13
+      if (o == 4'hd) return x;
+    else
+      // arm 14
+      if (o == 4'he) return x;
+    return ~x;
+  endfunction
 endmodule
 SV
 cat >"$FIX/twin.cpp" <<'CPP'
@@ -137,6 +204,70 @@ void c_nest(int n) {
         for (int j = 0; j < n; j++)
             for (int k = 0; k < n; k++)
                 if (i == j) n++;
+}
+bool cdec_c(int o, bool x) {
+    if (o == 0) return x;
+    else /* arm 1 */ if (o == 1) return !x;
+    else /* arm 2 */ if (o == 2) return x;
+    else /* arm 3 */ if (o == 3) return !x;
+    else /* arm 4 */ if (o == 4) return x;
+    else /* arm 5 */ if (o == 5) return !x;
+    else /* arm 6 */ if (o == 6) return x;
+    else /* arm 7 */ if (o == 7) return !x;
+    else /* arm 8 */ if (o == 8) return x;
+    else /* arm 9 */ if (o == 9) return !x;
+    else /* arm 10 */ if (o == 10) return x;
+    else /* arm 11 */ if (o == 11) return !x;
+    else /* arm 12 */ if (o == 12) return x;
+    else /* arm 13 */ if (o == 13) return !x;
+    else /* arm 14 */ if (o == 14) return x;
+    return !x;
+}
+bool cdec_l(int o, bool x) {
+    if (o == 0) return x;
+    else
+      // arm 1
+      if (o == 1) return x;
+    else
+      // arm 2
+      if (o == 2) return x;
+    else
+      // arm 3
+      if (o == 3) return x;
+    else
+      // arm 4
+      if (o == 4) return x;
+    else
+      // arm 5
+      if (o == 5) return x;
+    else
+      // arm 6
+      if (o == 6) return x;
+    else
+      // arm 7
+      if (o == 7) return x;
+    else
+      // arm 8
+      if (o == 8) return x;
+    else
+      // arm 9
+      if (o == 9) return x;
+    else
+      // arm 10
+      if (o == 10) return x;
+    else
+      // arm 11
+      if (o == 11) return x;
+    else
+      // arm 12
+      if (o == 12) return x;
+    else
+      // arm 13
+      if (o == 13) return x;
+    else
+      // arm 14
+      if (o == 14) return x;
+    return !x;
 }
 CPP
 
@@ -161,16 +292,26 @@ sv = {"f_line":   ("1",  "0",  "0"),
       "t_loops":  ("7",  "6",  "1"),    # for foreach while do-while repeat forever
       "f_bool":   ("5",  "4",  "1"),    # if + && + || + ternary; two boolean runs
       "t_nest":   ("5",  "10", "4"),    # 1 + 2 + 3 + 4 cognitive
-      "decode":   ("16", "15", "1")}    # 15 conditions; else-ifs flat whichever shape the parse took
+      "decode":   ("16", "15", "1"),    # 15 conditions; else-ifs flat whichever shape the parse took
+      "dec_c":    ("16", "15", "1"),    # the same chain with `else /* arm */ if`: a comment keeps the link
+      "dec_l":    ("16", "15", "1")}    # and with a `// arm` line between `else` and `if`
 seen = [n for n in sv if n in got]
 (ok if len(seen) == len(sv) else no)(f"(P) --metrics lists {len(seen)}/{len(sv)} SV functions and tasks")
 for n, want in sv.items():
     have = got.get(n, (None, None, None, None))[:3]
     (ok if have == want else no)(f"(S) {n}: cx/ccx/nest {'/'.join(map(str, have))} (want {'/'.join(want)})")
-cpp = {"c_chain": ("4", "4", "1"), "c_bool": ("5", "4", "1"), "c_nest": ("5", "10", "4")}
+cpp = {"c_chain": ("4", "4", "1"), "c_bool": ("5", "4", "1"), "c_nest": ("5", "10", "4"),
+       "cdec_c": ("16", "15", "1"), "cdec_l": ("16", "15", "1")}   # dec_c / dec_l's twins: the SV chains must read these
 for n, want in cpp.items():
     have = got.get(n, (None, None, None, None))[:3]
     (ok if have == want else no)(f"(C) C++ twin {n}: cx/ccx/nest {'/'.join(map(str, have))} (want {'/'.join(want)})")
+twins = [("dec_c", "cdec_c"), ("dec_l", "cdec_l")]
+wseen = 0
+for a, b in twins:
+    ha, hb = got.get(a, (None,) * 4)[:3], got.get(b, (None,) * 4)[:3]
+    wseen += None not in ha and None not in hb
+    (ok if None not in ha and ha == hb else no)(f"(W) {a} reads its C++ twin {b}: {'/'.join(map(str, ha))} vs {'/'.join(map(str, hb))}")
+(ok if wseen == 2 else no)(f"(W) premise: {wseen}/2 SV/C++ twin pairs read")
 mod = got.get("cxm")
 (ok if mod is not None and mod[0] == "0" else no)(f"(C) the module cxm is not measured: cx={mod[0] if mod else 'absent'}")
 sys.exit(bad)

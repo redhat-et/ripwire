@@ -3246,7 +3246,14 @@ inline TSNode svWrappedIf( TSNode stmt ) noexcept
     return !ts_node_is_null( cond ) && kindIs( ts_node_type( cond ), "conditional_statement" ) ? cond : TSNode {};
 }
 
-// Is conditional_statement `n` the else arm of an enclosing one (its statement_or_null follows an `else` token)?
+// The grammar's two comment kinds (`/* … */`, `// …`): an extra that may sit between `else` and the `if` it opens.
+inline bool svIsComment( const char* t ) noexcept
+{
+    return std::string_view( t ).ends_with( "_comment" );   // the grammar names no other kind `…_comment`
+}
+
+// Is conditional_statement `n` the else arm of an enclosing one (its statement_or_null follows an `else` token, comments between
+// them skipped: `else /* arm */ if` and `else` / `// arm` / `if` are links too)?
 inline bool svIsElseIfLink( TSNode n ) noexcept
 {
     TSNode stmt = n;
@@ -3258,7 +3265,11 @@ inline bool svIsElseIfLink( TSNode n ) noexcept
             return false;
         }
     }
-    const TSNode prev = ts_node_prev_sibling( stmt );
+    TSNode prev = ts_node_prev_sibling( stmt );
+    while( !ts_node_is_null( prev ) && svIsComment( ts_node_type( prev ) ) )
+    {
+        prev = ts_node_prev_sibling( prev );
+    }
     return kindIs( ts_node_type( stmt ), "statement_or_null" ) && kindIs( ts_node_type( parentOf( stmt ) ), "conditional_statement" )
         && !ts_node_is_null( prev ) && !ts_node_is_named( prev ) && kindIs( ts_node_type( prev ), "else" )
         && ts_node_eq( svWrappedIf( stmt ), n );
@@ -3294,7 +3305,7 @@ inline CcKeywordFacts cc_svControlFacts( TSNode n, Lang lang, std::string_view s
                 afterElse = true;
                 return true;
             }
-            else if( kindIs( ct, "comment" ) )
+            else if( svIsComment( ct ) )
             {
                 return true;   // an extra between `else` and its statement keeps the pairing
             }
