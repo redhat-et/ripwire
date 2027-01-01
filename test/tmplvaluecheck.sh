@@ -13,7 +13,17 @@
 #   N arms  no value use, risk stays none-found and no role="value" row: a qualifier the tree does not define (N1), a namespace
 #           that is not the function's (N2), a template-id that is CALLED (N3: a call row, no value row), `&Cls::m` never names the
 #           free function m of a namespace (N4), a function name inside a TYPE's template arguments (N5), a cast's type argument (N6).
+#           Every N arm first counts the refused site in the fixture's text and fails when it is gone.
 #   C arm   control: a plain function name as an argument was a value use before this change and stays one.
+#   T arms  (fix round 1) a TYPE-form template argument records no value row when the name can be a type: a class of the tree
+#           beside a same-named free function (T1), a template parameter of the enclosing template (T2), a type named like a
+#           function of another namespace (T3), the argument of `std::make_unique<…>` with no type of that name indexed (T4).
+#   Q arms  (fix round 1) a qualified value binds only the function whose whole namespace path the written qualifier names:
+#           a foreign outer segment over an in-tree inner one (Q1), the same stored in a called table, no slot caller (Q2), a
+#           namespace variable never binds a same-tail function of another namespace (Q3), a std chain through a namespace alias
+#           (Q4), a block-local namespace alias ends with its block (Q5: one row each for alpha::tick and Pn::tick). Positive:
+#           a qualifier relative to the enclosing namespace (P14) and through a using-directive (P15).
+#   S arm   a std-rooted value without `&` records no row even when the tree defines that name in namespace std (S1).
 #
 # Usage:  test/tmplvaluecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/tmplvaluecheck.sh
 set -u
@@ -38,7 +48,8 @@ template <int W> __global__ void nsKernY(float* p) { p[0] = W; }
 } }
 namespace other { template <int W> __global__ void nsKernX(float* p) { p[0] = W; } }
 namespace jobs { void stepTo(float* p) { p[0] = 5; } }
-namespace deep::nest { template <int W> __global__ void nestKern(float* p) { p[0] = W; } }'
+namespace deep::nest { template <int W> __global__ void nestKern(float* p) { p[0] = W; } }
+namespace outer { namespace inner { void relKern(float* p) { p[0] = 9; } void dirKern(float* p) { p[0] = 10; } } }'
 mk t.cu '#include "k.cuh"
 struct Cfg { int g; };
 template <int W> __global__ void tidKernelA(float* p) { p[0] = W; }
@@ -83,6 +94,44 @@ void launchAll(Cfg* c, float* p)
     Holder<typeKern> h;
     registerFn(static_cast<castKern>(p));
 }'
+mk rel.cpp '#include "k.cuh"
+namespace outer { void relReg() { registerFn(inner::relKern); } }'
+mk dir.cpp '#include "k.cuh"
+using namespace outer;
+void dirReg() { registerFn(inner::dirKern); }'
+mk w.h 'struct Widget { int x; };
+template <class T> T* makeW() { return new T(); }
+template <class T> void invokeH() {}
+template <class Handler> void dispatchH() { invokeH<Handler>(); }
+struct Meters { double v; };
+template <class T> T sumM(T a) { return a; }'
+mk wfn.cpp '#include <memory>
+#include "w.h"
+void Widget(int n) { (void)n; }
+void Handler() {}
+namespace units { double Meters(double d) { return d; } }
+int ExtSess(int fd) { return fd; }
+void buildW() { auto* w = makeW<Widget>(); (void)w; auto a = sumM<Meters>(Meters{1.0}); (void)a; auto s = std::make_unique<ExtSess>(); (void)s; }'
+mk ns.h 'namespace mine { namespace detail { void onEvent(int) {} int onSignal(int s) { return s; } } }
+namespace config { inline bool verbose = false; }
+namespace logx { namespace config { void verbose() {} } }
+namespace util { namespace chrono { long now() { return 0; } } }
+namespace alpha { void tick() {} }
+namespace Pn { void tick() {} }
+namespace std { inline int clampv(int x) { return x; } }'
+mk q.cpp '#include "ns.h"
+void regI(void (*)(int));
+void regL(long (*)());
+void regV(void (*)());
+void regC(int (*)(int));
+void takeB(bool);
+struct CbS { int (*f)(int); };
+static CbS kCbS = { extlib::detail::onSignal };
+int fireS(int v) { return kCbS.f(v); }
+namespace chq = std::chrono;
+void wireQ() { regI(extlib::detail::onEvent); takeB(config::verbose); regL(chq::now); regC(std::clampv); }
+void f1() { namespace Pn = alpha; regV(Pn::tick); }
+void f2() { regV(Pn::tick); }'
 mk t2.cpp 'struct Cfg2 { int g; };
 template <int W> void cppTmplA(float* p) { p[0] = W; }
 void launchAllCpp(Cfg2* c, float* p)
@@ -105,12 +154,28 @@ positive(){   # ARM SYM WHAT
     if [ "$risk" != "none-found" ] && [ "$vals" -ge 1 ]; then ok "$1 $3: $2 risk=$risk value_rows=$vals"
     else no "$1 $3: $2 risk=${risk:-none} value_rows=$vals (want a value row and no none-found)"; fi
 }
-negative(){   # ARM SYM WHAT [CALLS_WANTED]
+# how many times the fixture's text spells the site an N/T/Q/S arm refuses (0: the arm has nothing to judge, a FAIL)
+sites(){ grep -rhoF -- "$1" "$FIX" | wc -l | tr -d ' '; }
+negative(){   # ARM SYM WHAT SITE [CALLS_WANTED]
+    local n; n="$( sites "$4" )"
+    if [ "$n" -eq 0 ]; then no "$1 premise: the fixture spells \`$4\` 0 times — the arm has no site to refuse"; return; fi
     probe "$2"
     if [ "${defs:-0}" -eq 0 ]; then no "$1 premise: $2 not found (defs=${defs:-none}) — the fixture did not index"; return; fi
-    if [ -n "${4:-}" ] && [ "$calls" -lt "$4" ]; then no "$1 premise: $2 call_rows=$calls < $4 — the arm saw nothing to refuse"; return; fi
-    if [ "$vals" -eq 0 ] && { [ -n "${4:-}" ] || [ "$risk" = "none-found" ]; }; then ok "$1 $3: $2 risk=$risk value_rows=0 call_rows=$calls"
-    else no "$1 $3: $2 risk=${risk:-none} value_rows=$vals call_rows=$calls (want no value row, and risk none-found unless the arm counts calls)"; fi
+    if [ -n "${5:-}" ] && [ "$calls" -lt "$5" ]; then no "$1 premise: $2 call_rows=$calls < $5 — the arm saw nothing to refuse"; return; fi
+    if [ "$vals" -eq 0 ] && { [ -n "${5:-}" ] || [ "$risk" = "none-found" ]; }; then ok "$1 $3: $2 sites=$n risk=$risk value_rows=0 call_rows=$calls"
+    else no "$1 $3: $2 sites=$n risk=${risk:-none} value_rows=$vals call_rows=$calls (want no value row, and risk none-found unless the arm counts calls)"; fi
+}
+# --safe-delete=SEL's value_refs= (the <vr> rows) against the count the arm wants, after counting the site in the fixture
+vrcount(){   # ARM SEL WHAT SITE WANT_ROWS
+    local n out defs vr risk; n="$( sites "$4" )"
+    if [ "$n" -eq 0 ]; then no "$1 premise: the fixture spells \`$4\` 0 times — the arm has no site to judge"; return; fi
+    out="$( "$BIN" "$FIX" --no-cache --legend=compact --safe-delete="$2" 2>/dev/null | grep -o '<safe-delete [^>]*' | head -1 )"
+    defs="$( printf '%s' "$out" | grep -o ' defs="[0-9]*"' | grep -o '[0-9]*' )"
+    vr="$( printf '%s' "$out" | grep -o ' value_refs="[0-9]*"' | grep -o '[0-9]*' )"; vr="${vr:-0}"
+    risk="$( printf '%s' "$out" | grep -o ' risk="[a-z-]*"' | sed 's/.*="//; s/"//' )"
+    if [ "${defs:-0}" -eq 0 ]; then no "$1 premise: $2 not found (defs=${defs:-none}) — the fixture did not index"; return; fi
+    if [ "$vr" -eq "$5" ]; then ok "$1 $3: $2 sites=$n value_refs=$vr risk=$risk"
+    else no "$1 $3: $2 sites=$n value_refs=$vr risk=${risk:-none} (want value_refs=$5)"; fi
 }
 
 echo "-- C: control"
@@ -129,13 +194,33 @@ positive P10 nttpKern      "Dispatch<&kern> non-type template argument"
 positive P11 Runner::sRun  "static member Runner::sRun without &"
 positive P12 cppTmplA      ".cpp &tmpl<4> argument"
 positive P13 nestKern      "file-scope alias of a C++17 nested namespace, dn::kern<1>"
+positive P14 relKern       "inner::kern written inside namespace outer (relative qualifier)"
+positive P15 dirKern       "inner::kern after using namespace outer;"
 echo "-- N: no value use"
-negative N1  nsKernX       "zz:: names no namespace of the tree"
-negative N2  nsKernY       "wrong:: is not the function's namespace"
-negative N3  callOnlyKern  "a launched template-id is a call, not a value" 1
-negative N4  jobs::stepTo  "&Runner::stepTo never names jobs::stepTo"
-negative N5  typeKern      "Holder<kern> is a type's argument"
-negative N6  castKern      "static_cast<kern> takes a type"
+negative N1  nsKernX       "zz:: names no namespace of the tree"           'zz::nsKernX<4>'
+negative N2  nsKernY       "wrong:: is not the function's namespace"      'wrong::nsKernY<1>'
+negative N3  callOnlyKern  "a launched template-id is a call, not a value" 'callOnlyKern<4><<<' 1
+negative N4  jobs::stepTo  "&Runner::stepTo never names jobs::stepTo"     '&Runner::stepTo'
+negative N5  typeKern      "Holder<kern> is a type's argument"            'Holder<typeKern>'
+negative N6  castKern      "static_cast<kern> takes a type"               'static_cast<castKern>'
+echo "-- T: a type-form template argument that can be a type records nothing"
+vrcount  T1  wfn.cpp:Widget   "makeW<Widget>() beside struct Widget"             'makeW<Widget>' 0
+vrcount  T2  wfn.cpp:Handler  "invokeH<Handler>() with Handler a template parameter" 'invokeH<Handler>' 0
+vrcount  T3  units::Meters    "sumM<Meters>() beside struct Meters"              'sumM<Meters>' 0
+vrcount  T4  ExtSess          "std::make_unique<ExtSess>() takes a type"         'std::make_unique<ExtSess>' 0
+echo "-- Q: the written qualifier names the function's whole namespace path"
+vrcount  Q1  onEvent          "extlib::detail::onEvent is not mine::detail's"    'extlib::detail::onEvent' 0
+vrcount  Q2  onSignal         "extlib::detail::onSignal stored in a called table" 'extlib::detail::onSignal' 0
+n="$( sites 'extlib::detail::onSignal' )"
+if [ "$n" -eq 0 ]; then no "Q2b premise: the fixture spells extlib::detail::onSignal 0 times"
+elif "$BIN" "$FIX" --no-cache --legend=compact --callers=onSignal 2>/dev/null | grep -q 'called_by='; then no "Q2b --callers=onSignal claims a slot caller for the foreign extlib::detail::onSignal"
+else ok "Q2b --callers=onSignal: sites=$n, no slot caller (called_by=) for the foreign extlib::detail::onSignal"; fi
+vrcount  Q3  verbose          "config::verbose (a variable) is not logx::config::verbose()" 'takeB(config::verbose)' 0
+vrcount  Q4  now              "chq::now through namespace chq = std::chrono"     'regL(chq::now)' 0
+vrcount  Q5a alpha::tick      "f1's block-local Pn = alpha names alpha::tick once" 'regV(Pn::tick)' 1
+vrcount  Q5b Pn::tick         "f2's Pn::tick is namespace Pn's, the alias ended with f1" 'regV(Pn::tick)' 1
+echo "-- S: a std-rooted value without &"
+vrcount  S1  clampv           "std::clampv without & records nothing"            'regC(std::clampv)' 0
 
 [ "$fail" -eq 0 ] && { echo "tmplvaluecheck: ALL PASS"; exit 0; }
 echo "tmplvaluecheck: SOME FAILED"; exit 1
