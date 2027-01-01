@@ -59,8 +59,10 @@
 # NAMED FLOORS (each asserted as a floor arm, never as a pass of the contract):
 #   F1 a call through a TYPED pointer or receiver field (`p->open(x)`, p a `struct ops *` parameter): through= matches a
 #      container by NAME, and p names none. --callees=use_ptr stays silent.
-#   F2 a member or qualified value (`run(obj.lone)`, `self.f`, `ns::qf`, `this.handler`) is no row; C++ `&Cls::sm` is a row since
-#      FN-SLOT S2 (model.h kVrSlotLangs memberPointers), F2b.
+#   F2 a member or qualified value (`run(obj.lone)`, `self.f`, `this.handler`) is no row; C++ `&Cls::sm` is a row since
+#      FN-SLOT S2 (model.h kVrSlotLangs memberPointers), F2b, and C++ `ns::qf` naming a function is a row since CU-1
+#      (ingest_valuerefs.h: a qualified name naming a function is a value use), F2 / F2n: a qualified name that names a
+#      namespace variable (`nv::qf`) or no namespace of the tree (`zz::qf`) stays no row.
 #   F3 a value spelled by an import ALIAS (`import { aliasFn as af }`, `from m import alias_fn as af`) or bound by a
 #      destructured require (`const { reqFn } = require(…)`) is a local binding: no row under the original name.
 #   F4 a function as the OBJECT of a member access (`lone2.name`, `f.__name__`) is no row. JS/TS call forwarders are the
@@ -351,11 +353,14 @@ using LoneT = decltype(lone);                                                   
 namespace ns { int qf(int x) { return x; } }
 struct Cls { static int sm(int x) { return x; } };
 static int run_q(int (*f)(int)) { return f(1); }
-int useQ() { return run_q(ns::qf) + run_q(&Cls::sm); }                           // @X_F2 qualified values (floor)
+int useQ() { return run_q(ns::qf) + run_q(&Cls::sm); }                           // @X_F2 qualified values (rows since CU-1 / FN-SLOT S2)
 static int keepX(int v) { return v; }
 int negLam() { auto g = [lone = 3]() { return lone; }; return g(); }              // @X_N5 an init-capture named like the function
 int negCap(int lone) { auto h = [lone]() { return keepX(lone); }; return h(); }  // @X_N6 a captured parameter
 int negFor(std::vector<int>& v) { int s = 0; for (int lone : v) { s += keepX(lone); } return s; }   // @X_N7 a range-for variable
+namespace nv { int qf = 0; }                                                      // a namespace VARIABLE named like ns::qf
+static int run_i(int v) { return v; }
+int useQN() { return run_i(nv::qf) + run_q(zz::qf); }                             // @X_F2N nv::qf is a variable; zz names no namespace
 EOF
 
 # Controls: direct calls only — no answer here may carry a value-reference attribute, row or legend clause.
@@ -1200,7 +1205,12 @@ arm "X2 callers myOpen: a designated initialiser" \
     cpp --callers=myOpen attr:count=0 attr:value_refs=1 nvr:1 'vr:bind=@X_TABLE;into=table.open'
 arm "X3 negatives: lone (a string, a comment, decltype, an init-capture, a captured parameter, a range-for variable) has its one call and no value row" \
     cpp --callers=lone attr:count=1 ns:1 noattr:value_refs nvr:0
-arm "F2 floor: ns::qf passed as a qualified value — no row" cpp --callers=qf attr:defs=1 noattr:value_refs nvr:0
+arm "F2 ns::qf passed as a qualified value is a value row since CU-1 (it was a floor: no row)" \
+    cpp --callers=qf attr:defs=1 attr:value_refs=1 nvr:1 'vr:bind=@X_F2;into=run_q#arg0;in_id=useQ'
+arm "F2n negatives: nv::qf (a namespace variable) and zz::qf (no such namespace) bind no row to ns::qf; the one F2 row is still seen" \
+    cpp --callers=qf attr:defs=1 attr:value_refs=1 nvr:1 'vr:bind=@X_F2' 'novr:bind=@X_F2N' 'novr:in_id=useQN'
+arm "F2n premise: useQN is indexed and both of its calls are seen (run_q and run_i), so the F2n silence is not a missed file" \
+    cpp --callees=useQN attr:count=2 ns:2 's:n=run_q' 's:n=run_i'
 arm "F2b &Cls::sm (a pointer to a member of Cls) is a value row since FN-SLOT S2" cpp --callers=sm attr:defs=1 attr:value_refs=1
 
 # ── Class members and bare names (final review R1) ───────────────────────────────────────────────────────
