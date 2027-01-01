@@ -1875,7 +1875,11 @@ private:
         if( fam == VrLangFamily::C )
         {
             std::vector<NodeId> members = memberOf( owner, fns, module );
-            return members.empty() && classDefsNamed( owner ) == 0 ? namespaceMembersOf( r, owner, fns ) : members;
+            // CR-1224: a class named `owner` hides the namespace lookup only when it can be the one the qualifier names
+            // (ownerInScope); two classes of that name leave the owner unproven (a floor: no namespace function either)
+            const std::size_t classes    = classDefsNamed( owner );
+            const bool        classHides = classes > 1 || ( classes == 1 && ownerInScope( owner, vrMemberScopeOf( module ) ) );
+            return members.empty() && !classHides ? namespaceMembersOf( r, owner, fns ) : members;
         }
         std::vector<NodeId> out;
         for( const NodeId id : fns )
