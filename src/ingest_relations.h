@@ -1533,11 +1533,11 @@ inline void emitTypeAlias( TypeAliasCtx& cx, TSNode aliasNode, TSNode spec, std:
 // simple_identifier (`pkg::Base #(T)` -> Base, `Outer #(T)::Inner` -> Inner) — the rule tags.scm's `extends` capture uses. An
 // unpacked dimension (`typedef Base arr_t [4];`), any other data type (enum, struct, logic [3:0]), a forward `typedef class C;`
 // and a typedef inside a function or task body (the name graph has no scopes to keep it local) record nothing.
-// true => `n` sits in a function or task body (SystemVerilog), where a typedef is local to it
+// true => `n` sits in a function or task body (SystemVerilog), where a typedef is local to it. The walk runs to the root (a
+// node has finitely many ancestors): a depth cap answering false would let a deeply nested local typedef into the global graph.
 inline bool svInsideSubroutine( TSNode n ) noexcept
 {
-    int guard = 0;
-    for( TSNode up = parentOf( n ); !ts_node_is_null( up ) && guard < 64; up = parentOf( up ), ++guard )
+    for( TSNode up = parentOf( n ); !ts_node_is_null( up ); up = parentOf( up ) )
     {
         if( kindIs( ts_node_type( up ), "function_body_declaration" ) || kindIs( ts_node_type( up ), "task_body_declaration" ) )
         {
@@ -1548,7 +1548,8 @@ inline bool svInsideSubroutine( TSNode n ) noexcept
 }
 
 // The class a typedef's data_type names: its one class_type's LAST simple_identifier, or its one bare name; null otherwise.
-inline TSNode svAliasTargetName( TSNode dataType ) noexcept
+// Cursor scans (src/infra/tschildren.h): comments are named children, so an indexed loop over a comment flood is quadratic.
+inline TSNode svAliasTargetName( TSNode dataType )   // A4-F25: NOT noexcept — the cursor allocates
 {
     if( ts_node_named_child_count( dataType ) != 1 )
     {
@@ -1562,35 +1563,38 @@ inline TSNode svAliasTargetName( TSNode dataType ) noexcept
     TSNode last {};
     if( kindIs( ts_node_type( only ), "class_type" ) )
     {
-        for( std::uint32_t childIndex = 0; childIndex < ts_node_named_child_count( only ); ++childIndex )
+        ChildCursor cursor( only );
+        forEachNamedChild( only, cursor.cur, [ & ]( TSNode c )
         {
-            if( const TSNode c = ts_node_named_child( only, childIndex ); kindIs( ts_node_type( c ), "simple_identifier" ) )
+            if( kindIs( ts_node_type( c ), "simple_identifier" ) )
             {
                 last = c;
             }
-        }
+            return true;
+        } );
     }
     return last;
 }
 
 // A type_declaration's {alias name, target name} nodes: its data_type, then the simple_identifier the type_name field holds,
 // with nothing named after it (an unpacked dimension: an array alias) — both null when the typedef is no plain class alias.
-inline std::pair<TSNode, TSNode> svTypedefAliasAndTarget( TSNode n ) noexcept
+inline std::pair<TSNode, TSNode> svTypedefAliasAndTarget( TSNode n )   // A4-F25: NOT noexcept — the cursor allocates
 {
-    TSNode              dataType {};
-    TSNode              aliasNode {};
-    const std::uint32_t count = ts_node_named_child_count( n );
-    for( std::uint32_t childIndex = 0; childIndex < count; ++childIndex )
+    TSNode      dataType {};
+    TSNode      aliasNode {};
+    bool        arrayAlias = false;
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode c )
     {
-        const TSNode           c  = ts_node_named_child( n, childIndex );
         const std::string_view ct = ts_node_type( c );
         if( ct.ends_with( "_comment" ) )
         {
-            continue;   // block_comment / one_line_comment, the grammar's two comment kinds
+            return true;   // block_comment / one_line_comment, the grammar's two comment kinds
         }
         if( !ts_node_is_null( aliasNode ) )
         {
-            return {};   // an unpacked dimension after the name
+            arrayAlias = true;   // an unpacked dimension after the name
+            return false;
         }
         if( ts_node_is_null( dataType ) && ct == "data_type" )
         {
@@ -1600,9 +1604,39 @@ inline std::pair<TSNode, TSNode> svTypedefAliasAndTarget( TSNode n ) noexcept
         {
             aliasNode = c;
         }
+        return true;
+    } );
+    if( arrayAlias )
+    {
+        return {};
     }
     const TSNode target = ts_node_is_null( aliasNode ) ? TSNode {} : svAliasTargetName( dataType );
     return ts_node_is_null( target ) ? std::pair<TSNode, TSNode> {} : std::pair { aliasNode, target };
+}
+
+// SystemVerilog DEPENDENT BASE (LangFacts::typeParameterBaseDropped): is `nameNode`, the base tags.scm captured from a class's
+// `extends` clause, written unqualified as one of that class's own type parameters (`class C #(type T = B) extends T`)? Then it
+// names no class, even one called T elsewhere in the tree: the base is whatever T is bound to at each specialization. The C++
+// counterpart is baseNamesTemplateParameter (ingest_names.h), which reads `template <…>` lists only.
+inline bool svBaseNamesTypeParameter( TSNode classDecl, TSNode nameNode, std::string_view src )   // A4-F25: NOT noexcept — cursors allocate
+{
+    if( ts_node_is_null( classDecl ) || !ts_node_is_null( ts_node_prev_named_sibling( nameNode ) ) )
+    {
+        return false;   // `extends pkg::T`: a qualified name is a class
+    }
+    const std::string_view base   = nodeTextOf( nameNode, src );
+    const TSNode           params = firstChildOfKind( classDecl, true, { "parameter_port_list" } );
+    if( base.empty() || ts_node_is_null( params ) )
+    {
+        return false;
+    }
+    // parameter_port_list > parameter_port_declaration > [parameter_declaration >] type_parameter_declaration > list_of_type_assignments
+    // > type_assignment: four levels for `#(type T = B)`, five for `#(parameter type T = B)`
+    return anyChildBelow( params, 5, true, [ & ]( TSNode c )
+    {
+        return kindIs( ts_node_type( c ), "type_assignment" ) && ts_node_named_child_count( c ) > 0
+            && nodeTextOf( ts_node_named_child( c, 0 ), src ) == base;   // `type T = B`: the assignment's first name is the parameter
+    } );
 }
 
 inline void svCaptureTypeAlias( TypeAliasCtx& cx, TSNode n, const char* t )

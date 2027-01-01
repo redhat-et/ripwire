@@ -3498,6 +3498,12 @@ inline void emitCapturedBase( const TagsFile& file, TagsSinks& sinks, const Tags
         emitCapturedImplBase( m.name.node, m.implementor, parentOf( m.implementor ), file.fileId, file.le.lang, file.src, sinks.refs );
         return;
     }
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( langFacts( file.le.lang ).typeParameterBaseDropped && svBaseNamesTypeParameter( parentOf( m.roleNode ), m.name.node, file.src ) )
+    {
+        return;   // `class C #(type T = B) extends T`: a dependent base names no class (ingest_relations.h svBaseNamesTypeParameter)
+    }
+#endif
     emitBaseRef( m.name.node, file.fileId, file.le.lang, file.src, sinks.refs, parentOf( m.roleNode ) );
 }
 
