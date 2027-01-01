@@ -4456,7 +4456,10 @@ constexpr std::uint32_t kIngestParserVerMirror    = 498;  // MUST equal ingest.c
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
 inline constexpr std::uint32_t kSvIdentityBase   = 50000;
 inline constexpr std::uint32_t kSvIdentityStride = 5000;
-inline constexpr std::uint32_t kSvExtractionRev  = 1;   // bump on an ON-only extraction change; 1 = SV tf port counts (CodeRabbit 4990586374)
+inline constexpr std::uint32_t kSvExtractionRev  = 2;   // bump on an ON-only extraction change; 1 = SV tf port counts (CodeRabbit 4990586374)
+                                                        // 2 = fix/sv-super-and-decisions (SV-123): `extends` bases and typedef aliases, super.m()
+                                                        //   as SuperObj, SV decision counts — all under RIPWIRE_HAVE_SYSTEMVERILOG, so the default
+                                                        //   identity (kParserVer) is unchanged and only ON caches retire
 inline constexpr std::uint32_t kSvIdentityOffset = kSvIdentityBase + kSvExtractionRev * kSvIdentityStride;
 static_assert( kIngestParserVerMirror < kSvIdentityStride && kSvIdentityOffset + kSvIdentityStride <= 100000,
                "the SystemVerilog identity range must stay above every default kParserVer and below 100000" );
