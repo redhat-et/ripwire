@@ -324,7 +324,8 @@ GATE_BUDGET_SEC = {
                                          # 6 workers to 2 (BINOVERRIDE_JOBS) after a 16 GB dev machine ran out of
                                          # memory; the 900 predates that. Measured alone at 2 workers on an M-series
                                          # Mac: 983 s wall, rc=0, so every local pargates run hit rc=124 at 900 s.
-                                         # CI passes BINOVERRIDE_JOBS=6 and is unaffected. 2000 is ~2x that run.
+                                         # CI's 6-worker pool is unchanged; its scale-4 legs now get 2000 s instead
+                                         # of 1200 s (scale 8 stays at 2400 s). 2000 is ~2x that run.
     "estchargecheck.sh":          900,   # ~26 s idle local; rc=124 at the flat cap on all ubuntu legs.
     "pagingsweepcheck.sh":        2400,  # ~34 s idle local; rc=124 at the flat cap on all ubuntu legs. 2026-10-09 (train 26c):
                                          # under CI's --budget-scale 4 the 900 here lost to the 1200 s scaled default, and the
