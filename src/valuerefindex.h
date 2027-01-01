@@ -1875,11 +1875,7 @@ private:
         if( fam == VrLangFamily::C )
         {
             std::vector<NodeId> members = memberOf( owner, fns, module );
-            // CR-1224: a class named `owner` hides the namespace lookup only when it can be the one the qualifier names
-            // (ownerInScope); two classes of that name leave the owner unproven (a floor: no namespace function either)
-            const std::size_t classes    = classDefsNamed( owner );
-            const bool        classHides = classes > 1 || ( classes == 1 && ownerInScope( owner, vrMemberScopeOf( module ) ) );
-            return members.empty() && !classHides ? namespaceMembersOf( r, owner, fns ) : members;
+            return members.empty() && !classHidesNamespace( owner, module ) ? namespaceMembersOf( r, owner, fns ) : members;
         }
         std::vector<NodeId> out;
         for( const NodeId id : fns )
@@ -1892,6 +1888,14 @@ private:
             }
         }
         return out;
+    }
+    // CR-1224: does an in-tree class named `owner` stand where `[&]owner::m` written at `via` (model.h VrMemberScope) looks, so the
+    // namespace lookup is closed? Only when it can be the one the qualifier names (ownerInScope); two classes of that name leave
+    // the owner unproven (a floor: no namespace function either).
+    bool classHidesNamespace( std::string_view owner, std::string_view via ) const
+    {
+        const std::size_t classes = classDefsNamed( owner );
+        return classes > 1 || ( classes == 1 && ownerInScope( owner, vrMemberScopeOf( via ) ) );
     }
     // FN-SLOT S2 (C++ `&Cls::m`): the methods a pointer to `owner`'s member `m` (`fns` = the functions named m) MAY run, as a
     // candidate SET: the definitions with a body of the declaring class (owner itself, else — F-3 — the nearest base that
@@ -2055,20 +2059,26 @@ private:
             const EditCheckScopeIndex& index = scopeIndexOf( fileId );
             for( std::size_t c = 0, n = index.ok ? index.chainAfter.size() : 0; c < n; ++c )
             {
-                std::string prefix;
-                for( const std::string& label : index.chainAfter[ c ] )
-                {
-                    if( label != kAnonymousNamespaceLabel )
-                    {
-                        prefix += prefix.empty() ? "" : "::";
-                        prefix += label;
-                        paths.try_emplace( prefix, char( 1 ) );
-                    }
-                }
+                addScopePrefixes( index.chainAfter[ c ], paths );
             }
             it = m_scopePathsOf.emplace( fileId, std::move( paths ) ).first;
         }
         return it->second.contains( joined );
+    }
+    // every prefix of scope chain `chain` ("a", "a::b", …; an anonymous namespace adds no segment) into `paths`
+    static void addScopePrefixes( std::span<const std::string> chain, HashMap<std::string, char>& paths )
+    {
+        std::string prefix;
+        for( const std::string& label : chain )
+        {
+            if( label == kAnonymousNamespaceLabel )
+            {
+                continue;
+            }
+            prefix += prefix.empty() ? "" : "::";
+            prefix += label;
+            paths.try_emplace( prefix, char( 1 ) );
+        }
     }
     // CR-1224: the length of the innermost scope enclosing the site (a prefix of at.site) where the qualifier's first segment
     // names a scope, as C++ lookup finds it: one a candidate is read from (`found`), or a namespace or class that r's file or a
