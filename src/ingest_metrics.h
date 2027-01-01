@@ -3224,37 +3224,73 @@ inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) no
 }
 
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
-// SystemVerilog (gmlarumbe tree-sitter-systemverilog v0.5.0): the if node holds its else-if arms. `if (a) … else if (b) …
-// else …` is ONE conditional_statement with one cond_predicate per `if` — or, where the GLR parse took the other reading,
-// an else arm whose statement_or_null wraps the next conditional_statement (both shapes occur in one chain). Each
-// cond_predicate is a decision; each `else` costs a flat +1 (cognitive), once: an else that wraps a linked if leaves its
-// +1 to that if (elseIfLink). Is `stmt` (a statement_or_null) exactly one unlabelled statement holding an if?
-inline TSNode svWrappedIf( TSNode stmt ) noexcept
-{
-    const auto only = []( TSNode n ) noexcept { return ts_node_named_child_count( n ) == 1 ? ts_node_named_child( n, 0 ) : TSNode {}; };
-    const TSNode statement = only( stmt );
-    if( ts_node_is_null( statement ) || !kindIs( ts_node_type( statement ), "statement" ) )
-    {
-        return TSNode {};
-    }
-    const TSNode item = only( statement );
-    if( ts_node_is_null( item ) || !kindIs( ts_node_type( item ), "statement_item" ) )
-    {
-        return TSNode {};
-    }
-    const TSNode cond = only( item );
-    return !ts_node_is_null( cond ) && kindIs( ts_node_type( cond ), "conditional_statement" ) ? cond : TSNode {};
-}
-
 // The grammar's two comment kinds (`/* … */`, `// …`): an extra that may sit between `else` and the `if` it opens.
 inline bool svIsComment( const char* t ) noexcept
 {
     return std::string_view( t ).ends_with( "_comment" );   // the grammar names no other kind `…_comment`
 }
 
+// The one named child of `n` that is no attribute_instance and no comment (`else (* mark *) if`, IEEE 1800 §5.12), or null
+// when there is none or more than one (a label beside the statement item, a block).
+inline TSNode svOnlyItem( TSNode n )   // A4-F25: NOT noexcept — the cursor allocates
+{
+    TSNode      item {};
+    int         items = 0;
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode c )
+    {
+        const char* const t = ts_node_type( c );
+        if( kindIs( t, "attribute_instance" ) || svIsComment( t ) )
+        {
+            return true;
+        }
+        item = c;
+        return ++items < 2;
+    } );
+    return items == 1 ? item : TSNode {};
+}
+
+// SystemVerilog (gmlarumbe tree-sitter-systemverilog v0.5.0): the if node holds its else-if arms. `if (a) … else if (b) …
+// else …` is ONE conditional_statement with one cond_predicate per `if` — or, where the GLR parse took the other reading,
+// an else arm whose statement_or_null wraps the next conditional_statement (both shapes occur in one chain). Each
+// cond_predicate is a decision; each `else` costs a flat +1 (cognitive), once: an else that wraps a linked if leaves its
+// +1 to that if (elseIfLink).
+// Is `stmt` (a statement_or_null) exactly one unlabelled statement holding an if (attributes and comments aside)?
+inline TSNode svWrappedIf( TSNode stmt )   // not noexcept: svOnlyItem
+{
+    const TSNode statement = svOnlyItem( stmt );
+    if( ts_node_is_null( statement ) || !kindIs( ts_node_type( statement ), "statement" ) )
+    {
+        return TSNode {};
+    }
+    const TSNode item = svOnlyItem( statement );
+    if( ts_node_is_null( item ) || !kindIs( ts_node_type( item ), "statement_item" ) )
+    {
+        return TSNode {};
+    }
+    const TSNode cond = svOnlyItem( item );
+    return !ts_node_is_null( cond ) && kindIs( ts_node_type( cond ), "conditional_statement" ) ? cond : TSNode {};
+}
+
+// Is case item `n` no arm: every named child a compiler directive (`ifdef / `else / `endif written between the arms, which the
+// grammar parses as an item of their own) or a comment? The arms between the directives still count, as a C++ `case` inside an
+// `#ifdef` does.
+inline bool svDirectiveOnly( TSNode n )   // A4-F25: NOT noexcept — the cursor allocates
+{
+    bool        arm = false;
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode c )
+    {
+        const std::string_view t = ts_node_type( c );
+        arm = !t.ends_with( "_directive" ) && !t.ends_with( "_comment" );
+        return !arm;
+    } );
+    return !arm;
+}
+
 // Is conditional_statement `n` the else arm of an enclosing one (its statement_or_null follows an `else` token, comments between
 // them skipped: `else /* arm */ if` and `else` / `// arm` / `if` are links too)?
-inline bool svIsElseIfLink( TSNode n ) noexcept
+inline bool svIsElseIfLink( TSNode n )   // not noexcept: svWrappedIf
 {
     TSNode stmt = n;
     for( int up = 0; up < 3; ++up )
@@ -3279,7 +3315,8 @@ inline bool svIsElseIfLink( TSNode n ) noexcept
 // leave SystemVerilog to it):
 //   conditional_statement   +1 per cond_predicate (if / else if), a nesting level, flat +1 per `else` (svIsElseIfLink)
 //   case_statement / randcase_statement   the container: no decision, one nesting level (a switch: flat +1 cognitive)
-//   case_item / case_inside_item / case_pattern_item / randcase_item   +1 per arm, none for the `default:` arm
+//   case_item / case_inside_item / case_pattern_item / randcase_item   +1 per arm, none for the `default:` arm, none for an item
+//                           that holds only a compiler directive (`ifdef / `else / `endif between the arms: svDirectiveOnly)
 //   loop_statement          +1 and a nesting level: for, foreach, while, do…while, repeat, forever (Rust's `loop` counts too)
 //   conditional_expression  the ternary: +1 and a nesting level, as everywhere
 //   expression              +1 when its operator is && or || (Myers' extension, cc_isBooleanJoin)
@@ -3320,7 +3357,7 @@ inline CcKeywordFacts cc_svControlFacts( TSNode n, Lang lang, std::string_view s
     }
     if( kindIs( t, "case_item" ) || kindIs( t, "case_inside_item" ) || kindIs( t, "case_pattern_item" ) || kindIs( t, "randcase_item" ) )
     {
-        return { .decisions = ev_hasAnonKeyword( n, src, "default" ) ? 0u : 1u };
+        return { .decisions = ev_hasAnonKeyword( n, src, "default" ) || svDirectiveOnly( n ) ? 0u : 1u };
     }
     if( kindIs( t, "loop_statement" ) || kindIs( t, "conditional_expression" ) )
     {

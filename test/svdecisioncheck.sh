@@ -13,12 +13,15 @@
 #   (S) values    cx, ccx and nest of each SV def equal the hand count — the same numbers the C++ twin of each def reads.
 #   (C) control   the C++ twins in the same tree read their known values (no other language moved), and the module itself is
 #                 still not measured (cx="0").
+#                 f_attr: an attribute between `else` and `if` keeps the link, f_label: a label still breaks it; f_ifdef: an item holding only a compiler directive
+#                 (`ifdef / `else / `endif between the arms) is no arm (CodeRabbit on #1225).
 #   (W) twins     each SV chain reads its C++ twin's numbers, read from this run (dec_c / dec_l: a comment between `else` and
 #                 `if`, in a chain long enough for the parse to take the nested shape). A comma case list is the one shape
 #                 pinned to DIFFER: `1, 2, 3:` is one arm (one decision), C's `case 1: case 2: case 3:` three.
 # Red on a build before the fix: (S); dec_c / dec_l and (W) also on the first cut of this branch (the comment broke the link:
 # 16/35/6). Mutants killed: the case container counted (f_case), the default arm counted (f_case, f_casezx), the nested else-if
-# read as a fresh if (decode's nest and ccx), the comment not skipped (dec_c, dec_l).
+# read as a fresh if (decode's nest and ccx), the comment not skipped (dec_c, dec_l). Red on bf44db9ab (#1225 before its review
+# round): f_attr 4/8/3 and f_ifdef 7/1/1.
 #
 # SVCHECK_EXPECT is test/svcheck.sh's switch: `on` makes a build without the grammar a FAILURE; unset, the gate prints one SKIP
 # line there and exits 0.
@@ -194,6 +197,28 @@ module cxm;
       default: return 0;
     endcase
   endfunction
+  function automatic int f_attr(input int a, b, c);
+    if (a) return 1;
+    else (* mark = 1 *) if (b) return 2;
+    else (* mark = 2 *) if (c) return 3;
+    return 0;
+  endfunction
+  function automatic int f_label(input int a, b);
+    if (a) return 1;
+    else lbl: if (b) return 2;
+    return 0;
+  endfunction
+  function automatic int f_ifdef(input int a);
+    case (a)
+`ifdef FOO
+      0: return 1;
+`else
+      2: return 4;
+`endif
+      1: return 3;
+      default: return 2;
+    endcase
+  endfunction
 endmodule
 SV
 cat >"$FIX/twin.cpp" <<'CPP'
@@ -310,7 +335,10 @@ sv = {"f_line":   ("1",  "0",  "0"),
       "decode":   ("16", "15", "1"),    # 15 conditions; else-ifs flat whichever shape the parse took
       "dec_c":    ("16", "15", "1"),    # the same chain with `else /* arm */ if`: a comment keeps the link
       "dec_l":    ("16", "15", "1"),    # and with a `// arm` line between `else` and `if`
-      "f_comma":  ("3",  "1",  "1")}    # RULE: a comma list `1, 2, 3:` is ONE arm (C's `case 1: case 2: case 3:` is three)
+      "f_comma":  ("3",  "1",  "1"),    # RULE: a comma list `1, 2, 3:` is ONE arm (C's `case 1: case 2: case 3:` is three)
+      "f_attr":   ("4",  "3",  "1"),    # `else (* mark *) if`: an attribute on the else arm keeps the link (f_chain's numbers less the else)
+      "f_label":  ("3",  "4",  "2"),    # `else lbl: if`: a label is no attribute, so the if is a nested one (as C's labeled statement)
+      "f_ifdef":  ("4",  "1",  "1")}    # 3 arms + default; the `ifdef / `else / `endif items between them are no arms
 seen = [n for n in sv if n in got]
 (ok if len(seen) == len(sv) else no)(f"(P) --metrics lists {len(seen)}/{len(sv)} SV functions and tasks")
 for n, want in sv.items():
