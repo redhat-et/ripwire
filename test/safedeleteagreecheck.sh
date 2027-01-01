@@ -28,7 +28,12 @@
 #           file naming the def's source (X6, cffi set_source), Swift/cgo/cffi calls of a header static inline (X7), a
 #           pybind11 registration with the Python call and read of the bound name (X8), a C-family file's import row
 #           (X10, transmission's `#include <set>` beside a static `set`). The premise arm counts the Python names and
-#           fails unless the ingest records the extern twin's read.
+#           fails unless the ingest records the extern twin's read. X11 (PR #1223 review): a .c static whose file a
+#           header includes only through a macro (`#define LKM_IMPL "lkm.c"` / `#include LKM_IMPL`) keeps its Python read —
+#           an unexpanded include may name the def's file, so it disarms the filter as a literal `#include "lkm.c"` does.
+#
+# Every binary call is logged with its exit status; the E arm fails when any exited nonzero (an answer printed before a
+# crash or a sanitizer exit is no PASS) and fails on zero logged calls.
 #
 # Usage:  test/safedeleteagreecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/safedeleteagreecheck.sh
 set -u
@@ -93,8 +98,13 @@ mk al.cpp 'namespace gk { template <class T> struct MicroK { T v; }; }
 using gemm_t = gk::MicroK<int>;
 int gsize() { return sizeof(gemm_t); }'
 
-sd(){ "$BIN" "$FIX" --no-cache --legend=compact --safe-delete="$1" 2>/dev/null | grep -o '<safe-delete [^>]*' | head -1; }
-uses(){ "$BIN" "$FIX" --no-cache --legend=compact --uses="$1" 2>/dev/null | grep -o '<uses [^>]*' | head -1; }
+RCLOG="$TMP/rc.log"; : > "$RCLOG"
+rb(){   # ARGS... -> the binary's stdout; its exit status is logged to RCLOG (read by the E arm), since a pipeline reports head's
+    local out rc; out="$( "$BIN" "$@" 2>/dev/null )"; rc=$?
+    printf '%s %s\n' "$rc" "$*" >> "$RCLOG"; printf '%s\n' "$out"
+}
+sd(){ rb "$FIX" --no-cache --legend=compact --safe-delete="$1" | grep -o '<safe-delete [^>]*' | head -1; }
+uses(){ rb "$FIX" --no-cache --legend=compact --uses="$1" | grep -o '<uses [^>]*' | head -1; }
 at(){ printf '%s' "$1" | grep -o " $2=\"[^\"]*\"" | head -1 | sed 's/.*="//; s/"$//'; }
 
 read_arm(){   # ARM SYM WHAT
@@ -129,7 +139,7 @@ else no "A disagreement on:$bad"; fi
 echo "-- D: a definition's own rows are no use"
 own_arm(){   # ARM SYM OWN_P WANT(used|unused) WHAT
     local s u ur defs sdu cnt own risk cl
-    s="$( sd "$2" )"; ur="$( "$BIN" "$FIX" --no-cache --legend=compact --uses="$2" 2>/dev/null )"; u="$( printf '%s' "$ur" | grep -o '<uses [^>]*' | head -1 )"
+    s="$( sd "$2" )"; ur="$( rb "$FIX" --no-cache --legend=compact --uses="$2" )"; u="$( printf '%s' "$ur" | grep -o '<uses [^>]*' | head -1 )"
     defs="$( at "$s" defs )"; sdu="$( at "$s" uses )"; cnt="$( at "$u" count )"; risk="$( at "$s" risk )"; cl="$( at "$s" callers )"
     own="$( printf '%s' "$ur" | grep -oE '<u role="(write|read)" p="'"$3"'"' | wc -l | tr -d ' ' )"
     if [ "${defs:-0}" -eq 0 ]; then no "$1 premise: $2 not found"; return; fi
@@ -149,6 +159,13 @@ own_arm K2 Lonely  v.py:9 unused "a class never named"
 echo "-- S: the sites --uses counts beyond the direct scan"
 read_arm M1 noteMetric "called only through the function-like macro NOTE"
 read_arm L1 MicroK     "read only through the alias gemm_t (sizeof)"
+# S2 (PR #1223 review): the per-macro ceiling (one row per file per macro) withholds NOTE's second site in m.cpp from --uses'
+# count= and from uses= alike; --uses says so (via_macro_capped= via_macro_next=), and --safe-delete must say the same.
+uS2="$( uses noteMetric )"; sS2="$( sd noteMetric )"; capU="$( at "$uS2" via_macro_capped )"
+if [ "${capU:-0}" -lt 1 ]; then no "S2 premise: --uses=noteMetric carries no via_macro_capped= (${capU:-none}) — the ceiling withheld nothing to disclose"
+elif [ "$( at "$sS2" via_macro_capped )" = "$capU" ] && [ "$( at "$sS2" via_macro_next )" = "$( at "$uS2" via_macro_next )" ]; then
+    ok "S2 the macro ceiling's cut: --uses and --safe-delete both carry via_macro_capped=$capU via_macro_next=$( at "$sS2" via_macro_next )"
+else no "S2 --uses carries via_macro_capped=$capU via_macro_next=$( at "$uS2" via_macro_next ) but --safe-delete carries via_macro_capped=$( at "$sS2" via_macro_capped ) via_macro_next=$( at "$sS2" via_macro_next ) — an undisclosed cut of uses="; fi
 
 echo "-- N: no use, and the disclosure"
 d="$( sd neverNamed )"; u="$( uses neverNamed )"
@@ -159,7 +176,10 @@ d="$( sd Gemm )"
 if [ -z "$( at "$d" defs )" ]; then no "N3 premise: Gemm not found"
 elif [ "$( at "$d" risk )" != "none-found" ]; then ok "N3 a class named only in a type alias: risk=$( at "$d" risk ) uses=$( at "$d" uses ) (the read scan sees no type mention; the floor stays)"
 else no "N3 a class named only in \`using GemmF = mg::Gemm<float>;\` reads none-found: the read scan does not see type mentions, so its floor must stay"; fi
-roster="$( "$BIN" "$FIX" --doctor 2>/dev/null | grep -oE 'rich_verbs="[^"]*"' | head -1 )"
+# --doctor exits 1 when a setup check fails (its legend says so; binary-path reads the host), so 0 and 1 are both an answer
+droster="$( "$BIN" "$FIX" --doctor 2>/dev/null )"; drc=$?
+printf '%s %s\n' "$( [ "$drc" -le 1 ] && echo 0 || echo "$drc" )" "--doctor (exit $drc)" >> "$RCLOG"
+roster="$( printf '%s' "$droster" | grep -oE 'rich_verbs="[^"]*"' | head -1 )"
 case "$roster" in
     *safe-delete*) ok "N2 --doctor $roster names safe-delete" ;;
     "")            no "N2 premise: --doctor printed no rich_verbs= roster" ;;
@@ -216,12 +236,12 @@ mkl usebind.py 'import m
 print(m.twice(3))
 cb = m.twice'
 
-lraw(){ "$BIN" "$LK" --no-cache --legend=compact "$@" 2>/dev/null; }
+lraw(){ rb "$LK" --no-cache --legend=compact "$@"; }
 lsd(){ lraw --safe-delete="$1" | grep -o '<safe-delete [^>]*' | head -1; }
 lmcp(){   # SYM -> the MCP uses payload (the verb's own scan, mcpverbs.h usesText)
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
         '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$LK"'","symbol":"'"$1"'"}}}' \
-        | "$BIN" --mcp 2>/dev/null | tail -1 | python3 -c 'import sys, json; r = json.load(sys.stdin); print(r["result"]["content"][0]["text"] if "result" in r else "__ERROR__")'
+        | rb --mcp | tail -1 | python3 -c 'import sys, json; r = json.load(sys.stdin); print(r["result"]["content"][0]["text"] if "result" in r else "__ERROR__")'
 }
 rows(){ printf '%s' "$1" | grep -oE '<u role="[a-z]+" p="'"$2"'[^"]*"' | wc -l | tr -d ' '; }   # OUT FILE-PREFIX -> rows at that file
 
@@ -272,6 +292,26 @@ m1="$( lmcp lk_static )"; m2="$( lmcp lk_extern )"
 if [ "$( rows "$m2" x.py )" -lt 1 ]; then no "X9 premise: the MCP uses verb lists no x.py row for lk_extern — it reads no Python read to judge"
 elif [ "$( rows "$m1" x.py )" -eq 0 ] && [ "$( at "$( printf '%s' "$m1" | grep -o '<uses [^>]*' | head -1 )" count )" = "0" ]; then ok "X9 MCP uses: lk_static has no x.py row (count=0), lk_extern keeps its own — the CLI's rule, one filter"
 else no "X9 MCP uses: lk_static lists $( rows "$m1" x.py ) x.py row(s), count=$( at "$( printf '%s' "$m1" | grep -o '<uses [^>]*' | head -1 )" count ) (want 0/0)"; fi
+
+# X11: its own tree, since an unexpanded include disarms the filter for every static of the tree (X1/X9 keep theirs armed).
+# The stored include target is the macro's name, never the file it expands to, so no basename test can clear it.
+LM="$TMP/lm"
+mkdir -p "$LM/csrc" "$LM/inc"
+printf '%s\n' 'static int lkm_worker(int x) { return x + 1; }' 'int lkm_entry(int x) { return lkm_worker(x); }' > "$LM/csrc/lkm.c"
+printf '%s\n' '#define LKM_IMPL "lkm.c"' '#include LKM_IMPL' > "$LM/inc/pick.h"
+printf '%s\n' 'def run(w):' '    return lkm_worker + w' > "$LM/x.py"
+named=$( grep -cF lkm_worker "$LM/x.py" ); spelled=$( grep -cF lkm.c "$LM/x.py" )
+u11="$( rb "$LM" --no-cache --legend=compact --uses=lkm_worker )"; s11="$( rb "$LM" --no-cache --legend=compact --safe-delete=lkm_worker | grep -o '<safe-delete [^>]*' | head -1 )"
+c11="$( at "$( printf '%s' "$u11" | grep -o '<uses [^>]*' | head -1 )" count )"
+if [ "$named" -ne 1 ] || [ "$spelled" -ne 0 ] || [ -z "$( at "$s11" defs )" ]; then no "X11 premise: x.py names lkm_worker $named time(s) (want 1), spells lkm.c $spelled (want 0), defs=$( at "$s11" defs )"
+elif [ "$( rows "$u11" x.py )" -eq 1 ] && [ "$( at "$s11" uses )" = "$c11" ]; then ok "X11 a .c static included only through a macro (#include LKM_IMPL): the x.py read is kept, --uses count=$c11 = --safe-delete uses=$( at "$s11" uses )"
+else no "X11 #include LKM_IMPL: x.py rows=$( rows "$u11" x.py ) (want 1), --uses count=${c11:-none} --safe-delete uses=$( at "$s11" uses )"; fi
+
+echo "-- E: every binary call exited 0"
+calls=$( wc -l < "$RCLOG" | tr -d ' ' ); nz=$( grep -cv '^0 ' "$RCLOG" )
+if [ "$calls" -eq 0 ]; then no "E premise: no binary call was logged"
+elif [ "$nz" -eq 0 ]; then ok "E all $calls binary calls exited 0"
+else no "E $nz of $calls binary calls exited nonzero, e.g. $( grep -v '^0 ' "$RCLOG" | head -1 )"; fi
 
 [ "$fail" -eq 0 ] && { echo "safedeleteagreecheck: ALL PASS"; exit 0; }
 echo "safedeleteagreecheck: SOME FAILED"; exit 1
