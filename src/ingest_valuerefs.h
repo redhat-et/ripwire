@@ -3,7 +3,7 @@
 #error "ingest_valuerefs.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp"
 #endif
 
-#include "aliasdef.h"          // aliasShapeOf — VrUsings::noteAlias
+#include "aliasdef.h"          // aliasShapeOf — VrNsAliases::note
 #include "infra/firedlist.h"   // commaJoin — VrUsings::directivesJoined
 
 // ingest_valuerefs.h — REFERENCE-AS-VALUE capture: a function NAMED in a value position (a struct-field or
@@ -682,12 +682,15 @@ struct VrUsings
     {
         return rw::commaJoin( directives );
     }
+};
 
-    // CU-1: this file's namespace aliases so far, `namespace kk = a::b;` as ( kk, "a::b" ) (aliasdef.h reads the target). Fix round 1:
-    // one declared in a BLOCK is in force only inside that block (its byte span); one declared at file scope everywhere after it;
-    // one declared in a namespace body N where the use sits inside N, or where the file has a `using namespace` naming N (a
-    // directive anywhere in the file: the floor directives already are).
-    struct NsAlias
+// CU-1 (C++ value rows, memberPointerValueAt): this file's namespace aliases so far, `namespace kk = a::b;` as ( kk, "a::b" )
+// (aliasdef.h reads the target). Fix round 1: one declared in a BLOCK is in force only inside that block (its byte span); one
+// declared at file scope everywhere after it; one declared in a namespace body N where the use sits inside N, or where the file
+// has a `using namespace` naming N (a directive anywhere in the file: the floor VrUsings::directives already is).
+struct VrNsAliases
+{
+    struct Entry
     {
         std::string   alias;
         std::string   target;
@@ -695,26 +698,26 @@ struct VrUsings
         std::uint32_t blockStart = 0;     // a block declaration's span; both 0 for a file or namespace one
         std::uint32_t blockEnd   = 0;
     };
-    std::vector<NsAlias> nsAliases;
-    void noteAlias( TSNode n, std::string_view src, const TSNode* block, std::string declPath )
+    std::vector<Entry> entries;
+    void note( TSNode n, std::string_view src, const TSNode* block, std::string declPath )
     {
         const TSNode     name  = fieldChild( n, NodeField::Name );
         const AliasShape shape = aliasShapeOf( Lang::Cpp, n );
         if( !ts_node_is_null( name ) && shape.form == AliasForm::NamespaceAlias )
         {
-            nsAliases.push_back( { std::string( nodeTextOf( name, src ) ), std::string( nodeTextOf( shape.target, src ) ), std::move( declPath ),
+            entries.push_back( { std::string( nodeTextOf( name, src ) ), std::string( nodeTextOf( shape.target, src ) ), std::move( declPath ),
                                    block != nullptr ? ts_node_start_byte( *block ) : 0u, block != nullptr ? ts_node_end_byte( *block ) : 0u } );
         }
     }
     // The target of the alias `seg` names at byte `at` (`site()`: the scope path enclosing `at`, read only when a namespace-body alias
     // of that name is met), the latest declaration in force there; "" when `seg` is no alias there.
     template <class Site>
-    std::string_view aliasTarget( std::string_view seg, std::uint32_t at, const Site& site ) const
+    std::string_view targetAt( std::string_view seg, std::uint32_t at, const Site& site, std::span<const std::string> directives ) const
     {
         std::string_view target;
         std::string      here;
         bool             hereRead = false;
-        for( const NsAlias& a : nsAliases )
+        for( const Entry& a : entries )
         {
             if( a.alias != seg )
             {
@@ -2387,7 +2390,7 @@ private:
     // CU-1: the same row for a qualified name written WITHOUT `&` (`ns::f`, a static member `Cls::f`) and for a template-id tail
     // (`&ns::kern<T>`, `ns::kern<T>`): m is the template's name. When no class of the tree is named by the owner segment, the row
     // names the namespace function whose whole namespace path the written qualifier names (valuerefindex.h namespaceMembersOf). A
-    // leading segment that names a namespace alias in force there (`namespace kk = a::b;`, VrUsings::aliasTarget) is read as the
+    // leading segment that names a namespace alias in force there (`namespace kk = a::b;`, VrNsAliases::targetAt) is read as the
     // alias's target. A std-rooted chain without `&`, read after that expansion, is no row (no standard-library name is defined
     // in the tree, and `std::` values are the bulk of qualified values).
     void memberPointerValueAt( std::size_t i )
@@ -2397,7 +2400,7 @@ private:
             return;
         }
         WrittenChain w = writtenChain( m_anc[i].node );
-        if( !w.namesMember() || !expandAlias( w, ts_node_start_byte( m_anc[i].node ) ) || ( !addressOfAt( i ) && w.segs.front() == "std" ) )
+        if( !w.namesMember() || !expandAlias( w ) || ( !addressOfAt( i ) && w.segs.front() == "std" ) )
         {
             return;   // `&::f`: the global namespace, no class; an operator / destructor name; a std value without `&` (fix round 1: read
                       // after the alias expansion, so `namespace ch = std::chrono; ch::now` is std's too)
@@ -2422,6 +2425,7 @@ private:
         std::vector<std::string_view> segs;
         TSNode                        name {};
         bool                          anchored = false;   // `::a::f`: no scope node at the top
+        std::uint32_t                 at       = 0;       // where the chain is written (the alias in force there, expandAlias)
         bool namesMember() const noexcept
         {
             return !segs.empty() && !segs.back().empty() && !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "identifier" );
@@ -2433,6 +2437,7 @@ private:
         TSNode       scope = child( q, m_fScope );
         w.name             = child( q, m_fName );
         w.anchored         = ts_node_is_null( scope );
+        w.at               = ts_node_start_byte( q );
         for( int guard = 0; guard < 8; ++guard )
         {
             if( !ts_node_is_null( scope ) )
@@ -2457,11 +2462,11 @@ private:
         return kindIs( m_anc[i - 1].kind, "pointer_expression" ) && text( ts_node_child( m_anc[i - 1].node, 0 ) ) == "&";
     }
     // CU-1: a leading segment naming a namespace alias of this file in force at byte `at` (`namespace kk = a::b;`, fix round 1: a
-    // block's alias in its block only, VrUsings::aliasTarget) read as the alias's target. False when the expansion leaves no segment (no owner to name).
-    bool expandAlias( WrittenChain& w, std::uint32_t at ) const
+    // block's alias in its block only, VrNsAliases::targetAt) read as the alias's target. False when the expansion leaves no segment (no owner to name).
+    bool expandAlias( WrittenChain& w ) const
     {
         const auto             site   = [ & ] { return vrEnclosingScopePath( m_anc, m_anc.size() - 1, m_src ); };
-        const std::string_view target = w.anchored ? std::string_view() : m_usings.aliasTarget( w.segs.front(), at, site );
+        const std::string_view target = w.anchored ? std::string_view() : m_nsAliases.targetAt( w.segs.front(), w.at, site, m_usings.directives );
         if( target.empty() )
         {
             return true;
@@ -3326,7 +3331,7 @@ private:
         if( kindIs( t, "namespace_alias_definition" ) )
         {
             const bool inBlock = !m_anc.empty() && kindIs( m_anc.back().kind, "compound_statement" );   // m_anc.back() is the parent
-            m_usings.noteAlias( n, m_src, inBlock ? &m_anc.back().node : nullptr,
+            m_nsAliases.note( n, m_src, inBlock ? &m_anc.back().node : nullptr,
                                 inBlock ? std::string() : vrEnclosingScopePath( m_anc, m_anc.size(), m_src ) );
             return;
         }
@@ -4671,6 +4676,7 @@ private:
     std::vector<std::pair<std::string, std::string_view>> m_callableFields;   // IX-1: (struct, function-pointer field) this file declares
     VrAliases                                             m_aliases;          // IX-1: this file's typedef / using alias → struct type key
     VrUsings                                              m_usings;           // FN-SLOT S2 fix 1: this file's `using` declarations and directives so far (C++)
+    VrNsAliases                                           m_nsAliases;        // CU-1: this file's namespace aliases (expandAlias)
     VrScalarTypedefs                                      m_scalarTypedefs;   // IX-1: this file's typedefs of scalar types
     std::uint32_t                  m_fileId;
     std::string_view               m_src;

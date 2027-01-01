@@ -1876,7 +1876,7 @@ private:
         if( fam == VrLangFamily::C )
         {
             std::vector<NodeId> members = memberOf( owner, fns, module );
-            return members.empty() && classDefsNamed( owner ) == 0 ? namespaceMembersOf( r, owner, fns, module ) : members;
+            return members.empty() && classDefsNamed( owner ) == 0 ? namespaceMembersOf( r, owner, fns ) : members;
         }
         std::vector<NodeId> out;
         for( const NodeId id : fns )
@@ -1937,10 +1937,10 @@ private:
     // scope, the one the call side's canonical `ns::f` key reads — visible from r's file as resolveName's bare C lookup sees them: a
     // body (a static one only in r's own file or a header r reaches), else a prototype in r's own file. Nothing else is a target
     // (a floor, as before). Fix round 1: the WHOLE written qualifier must name the function's namespace path (qualifierNamesPath,
-    // `via` = model.h VrMemberScope): `extlib::detail::f` never binds mine::detail::f, and `config::v` never binds logx::config::v().
-    std::vector<NodeId> namespaceMembersOf( const Reference& r, std::string_view ns, std::span<const NodeId> fns, std::string_view via ) const
+    // r's memberVia = model.h VrMemberScope): `extlib::detail::f` never binds mine::detail::f, and `config::v` never binds logx::config::v().
+    std::vector<NodeId> namespaceMembersOf( const Reference& r, std::string_view ns, std::span<const NodeId> fns ) const
     {
-        const VrMemberScope           at = vrMemberScopeOf( via );
+        const VrMemberScope           at = vrMemberScopeOf( r.memberVia() );
         std::vector<NodeId>           bodies, declsHere;
         std::vector<std::string>      path;
         for( const NodeId id : fns )
