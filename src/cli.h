@@ -3031,8 +3031,10 @@ inline constexpr char kHelpTail[] =
         "                               (with --for/--query) a FLAT top-K export for an EXTERNAL reranker: one\n"
         "                               <cand r= s= n= id= k= p= l=><sig>..</sig></cand> row per result — identity + score +\n"
         "                               signature only, no lens/quality extras, no doc bodies. Composes with --top-k.\n"
-        "    --legend=full|compact|dict|last|first XML legend (default: compact). For shorter answers use --legend=dict:\n"
-        "                               replace repeated definitions with a pointer, keeping rows and warnings.\n"
+        "    --legend=full|compact|dict|last|first XML legend (default: compact); repeats: --legend-seen=FILE, --legend=dict\n"
+        "                               --legend-seen=FILE (kept for you by the legend-seen hook) drops only the definitions you\n"
+        "                               already read; with no hook, --legend=dict swaps this verb's definitions for a pointer\n"
+        "                               (one --legend-dict=KEY read resolves them), keeping rows and warnings.\n"
         "                               full restores the long form; --for answers ANSWER-FIRST and in\n"
         "                               pages by default (last spells that; on every other XML verb last moves the legend after\n"
         "                               the rows, nothing else); first is the legend-first order, unpaged\n"
@@ -5319,6 +5321,17 @@ inline void refuseLegendSeenMisuse( Config& c )
     return read != nullptr ? read : legendWriteOrServeSurface( c );
 }
 
+// #1064: --legend=none is the request field reports make, so its refusal names the two ways a repeat call already sheds
+// definitions; every other unknown value keeps the short example.
+static inline void refuseLegendValue( std::string_view got ) noexcept
+{
+    if( got == "none" )
+        rw::emitRaw( stderr, "ripwire: --legend=none would leave attributes undefined — to skip definitions you already read, pass "
+                             "--legend-seen=FILE (the legend-seen hook does it per session), or --legend=dict for a pointer to them\n" );
+    else
+        rw::emitTo( stderr, "ripwire: --legend needs full, compact, dict, last or first — got '{}', e.g. --legend=compact\n", got );
+}
+
 // THE DEFAULT, RESOLVED ONCE (L1). A run that names no posture gets kDefaultLegendPosture here, so every downstream
 // reader (--for/--grep/--slice's native dialects, --batch's sub-answers, main.cpp's rewrite layer) asks ONE question —
 // cfg.legend == "compact" — and cannot disagree about the default. legendDefaulted records that nobody asked:
@@ -5399,7 +5412,7 @@ static inline void validateLegendModifier( Config& c ) noexcept
     }
     if( !isLegendPosture( c.legend ) )
     {
-        rw::emitTo( stderr, "ripwire: --legend needs full, compact, dict, last or first — got '{}'; for shorter XML answers use --legend=dict\n", std::string_view( c.legend.data(), c.legend.size() ) );
+        refuseLegendValue( std::string_view( c.legend.data(), c.legend.size() ) );
         c.ok = false;
     }
     // P1 (capture-audit 2026-09-04, L7): every XML verb honors --legend=compact (main.cpp's runWithCompactLegend

@@ -130,7 +130,7 @@ help@--insert-after-symbol --insert-before-symbol 585c7fa3271a142d933acc70b8bfa1
 help@--insert-before-symbol --replace-symbol-body 64f48a279f5a0527c7cf546759619d6b78aabba78b4cadf4b827ebed53a3b9a7
 help@--json --legend-seen 05dbce97a6a2f552e1d472331c31e6deccb263c14aadf441ce96a4190cc8cd75
 help@--layout --flip 35299a022ba733c082baf037532c1312faec94130a959af0e70e99b13bdf458b
-help@--legend --format#2 6838c2ad0ec309c8fdd8b9bdbf1a2a018a280a80f9ddbf6807efab839f2af490
+help@--legend --format#2 7a44a14d9f05c7ce8ce0a7c17692650b7eaa4c3ae061598ebd58c495c9e45a39
 help@--legend-dict --explain-model f257513937374b29ad18751be2d4cbc933c35c59da02ecc62302e677ea1491fe
 help@--legend-have --legend-dict 05b98773961c7313076dde4601fbac0839bbd6abc6b7d6ba0b5de8f70e02c70c
 help@--legend-seen --legend-have fb1a70f1b6bc4ecadcca8c7a1ebc370015953d847cec8a07622cf7a9def59148
@@ -347,7 +347,7 @@ help_all@--insert-after-symbol --insert-before-symbol 3c118befb63ab3ca17c830eb44
 help_all@--insert-before-symbol --replace-symbol-body 64f48a279f5a0527c7cf546759619d6b78aabba78b4cadf4b827ebed53a3b9a7
 help_all@--json --legend-seen df4b4d64e9f41706e6c4fe0b84437f6cd5681f611f8114fd9f021d60a07ffd55
 help_all@--layout --flip 587c53abdcf977175f3f50b3c9d2aa34623449bdd5796b6c7cfceb3944014683
-help_all@--legend --format#2 733c7090f9da24e72e53acc480635a3be0432e2082cc22339516b4400a31d141
+help_all@--legend --format#2 85d55674f08caacbfdde12ca2fc0c07d7c2e2cd29e86952b5b6649bf7ba78224
 help_all@--legend-dict --explain-model c04691f1c964b2d200fbbefbef3a68d73bc011031d5a087d5668eb0ffbf96b18
 help_all@--legend-have --legend-dict 748c6d7b87e249d948cce7023ffdcca3a9c70d93e07a6cb44d63962cc101b594
 help_all@--legend-seen --legend-have 3211e420c0eecf46931d6700fbfdd78f69f75a432574f36e2ab00a3109c5eaf0
