@@ -50,3 +50,26 @@ PT_GONE="${PT_GONE:-x}"; unset PT_GONE; : "${PT_GONE:?}"
 pt_body() { PT_BODY="${PT_BODY:-x}"; }; : "${PT_BODY:?}"
 PT_TRANS="$( pick "${PT_TRANS:-g++}" )"
 : "${PT_TRANS:?}"
+# #1098 review (pt-act): or_literal="1" only for a write that runs whenever the read does; a function's reaches a top-level read
+if [ -n "${1:-}" ]; then PT_IFW="${PT_IFW:-lit}"; fi
+: "${PT_IFW:?}"
+[ -n "${1:-}" ] && PT_ANDW="${PT_ANDW:-lit}"
+: "${PT_ANDW:?}"
+pt_fnw() { PT_FN="${PT_FN:-lit}"; }
+pt_fnw
+: "${PT_FN:?}"
+pt_fng() { declare -g PT_FNG="${PT_FNG:-lit}"; }
+pt_fng
+: "${PT_FNG:?}"
+pt_fnc() { PT_FNC="${PT_FNC:-lit}"; }
+if [ -n "${1:-}" ]; then pt_fnc; fi
+: "${PT_FNC:?}"
+pt_fnr() { [ -n "${1:-}" ] || return 0; PT_FNR="${PT_FNR:-lit}"; }
+pt_fnr
+: "${PT_FNR:?}"
+pt_fnp() { PT_FNP="${PT_FNP:-lit}"; }
+pt_fnp | cat
+: "${PT_FNP:?}"
+pt_fni() { if [ -n "${1:-}" ]; then PT_FNI="${PT_FNI:-lit}"; fi; }
+pt_fni
+: "${PT_FNI:?}"

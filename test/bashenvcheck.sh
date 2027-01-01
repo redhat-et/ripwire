@@ -380,6 +380,17 @@ pt PT_OPEN    'l="48" form="required" colon="1" after="46"'
 pt PT_GONE    'l="49" form="required" colon="1"'
 pt PT_BODY    'l="50" form="required" colon="1"'
 pt PT_TRANS   'l="52" form="required" colon="1" after="51"'
+# #1098 review (pt-act): a conditional write keeps after= and loses or_literal= (with no argument the read fails under env -i
+# bash 5); a function's write reaches a top-level read once a sure call ran it (PT_FN, PT_FNG: bash 5 cannot fail them), and not
+# after a conditional call, an early return, a pipeline or a conditional write inside it (each fails under env -i bash 5)
+pt PT_IFW     'l="55" form="required" colon="1" after="54"'
+pt PT_ANDW    'l="57" form="required" colon="1" after="56"'
+pt PT_FN      'l="60" form="required" colon="1" after="58" or_literal="1"'
+pt PT_FNG     'l="63" form="required" colon="1" after="61" or_literal="1"'
+pt PT_FNC     'l="66" form="required" colon="1"'
+pt PT_FNR     'l="69" form="required" colon="1"'
+pt PT_FNP     'l="72" form="required" colon="1"'
+pt PT_FNI     'l="75" form="required" colon="1"'
 # Not reached: the pass-through's own read, one before it, one past its subshell or its function's end, an element
 # pass-through (it sets X[1], never the scalar), and a real write in between (that read is the script's own: absent).
 pt PT_NESTED  'l="4" form="default" colon="1" default="${PT_NESTED_ALT:-}"'

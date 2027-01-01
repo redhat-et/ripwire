@@ -407,6 +407,7 @@ struct FileHarvest
                                        // 0 when that `}` is not on the read's line (the word was not read whole)
         std::uint8_t  braceDepth = 0;  // a read: the braced words around it (`${X:+${X:-d}}`: the inner read is 1)
         std::uint8_t  codeDepth = 0;   // the child shells and lists around it (`X="$( f "${X:-d}" )"`: the read is 1, the write 0)
+        std::uint8_t  condDepth = 0;   // a write: the if/while/until/for/select/case around it, plus one after && / || (shellCondDepth)
     };
 
     // The DISCLOSE sink for the shell lane's one degrade: a braced expansion nested deeper than kMaxShellNesting
@@ -1290,6 +1291,7 @@ struct ShellCompound
     bool        isLastPipeAtOpen = false;    // ShellScan::isLastPipe when it opened (a child's shopt is undone at its end)
     bool        isLastPipeAtList = false;    // … and when its && / || list started (ShellCommand::isLastPipeAtList)
     std::uint32_t function = UINT32_MAX;     // the function body this compound command opens (`f() if … fi`), else none
+    bool        isCond = false;              // #1098 review: what it holds may not run (any opener but `{`, or one after && / ||)
 };
 struct ShellCommand
 {
@@ -1300,7 +1302,10 @@ struct ShellCommand
     std::size_t   writesFrom = 0;            // fh.writes from here on were made by the current command
     std::size_t   listFrom = 0;              // … and from here on by the current && / || list (`X=1 && cmd &`)
     std::size_t   compoundFrom = SIZE_MAX;   // a compound command (`… done`, `}`) just closed: its writes start here
+    std::size_t   callsFrom = 0;             // callGraph.calls from here on were made by the current command …
+    std::size_t   listCallsFrom = 0;         // … and from here on by the current && / || list (a `&` backgrounds it all)
     std::vector<ShellCompound> compounds;    // open if / while / until / for / select / case / { … } at this level
+    std::uint32_t condCompounds = 0;         // #1098 review: how many of them are isCond (kept with compounds, read in O(1))
     // ShellScan::isLastPipe when the current command, its && / || list, and the compound command that just closed
     // (with compoundFrom) STARTED. A `shopt` that ran in a child shell changed only the child's options, so the end
     // of that child puts the value back (shellEndCommand) — the same ranges whose writes stop shadowing there.
@@ -1355,6 +1360,7 @@ struct ShellCallGraph
         std::pair<std::uint32_t, std::uint32_t> open{ 0, 0 };
         std::uint32_t                           parent = UINT32_MAX;
         bool                                    isTopLevel = false;
+        bool                                    isSure = false;   // #1098 review: defined at top level by a statement that always runs
     };
 
     // A word at command position that may name a function: where it runs, and the function body it sits in.
@@ -1364,11 +1370,13 @@ struct ShellCallGraph
         std::uint32_t    line = 0;
         std::uint32_t    col = 0;
         std::uint32_t    function = UINT32_MAX;
+        bool             isSure = false;   // #1098 review: a top-level command that always runs, in this shell (shellIsSureCommand)
     };
 
     std::vector<FunctionDef> defs;                 // per function, in the order the bodies open
     std::string_view         headName;             // the head just seen: the name its `{` defines
     std::vector<Call>        calls;                // command words that look like a function name, in scan order
+    std::vector<std::uint32_t> sureCalls;          // #1098 review: calls still marked isSure, ascending (a `|` / `&` pops them)
     std::vector<Call>        dynamicCalls;         // command words the scan cannot name (`"$1"`, `$cmd`, `eval`): any function
     std::vector<Call>        sources;              // `source FILE` / `. FILE`: a file the scan does not read may call any
                                                    // function here (#1082). Beside dynamicCalls, never in it: #1015's spans
@@ -1453,6 +1461,52 @@ struct ShellScan
 
     std::uint32_t function() const noexcept { return functions.empty() ? kNoFunction : functions.back(); }
 };
+
+// #1098 review (pt-act): how many constructs around the current command may keep it from running — each open if / while / until /
+// for / select / case, a `{ … }` opened after && / ||, and a command after && / || — in code frames [0, frames). Counted across
+// function bodies and child shells alike: a count too high only withholds or_literal=, never claims it.
+inline std::uint8_t shellCondDepth( const ShellScan& st, std::size_t frames ) noexcept
+{
+    std::uint32_t depth = 0;
+    for( std::size_t k = 0; k < frames && k < st.frames.size(); ++k )
+    {
+        const ShellScan::Frame& f = st.frames[k];
+        if( f.isDq )
+        {
+            continue;
+        }
+        depth += f.cmd.isListTail ? 1u : 0u;
+        depth += f.cmd.condCompounds;
+    }
+    return std::uint8_t( std::min<std::uint32_t>( depth, UINT8_MAX ) );
+}
+
+// #1098 review: the current command always runs when the file does, in the file's own shell — top level, in no function, no
+// child shell, in no compound command at all (a `{ … } | cmd` group runs in a child), not after && / || or a `|`. A `|` or `&`
+// that ends it later clears the mark (shellEndCommand).
+inline bool shellIsSureCommand( const ShellScan& st ) noexcept
+{
+    return st.frames.size() == 1 && st.function() == ShellScan::kNoFunction && st.frames[0].cmd.compounds.empty()
+        && !st.frames[0].cmd.isPipeTail && !st.frames[0].cmd.isListTail;
+}
+
+// A command word that may name a function, with whether it surely runs (kept on sureCalls so a `|` / `&` can take that back).
+inline void shellRecordCall( ShellScan& st, std::string_view word, std::uint32_t lineNo, std::size_t at )
+{
+    const bool isSure = shellIsSureCommand( st );
+    if( isSure )
+    {
+        st.callGraph.sureCalls.push_back( std::uint32_t( st.callGraph.calls.size() ) );
+    }
+    st.callGraph.calls.push_back( ShellCallGraph::Call{ word, lineNo, std::uint32_t( at ), st.function(), isSure } );
+}
+
+// #1098 review: a function definition made by a statement that always runs: top level, no child shell, nothing conditional around
+// it (its own `{` body counts 0, shellCondDepth).
+inline bool shellIsSureDefinition( const ShellScan& st ) noexcept
+{
+    return st.frames.size() == 1 && st.function() == ShellScan::kNoFunction && shellCondDepth( st, 1 ) == 0;
+}
 
 inline constexpr std::string_view kShellCmdSeparators = ";&|";   // the bytes that end a simple command
 
@@ -1641,7 +1695,7 @@ inline void shellBraceWord( bool isOpen, std::uint32_t lineNo, std::size_t at, S
             function = std::uint32_t( st.functionEnds.size() );
             st.functionEnds.emplace_back( UINT32_MAX, UINT32_MAX );
             st.callGraph.defs.push_back( ShellCallGraph::FunctionDef{ std::exchange( st.callGraph.headName, {} ), { lineNo, std::uint32_t( at ) },
-                                                                       st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1 } );
+                                                                       st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1, shellIsSureDefinition( st ) } );
             st.functions.push_back( function );
         }
         st.braces.push_back( ShellScan::Brace{ isFunction, function } );
@@ -1693,12 +1747,12 @@ inline void shellHeadOrCall( std::string_view line, std::size_t at, const ShellW
         // With no such definition the record is inert, and a `.` word is no plain name (no `.` function is followable).
         if( shellIsPlainName( w.word ) )
         {
-            st.callGraph.calls.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
+            shellRecordCall( st, w.word, lineNo, at );
         }
     }
     else if( !st.isFunctionName && shellIsPlainName( w.word ) && w.word != "eval" )
     {
-        st.callGraph.calls.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
+        shellRecordCall( st, w.word, lineNo, at );
     }
     else if( !st.isFunctionName && ( w.word == "eval" || w.word.find_first_of( "$`" ) != std::string_view::npos ) )
     {
@@ -1938,7 +1992,7 @@ inline std::uint32_t shellTrackBodyOpen( ShellScan& st, std::string_view opener,
     const std::uint32_t function = std::uint32_t( st.functionEnds.size() );
     st.functionEnds.emplace_back( UINT32_MAX, UINT32_MAX );
     st.callGraph.defs.push_back( ShellCallGraph::FunctionDef{ std::exchange( st.callGraph.headName, {} ), { lineNo, std::uint32_t( at ) },
-                                                               st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1 } );
+                                                               st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1, shellIsSureDefinition( st ) } );
     st.functions.push_back( function );
     st.isFunctionNext = false;
     return function;
@@ -1970,8 +2024,10 @@ inline void shellCompoundWord( const ShellWord& w, std::uint32_t lineNo, std::si
     if( isCmd && isIn( kShellCompoundOpeners ) )
     {
         const std::uint32_t function = shellTrackBodyOpen( st, w.word, lineNo, at );
+        const bool isCond = w.word != "{" || f.cmd.isListTail;   // #1098 review: a `{ … }` group always runs, unless after && / ||
         f.cmd.compounds.push_back( ShellCompound{ fh.writes.size(), f.cmd.listFrom, std::exchange( f.cmd.isPipeTail, false ),
-                                                  st.isLastPipe, f.cmd.isLastPipeAtList, function } );
+                                                  st.isLastPipe, f.cmd.isLastPipeAtList, function, isCond } );
+        f.cmd.condCompounds += isCond ? 1u : 0u;
         return;
     }
     const bool isEsac = w.word == "esac" && f.cases > 0 && ( f.isPattern || f.isCmdPos );
@@ -1981,6 +2037,7 @@ inline void shellCompoundWord( const ShellWord& w, std::uint32_t lineNo, std::si
     }
     const ShellCompound closed = f.cmd.compounds.back();
     f.cmd.compounds.pop_back();
+    f.cmd.condCompounds -= closed.isCond ? 1u : 0u;
     shellTrackBodyClose( st, closed, lineNo, at );
     if( closed.isAfterPipe && !closed.isLastPipeAtOpen )   // lastpipe as the pipeline started decides where it runs
     {
@@ -2112,11 +2169,13 @@ inline void shellCommitPending( ShellScan& st, ShellScan::Frame& f, FileHarvest&
     std::size_t frameAt = 0;   // f's place in st.frames (every caller passes one of them; past the end if not)
     while( frameAt < st.frames.size() && &st.frames[ frameAt ] != &f ) { ++frameAt; }
     const std::uint8_t  codeDepth = shellCodeDepth( st, frameAt + 1 );
+    const std::uint8_t  condDepth = shellCondDepth( st, frameAt + 1 );
     for( ShellScan::Pending& p : f.pending )
     {
         p.write.effLine   = lineNo;
         p.write.col       = std::uint32_t( col );
         p.write.codeDepth = codeDepth;
+        p.write.condDepth = condDepth;
         if( p.function != ShellScan::kNoFunction )
         {
             st.scopedWrites.emplace_back( fh.writes.size(), p.function );
@@ -2129,6 +2188,24 @@ inline void shellCommitPending( ShellScan& st, ShellScan::Frame& f, FileHarvest&
     }
     f.pending.clear();
     shellNoteSubshellWrites( st, fh, from );
+}
+
+// #1098 review: the calls from `from` on ran in a child shell (a `|` / `&` ended their command): none of them surely ran here.
+// Each sure call is cleared at most once, so nested background groups stay linear.
+inline void shellUnsureChildCalls( ShellCallGraph& cg, std::size_t from )
+{
+    while( !cg.sureCalls.empty() && cg.sureCalls.back() >= from )
+    {
+        cg.calls[ cg.sureCalls.back() ].isSure = false;
+        cg.sureCalls.pop_back();
+    }
+}
+
+// A command ended: the next one's calls start at `calls`, and so do its list's when the list ended too.
+inline void shellAdvanceCallMarks( ShellCommand& cmd, std::size_t calls, bool isListEnded ) noexcept
+{
+    cmd.callsFrom     = calls;
+    cmd.listCallsFrom = isListEnded ? calls : cmd.listCallsFrom;
 }
 
 // What ended a command: a list separator (`;`, a new line, a paren), a `&&` / `||` (the list goes on), a `|` (or
@@ -2146,6 +2223,7 @@ inline void shellEndCommand( ShellScan& st, ShellScan::Frame& f, FileHarvest& fh
     shellCommitPending( st, f, fh, lineNo, col );
     if( isChild )
     {
+        shellUnsureChildCalls( st.callGraph, sep == ShellSep::Background ? std::min( f.cmd.listCallsFrom, f.cmd.callsFrom ) : f.cmd.callsFrom );
         const std::size_t from = sep == ShellSep::Background ? std::min( f.cmd.listFrom, f.cmd.writesFrom ) : f.cmd.writesFrom;
         shellNarrowFrom( st, fh, std::min( from, fh.writes.size() ), lineNo, col );
         // a shopt in the child changed the child's options: back to the value where the child began (the whole list
@@ -2166,6 +2244,7 @@ inline void shellEndCommand( ShellScan& st, ShellScan::Frame& f, FileHarvest& fh
         f.cmd.listFrom         = fh.writes.size();
         f.cmd.isLastPipeAtList = st.isLastPipe;
     }
+    shellAdvanceCallMarks( f.cmd, st.callGraph.calls.size(), !isListOpen && sep != ShellSep::Pipe );
     f.cmd.isLastPipeAtCmd = st.isLastPipe;
     f.cmd.isListTail    = isListOpen;
     f.cmd.compoundFrom  = SIZE_MAX;
@@ -2344,8 +2423,9 @@ inline std::size_t shellCodeExpansion( std::string_view line, std::size_t i, std
     const std::size_t fromReads = fh.reads.size();
     const std::size_t last      = shellExpansionAt( line, i, lineNo, fh, isTestCtx, 0, !st.frames.back().isDq );
     const std::uint8_t codeDepth = shellCodeDepth( st, st.frames.size() );
+    const std::uint8_t condDepth = shellCondDepth( st, st.frames.size() );   // #1098 review: a `${X:=d}` runs where its command does
     for( std::size_t k = fromReads; k < fh.reads.size(); ++k ) { fh.reads[k].codeDepth = codeDepth; }
-    for( std::size_t k = from; k < fh.writes.size(); ++k ) { fh.writes[k].codeDepth = codeDepth; }
+    for( std::size_t k = from; k < fh.writes.size(); ++k ) { fh.writes[k].codeDepth = codeDepth;  fh.writes[k].condDepth = condDepth; }
     shellNoteSubshellWrites( st, fh, from );
     for( std::size_t k = from; k < fh.writes.size() && st.function() != ShellScan::kNoFunction; ++k )
     {
@@ -3508,7 +3588,7 @@ struct ShellPassReads
 inline bool shellDefaultSupplies( const FileHarvest::Read& self, const FileHarvest::Read& w )
 {
     return self.sh.isColon && ( self.sh.form == ShellForm::Default || self.sh.form == ShellForm::Assign ) && self.wordEnd > 0
-        && self.braceDepth == 0 && self.codeDepth == w.codeDepth && shellWordNeverEmpty( self.sh.def );
+        && self.braceDepth == 0 && self.codeDepth == w.codeDepth && w.condDepth == 0 && shellWordNeverEmpty( self.sh.def );
 }
 inline ShellPassThrough shellClassifyPassThrough( const FileHarvest& fh, const ShellPassReads& by, std::uint32_t writeIndex )
 {
@@ -3599,6 +3679,35 @@ inline std::vector<std::uint32_t> shellFunctionsAt( const ShellScan& shell, cons
     return out;
 }
 
+// #1098 review (pt-act): function f surely ran, all of it, before the top-level position `at`: a top-level definition made by a
+// statement that always runs, the only one of its name; a sure call to it after that definition and before `at`; and no
+// `return` or `exit` in its own body that could stop it before a write. The caller checks the write is unconditional in it.
+inline bool shellFunctionSurelyRan( const ShellScan& shell, std::uint32_t f, std::pair<std::uint32_t, std::uint32_t> at )
+{
+    using Pos = std::pair<std::uint32_t, std::uint32_t>;
+    const ShellCallGraph& cg = shell.callGraph;
+    if( f >= cg.defs.size() || !cg.defs[f].isTopLevel || !cg.defs[f].isSure )
+    {
+        return false;
+    }
+    const auto sameName = [ & ]( const ShellCallGraph::FunctionDef& d ) { return d.name == cg.defs[f].name; };
+    if( std::count_if( cg.defs.begin(), cg.defs.end(), sameName ) != 1 )
+    {
+        return false;
+    }
+    bool isCalled = false;
+    for( const ShellCallGraph::Call& c : cg.calls )
+    {
+        if( c.function == f && ( c.name == "return" || c.name == "exit" ) )
+        {
+            return false;
+        }
+        const Pos callAt{ c.line, c.col };
+        isCalled = isCalled || ( c.isSure && c.function == ShellScan::kNoFunction && c.name == cg.defs[f].name && cg.defs[f].open < callAt && callAt < at );
+    }
+    return isCalled;
+}
+
 // #1016: mark each Bash read that a pass-through write reaches with the NEAREST such write in effect there: its line,
 // the names its defaults read, and whether one that supplies the value can never be empty. The value read is then the
 // caller's X or what that write made of it, not the caller's X alone. Earlier pass-throughs are not folded in: the
@@ -3664,7 +3773,9 @@ inline void shellMarkPassThroughReads( std::string_view bytes, const ShellScan& 
             }
             const std::size_t        top = live.back();
             const FileHarvest::Read& w   = fh.writes[ passes[ top ].write ];
-            if( ( passIn[ top ] != ShellScan::kNoFunction && passIn[ top ] != readIn[k] ) || clears.endsBefore( name, Pos{ w.effLine, w.col }, at ) )
+            const bool isOtherBody = passIn[ top ] != ShellScan::kNoFunction && passIn[ top ] != readIn[k];
+            if( ( isOtherBody && !( readIn[k] == ShellScan::kNoFunction && w.condDepth == 0 && shellFunctionSurelyRan( shell, passIn[ top ], at ) ) )
+                || clears.endsBefore( name, Pos{ w.effLine, w.col }, at ) )
             {
                 continue;   // that write never ran before this read, or a clear since undid it
             }
@@ -4514,10 +4625,12 @@ inline void writeShellLegend( std::FILE* out, const FlagsResult& res )
                        "operator); default= the literal default word, possibly empty; test=\"n\" or \"z\" when the read is "
                        "the operand of that test. after=N when the nearest write in effect at the read that reads its own name in its "
                        "own statement (a pass-through default, X=\"${X:-d}\" or : \"${X:=d}\", or a transform of X such as "
-                       "X=\"$PWD/$X\") sits on line N of the same file, so the value read is not the caller's X alone; or= the "
+                       "X=\"$PWD/$X\") sits on line N of the same file (in a function, once a call that always runs has run it), so the "
+                       "value read is not the caller's X alone; or= the "
                        "other names its default reads, space-separated (absent when none), and that expression decides which of "
                        "them a required read needs; or_literal=\"1\" when a default that supplies the value, under a colon "
-                       "spelling, can never be empty, so a required read there cannot fail. A "
+                       "spelling, can never be empty and its write always runs before the read, so a required read there "
+                       "cannot fail. A "
                        "subscripted read and an element write X[i]= take no after=. writes= on a gate counts, and write rows list, every Bash assignment of the "
                        "name anywhere in the repo (X=, export X=, local, declare, readonly, read, for, mapfile, getopts, printf -v, := "
                        "expansions, and the REPLY, OPTARG or MAPFILE that read, select, getopts and mapfile set themselves; not a "
