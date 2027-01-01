@@ -30,6 +30,9 @@
 //     as two table lookups over the (byte>>3, byte&7) decomposition; the SWAR has-zero-byte probe.
 //   * Wojciech Muła: the `pshufb` byte-classification family these two-stage lookups descend from, and
 //     the "check an anomalous first and last byte, then verify" shape find3 uses.
+//   * Andrew Gallant (BurntSushi), the memchr crate (`memmem`'s rare-byte ranking and packed-pair searcher):
+//     filtering on the needle's two RAREST bytes by a static byte-frequency rank instead of its ends —
+//     rarePair / PlannedNeedle, with a rank table measured on source code rather than memchr's general one.
 //
 // ── THE F3 LESSON (memory `optremarks-f3-strcmp`, PR #107) ───────────────────────────────────────────
 // A compare that DECIDES at byte 0 or 1 is call overhead, not string work: vectorizing it loses, and F3's
@@ -59,14 +62,15 @@
 // and scalar paths return identical values for identical input, which is precisely what
 // test/strkerncheck.sh asserts on 100k random buffers and on every byte of src/ and docs/.
 
-#include <algorithm>      // std::equal / std::ranges::transform — equalsIgnoreAsciiCase, upperAsciiCopy
-#include <bit>            // std::countr_zero — the portable spelling of ctz; the scalar twins must compile on MSVC too
+#include <algorithm>      // std::equal / std::ranges::transform / std::min / std::max — equalsIgnoreAsciiCase, upperAsciiCopy, countByte, rarePair
+#include <bit>            // std::countr_zero / std::popcount — the portable spellings of ctz and popcnt; the scalar twins must compile on MSVC too
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
 #include <string>       // lowerAsciiCopy / lowerAsciiInPlace — the std::string adapters of section 2, not the kernels
 #include <string_view>
+#include <type_traits>  // std::conditional_t / std::is_same_v — find with a plan picks its verify from its fold
 
 #if defined( __ARM_NEON )
     #include <arm_neon.h>
@@ -754,29 +758,53 @@ inline constexpr std::uint64_t swarZeroByteMask( std::uint64_t x ) noexcept
     return ~( ( ( x & kLows ) + kLows ) | x ) & kHighs;
 }
 
-inline std::size_t findByte_scalar( const char* p, std::size_t n, char needle ) noexcept
+// The SWAR walk findByte_scalar and countByte_scalar share: for each whole 8-byte word at k, onWord( k, mask ) with 0x80 set in exactly
+// the bytes equal to b (swarZeroByteMask is exact); then onByte( k ) for each of the last 0..7 bytes that equals b. Either returns true to
+// stop the walk.
+template<class OnWord, class OnByte>
+inline void swarWalkEqualBytes( const char* p, std::size_t n, char b, OnWord&& onWord, OnByte&& onByte ) noexcept
 {
     constexpr std::uint64_t kOnes = 0x0101010101010101ull;
-    const std::uint64_t     splat = kOnes * static_cast<unsigned char>( needle );
+    const std::uint64_t     splat = kOnes * static_cast<unsigned char>( b );
     std::size_t             k     = 0;
     for( ; k + 8 <= n; k += 8 )
     {
         std::uint64_t x = 0;
         std::memcpy( &x, p + k, 8 );
-        const std::uint64_t m = swarZeroByteMask( x ^ splat );
-        if( m != 0 )
+        if( onWord( k, swarZeroByteMask( x ^ splat ) ) )
         {
-            return k + ( std::size_t( std::countr_zero( m ) ) >> 3 );   // the mask is EXACT: no verify pass
+            return;
         }
     }
     for( ; k < n; ++k )
     {
-        if( p[ k ] == needle )
+        if( p[ k ] == b && onByte( k ) )
         {
-            return k;
+            return;
         }
     }
-    return n;
+}
+
+inline std::size_t findByte_scalar( const char* p, std::size_t n, char needle ) noexcept
+{
+    std::size_t first = n;
+    swarWalkEqualBytes(
+        p, n, needle,
+        [ & ]( std::size_t k, std::uint64_t mask ) noexcept
+        {
+            if( mask == 0 )
+            {
+                return false;
+            }
+            first = k + ( std::size_t( std::countr_zero( mask ) ) >> 3 );   // the mask is EXACT: no verify pass
+            return true;
+        },
+        [ & ]( std::size_t k ) noexcept
+        {
+            first = k;
+            return true;
+        } );
+    return first;
 }
 
 inline std::size_t findByte( const char* p, std::size_t n, char needle ) noexcept
@@ -860,16 +888,34 @@ struct AsciiLowerBytes
 #endif
 };
 
+// The two bytes the filter compares and where in the needle they sit. NeedleEnds is Muła's pair, the needle's first and last bytes, at
+// offsets the compiler sees as 0 and span - 1; NeedlePair carries any two offsets (the rare pair, rarePair below). The kernels take either
+// through firstAt() / lastAt(). Any two offsets below span give the same answer, because every start the filter passes is verified and the
+// starts are visited in order; the choice moves only how many starts reach `verify`. Two types, not one with offset fields, so the ends
+// path compiles to the code it was before NeedlePair existed (offsets read at run time cost a bench of lsp.h's workspace/symbol filter 8-16 %).
 struct NeedleEnds
 {
     char        first = 0;
     char        last  = 0;
     std::size_t span  = 0;   // the needle's length: `last` sits at start + span - 1
+    constexpr std::size_t firstAt() const noexcept { return 0; }
+    constexpr std::size_t lastAt() const noexcept { return span - 1; }
 };
-template<class Fold = ExactBytes, class Verify>
-inline std::size_t findByEndBytes_scalar( const char* p, std::size_t n, NeedleEnds ends, Verify&& verify ) noexcept
+struct NeedlePair
 {
-    const auto [ first, last, span ] = ends;
+    char        first       = 0;   // the needle's byte at firstOffset
+    char        last        = 0;   // the needle's byte at lastOffset
+    std::size_t span        = 0;   // the needle's length
+    std::size_t firstOffset = 0;   // firstOffset <= lastOffset < span; equal only when span == 1
+    std::size_t lastOffset  = 0;
+    constexpr std::size_t firstAt() const noexcept { return firstOffset; }
+    constexpr std::size_t lastAt() const noexcept { return lastOffset; }
+};
+template<class Fold = ExactBytes, class Pair, class Verify>
+inline std::size_t findByEndBytes_scalar( const char* p, std::size_t n, Pair ends, Verify&& verify ) noexcept
+{
+    const char        first = ends.first, last = ends.last;
+    const std::size_t span = ends.span, firstAt = ends.firstAt(), lastAt = ends.lastAt();
     if( span == 0 || span > n )
     {
         return n;
@@ -881,11 +927,11 @@ inline std::size_t findByEndBytes_scalar( const char* p, std::size_t n, NeedleEn
     while( k + span + 7 <= n )                 // eight starts k..k+7, each with the whole needle in range
     {
         std::uint64_t a = 0, b = 0;
-        std::memcpy( &a, p + k, 8 );
-        std::memcpy( &b, p + k + span - 1, 8 );
+        std::memcpy( &a, p + k + firstAt, 8 );
+        std::memcpy( &b, p + k + lastAt, 8 );
         a = Fold::swar8( a );
         b = Fold::swar8( b );
-        // both masks are exact, so their AND marks exactly the starts where the first and last bytes agree
+        // both masks are exact, so their AND marks exactly the starts where both bytes of the pair agree
         std::uint64_t mask = swarZeroByteMask( a ^ n0 ) & swarZeroByteMask( b ^ nl );
         while( mask != 0 )
         {
@@ -900,7 +946,7 @@ inline std::size_t findByEndBytes_scalar( const char* p, std::size_t n, NeedleEn
     }
     for( ; k + span <= n; ++k )
     {
-        if( Fold::one( p[ k ] ) == first && Fold::one( p[ k + span - 1 ] ) == last && verify( k ) )
+        if( Fold::one( p[ k + firstAt ] ) == first && Fold::one( p[ k + lastAt ] ) == last && verify( k ) )
         {
             return k;
         }
@@ -908,10 +954,17 @@ inline std::size_t findByEndBytes_scalar( const char* p, std::size_t n, NeedleEn
     return n;
 }
 
-template<class Fold = ExactBytes, class Verify>
-inline std::size_t findByEndBytes( const char* p, std::size_t n, NeedleEnds ends, Verify&& verify ) noexcept
+template<class Fold = ExactBytes, class Pair, class Verify>
+inline std::size_t findByEndBytes( const char* p, std::size_t n, Pair ends, Verify&& verify ) noexcept
 {
-    const auto [ first, last, span ] = ends;
+    [[maybe_unused]] const char        first = ends.first, last = ends.last;   // read by the vector loops only: unused on a target with neither
+    const std::size_t                  span    = ends.span;
+    [[maybe_unused]] const std::size_t firstAt = ends.firstAt();
+#if defined( STRKERN_MUTATE )
+    [[maybe_unused]] const std::size_t lastAt = span - 1;   // MUTATION: the pair's second byte is read at the needle's END whatever pair was chosen. SIMD only.
+#else
+    [[maybe_unused]] const std::size_t lastAt = ends.lastAt();
+#endif
     if( span == 0 || span > n )
     {
         return n;
@@ -922,8 +975,8 @@ inline std::size_t findByEndBytes( const char* p, std::size_t n, NeedleEnds ends
     const uint8x16_t sl = vdupq_n_u8( static_cast<std::uint8_t>( last ) );
     while( k + span + 15 <= n )                // sixteen starts, each with the whole needle in range
     {
-        const uint8x16_t v0   = Fold::vec( vld1q_u8( reinterpret_cast<const std::uint8_t*>( p + k ) ) );
-        const uint8x16_t vl   = Fold::vec( vld1q_u8( reinterpret_cast<const std::uint8_t*>( p + k + span - 1 ) ) );
+        const uint8x16_t v0   = Fold::vec( vld1q_u8( reinterpret_cast<const std::uint8_t*>( p + k + firstAt ) ) );
+        const uint8x16_t vl   = Fold::vec( vld1q_u8( reinterpret_cast<const std::uint8_t*>( p + k + lastAt ) ) );
         std::uint64_t    mask = neonNibbleMask( vandq_u8( vceqq_u8( v0, s0 ), vceqq_u8( vl, sl ) ) );
         while( mask != 0 )
         {
@@ -945,8 +998,8 @@ inline std::size_t findByEndBytes( const char* p, std::size_t n, NeedleEnds ends
     const __m256i sl = _mm256_set1_epi8( last );
     while( k + span + 31 <= n )                // thirty-two starts, each with the whole needle in range
     {
-        const __m256i v0   = Fold::vec( _mm256_loadu_si256( reinterpret_cast<const __m256i*>( p + k ) ) );
-        const __m256i vl   = Fold::vec( _mm256_loadu_si256( reinterpret_cast<const __m256i*>( p + k + span - 1 ) ) );
+        const __m256i v0   = Fold::vec( _mm256_loadu_si256( reinterpret_cast<const __m256i*>( p + k + firstAt ) ) );
+        const __m256i vl   = Fold::vec( _mm256_loadu_si256( reinterpret_cast<const __m256i*>( p + k + lastAt ) ) );
         std::uint32_t mask = std::uint32_t( _mm256_movemask_epi8( _mm256_and_si256( _mm256_cmpeq_epi8( v0, s0 ), _mm256_cmpeq_epi8( vl, sl ) ) ) );
         while( mask != 0 )
         {
@@ -996,17 +1049,103 @@ struct WholeNeedleMatches
 };
 
 // The first start the end-byte filter and `verify` both accept, on the path asked for.
-template<class Fold = ExactBytes, class Verify>
-inline std::size_t findByEndBytesOn( KernelPath path, const char* p, std::size_t n, NeedleEnds ends, const Verify& verify ) noexcept
+template<class Fold = ExactBytes, class Pair, class Verify>
+inline std::size_t findByEndBytesOn( KernelPath path, const char* p, std::size_t n, Pair ends, const Verify& verify ) noexcept
 {
     return path == KernelPath::Scalar ? findByEndBytes_scalar<Fold>( p, n, ends, verify ) : findByEndBytes<Fold>( p, n, ends, verify );
+}
+
+// ── the rare pair (memchr's "rare bytes", Andrew Gallant) ────────────────────────────────────────────────────────────────────────────
+// Which two bytes of a needle to filter on. The ends are a fine pair for a needle whose ends are rare, and a poor one for `self.`, `test_`
+// or ` = ` whose ends are among the commonest bytes of any source tree: every copy of them passes the filter and pays a verify. A static rank
+// of how often each byte value occurs in source code picks the needle's two rarest bytes instead, as the memchr crate's packed-pair
+// searcher does. The answer cannot move (see NeedlePair); only the verify count can. Callers reach it through PlannedNeedle (below find).
+//
+// HOW THE RANKS WERE DERIVED (2027-01-01, a one-off census script; re-run it only with a measurement that says the order moved). Every byte of every regular file under two
+// trees, files with a NUL in their first 8 KiB skipped as binary: this repository's src/ at 77158a693 (465 files, 27.3 MB) and a CPython
+// checkout (python/cpython 8463cb5, 4,329 files, 86.7 MB: C, Python and reStructuredText). Each tree's counts were normalised to per-million
+// before summing, so the bigger tree cannot own the order. Rank 0 is the rarest byte value, 255 the commonest (' ', then e t s a n r i o);
+// ties, i.e. byte values neither tree contains, rank by value. The commonest and rarest printable bytes: ' ' 23 %, 'e' 6.5 %, 't' 4.8 %,
+// '\n' 2.3 % against '~' 0.008 %, '^' 0.010 %, '@' 0.011 %, 'Z' 0.013 %, 'Q' 0.015 %. The folded table ranks 'a'..'z' by the summed count
+// of the letter and its capital, for ciFindLiteral's lowered needles (its A-Z entries rank beside their lower-case twin and are never read).
+inline constexpr std::uint8_t kSourceByteRank[ 256 ] = {
+      0,  32,   1,   2,   3,   4,   5,  23,   6, 167, 244,  22,  56, 165,  53,  54,   // 0x00
+      7,   8,   9,  10,  11,  12,  13,  14,  15,  16,  17,  50,  18,  19,  20,  24,   // 0x10
+    255, 170, 225, 183, 161, 162, 188, 210, 233, 234, 193, 182, 242, 227, 235, 222,   // 0x20
+    230, 226, 223, 220, 217, 214, 211, 206, 209, 213, 232, 219, 187, 224, 197, 163,   // 0x30
+    157, 201, 184, 200, 192, 215, 191, 173, 174, 205, 160, 168, 199, 186, 208, 196,   // 0x40
+    202, 159, 203, 204, 207, 180, 169, 171, 166, 164, 158, 181, 177, 178, 156, 236,   // 0x50
+    198, 251, 231, 243, 246, 254, 241, 229, 239, 248, 176, 218, 245, 237, 250, 247,   // 0x60
+    238, 175, 249, 252, 253, 240, 216, 221, 212, 228, 179, 195, 172, 194, 155,  25,   // 0x70
+    189, 144, 141, 124, 103,  81, 149, 147, 135, 143,  99,  93, 109,  84,  65,  78,   // 0x80
+    154,  82, 152, 113, 185, 153,  90, 140,  88, 134,  91,  77, 127, 125,  73,  98,   // 0x90
+    111, 128, 139, 112, 142, 138, 151, 148, 119, 132, 102,  80,  89,  79, 100, 110,   // 0xA0
+    114, 101, 116, 107,  83, 115, 126, 137, 131,  86,  94, 120, 108, 122,  95, 129,   // 0xB0
+     71,  47, 150, 146,  97, 105,  61,  72,  63,  58,  67,  52,  69,  64, 136,  76,   // 0xC0
+    130, 106,  60,  66,  62,  51,  68,  57,  41,  48,  45,  21,  55,  35,  46,  43,   // 0xD0
+     70,  59, 190, 145,  96, 133, 117, 121, 123,  92,  75,  87, 104,  74,  34, 118,   // 0xE0
+     85,  44,  37,  49,  26,  30,  33,  36,  38,  31,  42,  39,  40,  29,  28,  27,   // 0xF0
+};
+inline constexpr std::uint8_t kSourceByteRankFolded[ 256 ] = {
+      0,  32,   1,   2,   3,   4,   5,  23,   6, 162, 232,  22,  56, 161,  53,  54,   // 0x00
+      7,   8,   9,  10,  11,  12,  13,  14,  15,  16,  17,  50,  18,  19,  20,  24,   // 0x10
+    255, 163, 204, 173, 158, 159, 178, 188, 215, 216, 181, 172, 227, 208, 217, 201,   // 0x20
+    211, 207, 202, 198, 192, 191, 189, 186, 187, 190, 214, 195, 177, 203, 184, 160,   // 0x30
+    157, 245, 219, 233, 235, 253, 228, 212, 223, 241, 170, 199, 237, 221, 247, 239,   // 0x40
+    230, 166, 243, 249, 251, 225, 196, 205, 193, 209, 174, 169, 165, 168, 156, 218,   // 0x50
+    185, 246, 220, 234, 236, 254, 229, 213, 224, 242, 171, 200, 238, 222, 248, 240,   // 0x60
+    231, 167, 244, 250, 252, 226, 197, 206, 194, 210, 175, 183, 164, 182, 155,  25,   // 0x70
+    179, 144, 141, 124, 103,  81, 149, 147, 135, 143,  99,  93, 109,  84,  65,  78,   // 0x80
+    154,  82, 152, 113, 176, 153,  90, 140,  88, 134,  91,  77, 127, 125,  73,  98,   // 0x90
+    111, 128, 139, 112, 142, 138, 151, 148, 119, 132, 102,  80,  89,  79, 100, 110,   // 0xA0
+    114, 101, 116, 107,  83, 115, 126, 137, 131,  86,  94, 120, 108, 122,  95, 129,   // 0xB0
+     71,  47, 150, 146,  97, 105,  61,  72,  63,  58,  67,  52,  69,  64, 136,  76,   // 0xC0
+    130, 106,  60,  66,  62,  51,  68,  57,  41,  48,  45,  21,  55,  35,  46,  43,   // 0xD0
+     70,  59, 180, 145,  96, 133, 117, 121, 123,  92,  75,  87, 104,  74,  34, 118,   // 0xE0
+     85,  44,  37,  49,  26,  30,  33,  36,  38,  31,  42,  39,  40,  29,  28,  27,   // 0xF0
+};
+
+// The needle's rarest byte by `rank`, paired with the rarest byte at another offset whose VALUE differs (two copies of one byte pass the
+// filter together, so they make a weak pair); the earlier offset wins a tie. A needle of one repeated byte takes its two ends. The offsets
+// go out in ascending order, so a pair at the needle's ends is exactly the first/last pair. O( m ) per call, two passes over the needle.
+inline NeedlePair rarePair( const char* needle, std::size_t m, const std::uint8_t ( &rank )[ 256 ] ) noexcept
+{
+    // Each offset's key is ( rank << 16 ) | offset, so the smallest key is the rarest byte and, among equal ranks, the earliest offset: a
+    // branchless min over the keys (a data-dependent branch here mispredicted on most needles). Only the first 65,536 offsets are keyed;
+    // any two offsets below span give the same answer, so a longer needle just draws its pair from its head.
+    const std::size_t keyed = std::min<std::size_t>( m, 0x10000 );
+    const auto        keyAt = [ & ]( std::size_t k ) noexcept
+    {
+        return ( std::uint32_t( rank[ static_cast<unsigned char>( needle[ k ] ) ] ) << 16 ) | std::uint32_t( k );
+    };
+    std::uint32_t rarestKey = keyAt( 0 );
+    for( std::size_t k = 1; k < keyed; ++k )
+    {
+        rarestKey = std::min( rarestKey, keyAt( k ) );
+    }
+    const std::size_t rarest      = rarestKey & 0xFFFFu;
+    const char        rarestByte  = needle[ rarest ];
+    constexpr auto    kNone       = std::numeric_limits<std::uint32_t>::max();   // above every key
+    std::uint32_t     partnerKey  = kNone;
+    for( std::size_t k = 0; k < keyed; ++k )
+    {
+        partnerKey = std::min( partnerKey, needle[ k ] != rarestByte ? keyAt( k ) : kNone );
+    }
+    if( partnerKey == kNone )   // one repeated byte: the ends
+    {
+        return { .first = needle[ 0 ], .last = needle[ m - 1 ], .span = m, .firstOffset = 0, .lastOffset = m - 1 };
+    }
+    const std::size_t partner = partnerKey & 0xFFFFu;
+    const std::size_t lo      = std::min( rarest, partner );
+    const std::size_t hi      = std::max( rarest, partner );
+    return { .first = needle[ lo ], .last = needle[ hi ], .span = m, .firstOffset = lo, .lastOffset = hi };
 }
 
 // Three-byte needle — the trigram probe shape: the first and THIRD bytes filter, byte 1 is the verify. Returns n when the needle
 // does not occur, and when n < 3.
 inline std::size_t find3( const char* p, std::size_t n, const char* needle, KernelPath path = KernelPath::Vector ) noexcept
 {
-    return findByEndBytesOn( path, p, n, { needle[ 0 ], needle[ 2 ], 3 }, MiddleByteMatches{ p, needle } );
+    return findByEndBytesOn( path, p, n, NeedleEnds{ needle[ 0 ], needle[ 2 ], 3 }, MiddleByteMatches{ p, needle } );
 }
 
 // A needle of any length: its first and last bytes filter, a memcmp of the whole needle verifies. The first occurrence (the smallest
@@ -1016,7 +1155,27 @@ inline std::size_t find3( const char* p, std::size_t n, const char* needle, Kern
 // letter, this kernel 6-10 ms; a needle whose first byte is rare stays where it was (5-9 ms).
 inline std::size_t findNeedle( const char* p, std::size_t n, const char* needle, std::size_t m, KernelPath path = KernelPath::Vector ) noexcept
 {
-    return m == 0 ? 0 : findByEndBytesOn( path, p, n, { needle[ 0 ], needle[ m - 1 ], m }, WholeNeedleMatches{ p, needle, m } );
+    return m == 0 ? 0 : findByEndBytesOn( path, p, n, NeedleEnds{ needle[ 0 ], needle[ m - 1 ], m }, WholeNeedleMatches{ p, needle, m } );
+}
+
+// A non-empty needle's ends: the pair every one-off find filters on.
+[[nodiscard]] inline NeedleEnds endsOf( std::string_view needle ) noexcept
+{
+    return { needle.front(), needle.back(), needle.size() };
+}
+
+// The body find, ciFindLiteral and the planned find share: the first start at or after `from` where `needle` matches under Fold / Verify,
+// or npos, filtering on the pair `pairOf()` returns (called only for a non-empty needle, so it may read needle[ 0 ]).
+template<class Fold, class Verify, class PairOf>
+[[nodiscard]] inline std::size_t findFrom( std::string_view hay, std::string_view needle, std::size_t from, KernelPath path, PairOf&& pairOf ) noexcept
+{
+    if( from > hay.size() ) { return std::string_view::npos; }
+    const std::size_t m = needle.size();
+    if( m == 0 ) { return from; }
+    const char* const p    = hay.data() + from;
+    const std::size_t left = hay.size() - from;
+    const std::size_t at   = findByEndBytesOn<Fold>( path, p, left, pairOf(), Verify{ p, needle.data(), m } );
+    return at == left ? std::string_view::npos : from + at;
 }
 
 // THE string-find utility (CONTRIBUTING.md §3 "String search"): the first occurrence of `needle` in `hay` at or after `from`, or
@@ -1029,28 +1188,71 @@ inline std::size_t findNeedle( const char* p, std::size_t n, const char* needle,
 [[nodiscard]] inline std::size_t find( std::string_view hay, std::string_view needle, std::size_t from = 0,
                                        KernelPath path = KernelPath::Vector ) noexcept
 {
-    if( from > hay.size() ) { return std::string_view::npos; }
-    if( needle.empty() ) { return from; }
-    const std::size_t left = hay.size() - from;
-    const std::size_t at   = findNeedle( hay.data() + from, left, needle.data(), needle.size(), path );
-    return at == left ? std::string_view::npos : from + at;
+    return findFrom<ExactBytes, WholeNeedleMatches>( hay, needle, from, path, [ & ]() noexcept { return endsOf( needle ); } );
 }
 
 // The ASCII case-insensitive twin of find: the first start at or after `from` where `hay`, A-Z-folded, equals `needleLowered`, or
 // std::string_view::npos. `needleLowered` is lowered once by the caller (an upper-case byte in it never matches, as for
 // lowerFoldedEquals). Contract: byte-identical to folding every A-Z byte of `hay` to lower case and calling std::string_view::find,
 // for EVERY input; bytes >= 0x80 never fold (no locale, no UTF-8 case mapping). D3 in test/verify_strkern.cpp is the property test.
+
 [[nodiscard]] inline std::size_t ciFindLiteral( std::string_view hay, std::string_view needleLowered, std::size_t from = 0,
                                                 KernelPath path = KernelPath::Vector ) noexcept
 {
-    if( from > hay.size() ) { return std::string_view::npos; }
-    const std::size_t m = needleLowered.size();
-    if( m == 0 ) { return from; }
-    const char* const p    = hay.data() + from;
-    const std::size_t left = hay.size() - from;
-    const std::size_t at   = findByEndBytesOn<AsciiLowerBytes>( path, p, left, { needleLowered[ 0 ], needleLowered[ m - 1 ], m },
-                                                                LowerFoldedNeedleMatches{ p, needleLowered.data(), m } );
-    return at == left ? std::string_view::npos : from + at;
+    return findFrom<AsciiLowerBytes, LowerFoldedNeedleMatches>( hay, needleLowered, from, path, [ & ]() noexcept { return endsOf( needleLowered ); } );
+}
+
+// ── PlannedNeedle: the rare pair, chosen once, for a needle searched for many times ─────────────────────────────────────────────────
+// find and ciFindLiteral above filter on the needle's ends, because choosing the rare pair costs ~10 ns a call (rarePair: two passes
+// over the needle) and most of their callers search one short string once — lsp.h's workspace/symbol filter over 11-byte names, docdrift's
+// per-line finds. Measured on that filter (64,349 names, mean 11 bytes): the ends filter takes 6.5-15.8 ns a name, so choosing on every
+// call cannot pay for itself — with the first rarePair (~25 ns) it was 36-266 % slower per query; choosing only above a haystack-size
+// threshold still cost 8-16 % (the offsets read at run time) or up to 31 % at -O3 (a second inlined kernel copy). A caller that searches for ONE
+// needle many times — grep over every file of a tree, a walk from `hit + 1` — plans it once and passes the plan: the same answer for
+// every input (see NeedlePair), fewer verifies. The plain forms compile to the code they were before (measured in one process against
+// the previous header: workspace/symbol and per-line find within ±0.3 % at -O3).
+//
+// Measured on M2 (clang -O2 -mcpu=apple-m1, 2027-01-01), grep's literal walk — per file, from `hit + 1`, every hit — over this repository's
+// 396 src/*.h (25.7 MB) and, out of sample (not in the rank census), a Django checkout's 3,920 .py/.js/.html/.txt files (25.7 MB): 200
+// identifiers drawn from each tree (64,349 / 79,899 distinct), 200 one-to-three-word phrases from docs/, and 20 short patterns people type
+// (`self.`, `return `, ` = `, `->`, `::`, `if (`, `def `, `TODO`, `#include`, `std::string`, `nullptr`, ...). The ends (find) and the plan
+// run in ONE process, interleaved, best of 9 per needle per side, summed over the set. Verifies are counted over the concatenated corpus
+// (exact; ciFindLiteral's fall 3.4-6.1x). Hit lists and offsets are identical in every row.
+//
+//   haystack  needles          verifies, ends -> rare pair     exact ms, ends -> plan        ciFindLiteral ms, ends -> plan
+//   src/      200 src idents   4,388,334 -> 584,304   7.5x     340.1 -> 334.9   -1.5 %       526.1 -> 461.7   -12.3 %
+//   src/      200 Django ids   4,688,834 -> 927,881   5.1x     292.4 -> 281.7   -3.7 %       533.3 -> 456.4   -14.4 %
+//   src/      200 phrases      7,052,873 -> 1,451,357 4.9x     316.2 -> 286.8   -9.3 %       534.3 -> 447.9   -16.2 %
+//   src/      20 short         3,863,310 -> 649,194   6.0x      68.4 ->  34.8  -49.1 %        83.1 ->  55.7   -33.0 %
+//   Django    200 src idents   4,144,385 -> 600,635   6.9x     300.8 -> 289.9   -3.6 %       529.6 -> 471.3   -11.0 %
+//   Django    200 Django ids   4,449,095 -> 1,052,022 4.2x     322.1 -> 317.2   -1.5 %       551.5 -> 477.0   -13.5 %
+//   Django    200 phrases      6,605,042 -> 1,265,840 5.2x     342.6 -> 315.6   -7.9 %       598.7 -> 515.5   -13.9 %
+//   Django    20 short         4,216,450 -> 588,309   7.2x     108.9 ->  37.3  -65.7 %        79.7 ->  56.9   -28.6 %
+//
+// Identifiers gain least on the exact scan: their ends are already fairly rare, so the ends filter verified only ~20k times per needle
+// over 25 MB and the scan itself is the cost. Per needle the rare pair is not always better (one identifier in eight verifies more, e.g.
+// `__init__`, whose two '_' ends are rarely 7 apart in C++ but whose `_?i` pair is common): the rank is per byte, not per pair.
+struct PlannedNeedle
+{
+    std::string_view bytes;   // not owned: the needle must outlive the plan
+    NeedlePair       pair;    // rarePair( bytes ), or empty for an empty needle
+};
+
+// The plan: the needle's rare pair by `rank`. For find<AsciiLowerBytes>, plan the LOWERED needle with kSourceByteRankFolded. (A plan made with
+// the other table still gives the right answer — the pair's bytes are the needle's own — just a less rare pair.)
+[[nodiscard]] inline PlannedNeedle planNeedle( std::string_view needle, const std::uint8_t ( &rank )[ 256 ] = kSourceByteRank ) noexcept
+{
+    return { needle, needle.empty() ? NeedlePair{} : rarePair( needle.data(), needle.size(), rank ) };
+}
+
+// find with a plan: byte-identical to `hay.find( needle.bytes, from )` for EVERY input, as find is; find<AsciiLowerBytes> with a plan
+// of the lowered needle is byte-identical to ciFindLiteral( hay, needle.bytes, from ) (J4 in test/verify_strkern.cpp proves both).
+template<class Fold = ExactBytes>
+[[nodiscard]] inline std::size_t find( std::string_view hay, const PlannedNeedle& needle, std::size_t from = 0, KernelPath path = KernelPath::Vector ) noexcept
+{
+    static_assert( std::is_same_v<Fold, ExactBytes> || std::is_same_v<Fold, AsciiLowerBytes>, "find with a plan: ExactBytes or AsciiLowerBytes" );
+    using Verify = std::conditional_t<std::is_same_v<Fold, ExactBytes>, WholeNeedleMatches, LowerFoldedNeedleMatches>;
+    return findFrom<Fold, Verify>( hay, needle.bytes, from, path, [ & ]() noexcept { return needle.pair; } );
 }
 
 // A 256-bit byte set that carries BOTH of the representations its users need, DERIVED ONCE at
@@ -1212,6 +1414,130 @@ inline std::size_t findByteset( const char* p, std::size_t n, const Byteset256& 
     // the oracle: see the Byteset256 note for the 4.62% -> 22.46% that rule is written from.
     const std::size_t tail = findByteset_scalar( p + k, n - k, set );
     return tail == n - k ? n : k + tail;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//  3b. countByte — how many bytes equal one value
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// The number of bytes of p[0..n) equal to `b` — `std::count( p, p + n, b )`, exactly. Its reason to exist is the line number: grep
+// numbers a hit by counting the '\n' bytes since the previous hit, and 31 std::count calls in 22 files of src/ count newlines over a span
+// (2027-01-01). Integer and exact on every path, like every kernel here: a count, never an estimate.
+//
+// The scalar twin is SWAR over eight bytes: swarZeroByteMask( x ^ splat ) sets 0x80 in exactly the bytes equal to b (it is exact — see
+// findByte_scalar), so std::popcount of it is the word's count. NEON compares sixteen bytes at a time and SUBTRACTS the all-ones result
+// from a u8 accumulator (all-ones is -1, so each equal byte adds one), four accumulators per 64-byte round; a lane gains at most one per
+// round, so after kCountByteRounds = 255 rounds the lanes are widened and summed (vpaddlq + vaddlvq) before any can wrap; the last
+// partial block is the block ending at n with its already-counted lanes masked off. AVX2 takes the movemask of a 32-byte compare and
+// std::popcount of it, then the scalar twin for the last 0..31 bytes.
+//
+// Measured on M2 (clang -O2 -mcpu=apple-m1, best of 9, best of two runs; '\n' over the 396 src/*.h files at 77158a693, 25.7 MB), in ms for
+// the whole corpus; the gap shapes are grep's lineAtOffset calls, one per hit of the needle, each counting from the previous hit:
+//
+//   shape                              calls   byte loop   std::count   SWAR twin   nibble mask+popcount   countByte   vs byte loop
+//   one call over 25.7 MB                  1      3.87        3.88        1.99             1.14               0.41          9.5x
+//   gaps between `ASSUME(` hits          232      3.86        3.86        2.00             1.14               0.45          8.6x
+//   gaps between `return` hits        29,777      4.28        4.27        2.39             1.31               0.61          7.0x
+//   gaps between `std::` hits        101,047      5.28        5.28        3.16             2.21               1.37          3.9x
+//
+// The nibble-mask column is findByte's movemask helper with std::popcount per block: the accumulator beats it 1.6-2.8x. The masked
+// overlapping last block took the 254-byte-gap shape from 2.15 ms (a per-block vaddlvq and a SWAR tail) to 1.37. AVX2 is UNMEASURED (no
+// x86 host in the lane); its parity is strkerncheck.sh's.
+inline std::size_t countByte_scalar( const char* p, std::size_t n, char b ) noexcept
+{
+    std::size_t count = 0;
+    swarWalkEqualBytes(
+        p, n, b,
+        [ & ]( std::size_t, std::uint64_t mask ) noexcept
+        {
+            count += std::size_t( std::popcount( mask ) );   // one bit per equal byte: exact
+            return false;
+        },
+        [ & ]( std::size_t ) noexcept
+        {
+            ++count;
+            return false;
+        } );
+    return count;
+}
+
+#if defined( __ARM_NEON )
+  #if defined( STRKERN_MUTATE )
+inline constexpr std::size_t kCountByteRounds = 256;   // MUTATION: one round too many — a lane that saw 256 equal bytes wraps to 0. SIMD only.
+  #else
+inline constexpr std::size_t kCountByteRounds = 255;   // a u8 lane gains at most one per round: 255 is the most that cannot wrap
+  #endif
+inline std::size_t countByte_neon( const char* p, std::size_t n, char b ) noexcept   // n >= 16
+{
+    static constexpr std::uint8_t kLaneIndex[ 16 ] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    const uint8x16_t splat = vdupq_n_u8( static_cast<std::uint8_t>( b ) );
+    const auto*      q     = reinterpret_cast<const std::uint8_t*>( p );
+    const auto       hits  = [ & ]( std::size_t at ) noexcept { return vceqq_u8( vld1q_u8( q + at ), splat ); };
+    std::size_t      count = 0;
+    std::size_t      k     = 0;
+    while( k + 64 <= n )
+    {
+        const std::size_t rounds = std::min( ( n - k ) / 64, kCountByteRounds );
+        uint8x16_t        a0 = vdupq_n_u8( 0 ), a1 = a0, a2 = a0, a3 = a0;
+        for( std::size_t r = 0; r < rounds; ++r, k += 64 )
+        {
+            a0 = vsubq_u8( a0, hits( k ) );
+            a1 = vsubq_u8( a1, hits( k + 16 ) );
+            a2 = vsubq_u8( a2, hits( k + 32 ) );
+            a3 = vsubq_u8( a3, hits( k + 48 ) );
+        }
+        // each u16 lane of the pairwise sums is at most 2 * 255, and four of them add to at most 2,040: no widening step can wrap
+        const uint16x8_t wide = vaddq_u16( vaddq_u16( vpaddlq_u8( a0 ), vpaddlq_u8( a1 ) ), vaddq_u16( vpaddlq_u8( a2 ), vpaddlq_u8( a3 ) ) );
+        count += vaddlvq_u16( wide );
+    }
+    uint8x16_t tail = vdupq_n_u8( 0 );   // fewer than 64 bytes are left: at most three whole blocks and the overlapping one, so a lane reaches 4
+    for( ; k + 16 <= n; k += 16 )
+    {
+        tail = vsubq_u8( tail, hits( k ) );
+    }
+    if( k < n )
+    {
+        // the last n - k bytes as the block ending at n, its first 16 - (n - k) lanes (bytes already counted) masked off: no byte
+        // loop, and no read outside p[0..n) since n >= 16
+        const uint8x16_t fresh = vcgeq_u8( vld1q_u8( kLaneIndex ), vdupq_n_u8( static_cast<std::uint8_t>( 16 - ( n - k ) ) ) );
+        tail = vsubq_u8( tail, vandq_u8( hits( n - 16 ), fresh ) );
+    }
+    return count + vaddlvq_u8( tail );
+}
+#elif defined( __AVX2__ )
+inline std::size_t countByte_avx2( const char* p, std::size_t n, char b ) noexcept
+{
+    const __m256i splat = _mm256_set1_epi8( b );
+  #if defined( STRKERN_MUTATE )
+    constexpr std::uint32_t kLanes = 0x7FFFFFFFu;   // MUTATION: the block's last byte is never counted. SIMD only.
+  #else
+    constexpr std::uint32_t kLanes = 0xFFFFFFFFu;
+  #endif
+    std::size_t count = 0;
+    std::size_t k     = 0;
+    for( ; k + 32 <= n; k += 32 )
+    {
+        const __m256i v = _mm256_loadu_si256( reinterpret_cast<const __m256i*>( p + k ) );
+        count += std::size_t( std::popcount( std::uint32_t( _mm256_movemask_epi8( _mm256_cmpeq_epi8( v, splat ) ) ) & kLanes ) );
+    }
+    return count + countByte_scalar( p + k, n - k, b );
+}
+#endif
+
+// THE byte counter: the compiled vector path, or the scalar twin when `path` asks for it (the gate's oracle arm).
+[[nodiscard]] inline std::size_t countByte( const char* p, std::size_t n, char b, KernelPath path = KernelPath::Vector ) noexcept
+{
+    if( path == KernelPath::Scalar )
+    {
+        return countByte_scalar( p, n, b );
+    }
+#if defined( __ARM_NEON )
+    return n < 16 ? countByte_scalar( p, n, b ) : countByte_neon( p, n, b );
+#elif defined( __AVX2__ )
+    return countByte_avx2( p, n, b );
+#else
+    return countByte_scalar( p, n, b );
+#endif
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════

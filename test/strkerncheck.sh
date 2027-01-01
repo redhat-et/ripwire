@@ -203,6 +203,20 @@ else
     printf '  PASS  can-go-red: -DSTRKERN_MUTATE=1 fails %s of %s assertions as designed\n' "$ASSERTS_FAIL" "$ASSERTS"
 fi
 
+# ── 2a: EVERY KERNEL'S OWN ARM GOES RED, not just the run ─────────────────────────────────────────────────────────────────────────
+# Arm 2 passes when ANY assertion fails, so a new kernel whose mutation nothing sees would hide behind the older kernels' reds. Each
+# kernel listed here plants its own SIMD-only defect under STRKERN_MUTATE, and its arm must be among the failing test cases: countByte
+# (J1: the NEON accumulator widens one round late and a lane wraps; AVX2 drops a block's last byte) and the pair filter (J2: the
+# second byte of the pair is read at the needle's end whatever pair was chosen). CAN GO RED: delete either mutation and its line fails.
+for ARM in "J1 countByte" "J2 the pair filter"; do
+    if grep -q "^TEST CASE:  strkern: $ARM" "$WORK/out_mutate.log" 2>/dev/null; then
+        printf '  PASS  can-go-red per kernel: "%s" fails under -DSTRKERN_MUTATE=1\n' "$ARM"
+    else
+        echo "  FAIL  can-go-red per kernel: \"$ARM\" did not fail under -DSTRKERN_MUTATE=1 — its mutation is invisible to its own arm"
+        fail=1
+    fi
+done
+
 # ── 2b: THE FAILING SWEEP MUST HAVE SWEPT THE SAME CORPUS (CodeRabbit #127 / 3985249745) ──────────────
 # Arm 2's red run is only evidence about the SHIPPED kernels if the broken build walked the same buffers
 # the green build walked. The sweep's probes draw from one shared DeterministicRng, so a probe skipped

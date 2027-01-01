@@ -63,7 +63,7 @@
 
 #include "infra/emit.h"      // rw::faultSwitchOn — the one reader every non-NDEBUG fault switch goes through
 #include "infra/stackthreads.h"   // kCallerStackBytesFloorLibstdcxx — the caller floor's engine budget is asserted below
-#include "infra/strkern.h"   // findByte / find3 / findByteset / lowerFoldedEquals — the literal paths' byte kernels
+#include "infra/strkern.h"   // findByte / find3 / findByteset / lowerFoldedEquals / countByte — the literal paths' byte kernels
 
 #include <algorithm>
 #include <cstddef>
@@ -2319,7 +2319,7 @@ void regexScanLines( const std::regex& engine, const RegexLiteralPaths& paths, s
         std::size_t counted = 0;
         paths.forEachPlanMatch( base, text.size(), [ & ]( std::size_t at )
         {
-            line   += std::uint32_t( std::count( base + counted, base + at, '\n' ) );
+            line   += std::uint32_t( strkern::countByte( base + counted, at - counted, '\n' ) );   // the plan's hits ascend: a gap, never a rescan
             counted = at;
             return report( at );
         } );

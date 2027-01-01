@@ -38,6 +38,10 @@
 //                              I3 walks every length 0..80 at every alignment 0..31 through the
 //                              overlapping-block paths and every one-byte difference of the compare.
 //                              I4: the byte classes (isAsciiDigit ... isAsciiSpace) vs std::isX, all 256 bytes.
+//   J  countByte / rare pair — J1 countByte vector == scalar twin == a naive loop, every length 0..200 at every alignment 0..31, all 256
+//                              byte values, and long one-byte runs either side of the NEON accumulator's widening; J2 the pair filter
+//                              at ANY two offsets == the naive occurrence list (exact and folded, both paths); J3 rarePair == its
+//                              definition; J4 find / find<AsciiLowerBytes> through a PlannedNeedle == std::string_view::find / ciFindLiteral, every start.
 //
 // Corpora: (1) a fixed-seed random sweep — 100k buffers, lengths 0..300, drawn from four alphabets
 // (identifier-ish, full ASCII, high-bit/UTF-8, and a camel/acronym-dense generator that manufactures the
@@ -53,7 +57,8 @@
 //
 // NON-VACUITY: a TEST_CASE prints the compiled path (`strkern path: NEON|AVX2|scalar`). On arm64/x86_64
 // the gate script REQUIRES a vector path — a scalar-only build there would compare the oracle to itself.
-// CAN GO RED: -DSTRKERN_MUTATE=1 perturbs the SIMD tables and drops the high half of the set from the
+// CAN GO RED: -DSTRKERN_MUTATE=1 perturbs the SIMD tables (J: widens countByte's NEON rounds past 255 / drops AVX2's last lane, and
+// reads the pair filter's second byte at the needle's end whatever pair was chosen) and drops the high half of the set from the
 // Byteset256's `words`; -DEMITESCAPE_MUTATE_BYTESET=1 adds a byteset with '<' missing and asserts the
 // comparison SEES it. test/strkerncheck.sh and test/emitescapecheck.sh prove both.
 
@@ -1427,6 +1432,42 @@ std::string drawNeedleText( DeterministicRng& gen, std::size_t n, bool dense )
     return text;
 }
 
+// Half the time (one draw), replace a non-empty `needle` that fits `hay` with a same-length slice of `hay`, so it occurs.
+void maybePlantFromHay( DeterministicRng& gen, std::string_view hay, std::string& needle )
+{
+    const std::size_t n = hay.size(), m = needle.size();
+    if( m > 0 && m <= n && ( gen.next() & 1 ) ) { needle.assign( hay.substr( std::size_t( gen.next() % ( n - m + 1 ) ), m ) ); }
+}
+
+// D2's and J4's random cases, `count` of them from `seed`: haystacks of up to maxHay - 1 bytes and needles of up to 40, every other case
+// drawn from a 3-byte alphabet (dense: overlapping matches), half the needles planted from their haystack.
+std::vector<std::pair<std::string, std::string>> randomNeedleCases( std::uint64_t seed, int count, std::size_t maxHay )
+{
+    DeterministicRng                                 gen{ seed };
+    std::vector<std::pair<std::string, std::string>> cases;
+    for( int iter = 0; iter < count; ++iter )
+    {
+        const bool  dense  = ( iter & 1 ) == 0;
+        std::string hay    = drawNeedleText( gen, std::size_t( gen.next() % maxHay ), dense );
+        std::string needle = drawNeedleText( gen, std::size_t( gen.next() % 41u ), dense );
+        maybePlantFromHay( gen, hay, needle );
+        cases.emplace_back( std::move( hay ), std::move( needle ) );
+    }
+    return cases;
+}
+
+// The first divergence `check( hay, needle )` reports over `cases`, or empty; checking stops at the first.
+template<class Check>
+std::string firstDivergenceOver( const std::vector<std::pair<std::string, std::string>>& cases, Check&& check )
+{
+    std::string fail;
+    for( const auto& [ hay, needle ] : cases )
+    {
+        if( fail.empty() ) { fail = check( hay, needle ); }
+    }
+    return fail;
+}
+
 TEST_CASE( "strkern: D2 find == std::string_view::find, both paths, exact-size buffers (lengths 0/1/2/3+, ends, overlap, empty)" )
 {
     std::string fail;
@@ -1436,14 +1477,8 @@ TEST_CASE( "strkern: D2 find == std::string_view::find, both paths, exact-size b
         ++caseCount;
         if( fail.empty() ) { fail = needleVsStd( hay, needle ); }
     }
-    DeterministicRng gen{ 0xD2F1AD5EEDull };
-    for( int iter = 0; iter < 4000; ++iter )   // random haystacks: a 3-byte alphabet half the time (dense, overlapping matches)
+    for( const auto& [ hay, needle ] : randomNeedleCases( 0xD2F1AD5EEDull, 4000, 161u ) )
     {
-        const bool        dense  = ( iter & 1 ) == 0;
-        const std::string hay    = drawNeedleText( gen, std::size_t( gen.next() % 161u ), dense );
-        std::string       needle = drawNeedleText( gen, std::size_t( gen.next() % 41u ), dense );
-        const std::size_t n = hay.size(), m = needle.size();
-        if( m > 0 && m <= n && ( gen.next() & 1 ) ) { needle.assign( hay, std::size_t( gen.next() % ( n - m + 1 ) ), m ); }
         ++caseCount;
         if( fail.empty() ) { fail = needleVsStd( hay, needle ); }
     }
@@ -1501,8 +1536,7 @@ std::pair<std::string, std::string> randomCiCase( DeterministicRng& gen )
 {
     const std::string hay    = drawCiText( gen, std::size_t( gen.next() % 161u ) );
     std::string       needle = drawCiText( gen, std::size_t( 1 + gen.next() % 64u ) );
-    const std::size_t n = hay.size(), m = needle.size();
-    if( m <= n && ( gen.next() & 1 ) ) { needle.assign( hay, std::size_t( gen.next() % ( n - m + 1 ) ), m ); }
+    maybePlantFromHay( gen, hay, needle );   // m >= 1 here, so the helper's m > 0 test draws exactly as the old inline test did
     return { hay, ( gen.next() % 8u ) == 0 ? needle : asciiLowered( needle ) };
 }
 
@@ -1514,13 +1548,373 @@ TEST_CASE( "strkern: D3 ciFindLiteral == tolower + std::string_view::find, both 
     {
         cases.push_back( randomCiCase( gen ) );
     }
-    std::string fail;
-    for( const auto& [ hay, needleLowered ] : cases )
-    {
-        if( fail.empty() ) { fail = ciNeedleVsTolower( hay, needleLowered ); }
-    }
+    const std::string fail = firstDivergenceOver( cases, ciNeedleVsTolower );
     INFO( "cases: ", cases.size(), "  path: ", sk::kPathName, "  first divergence: ", fail );
     CHECK( cases.size() > 4600 );
+    CHECK( fail.empty() );
+}
+
+// ── J: countByte and the rare pair (STRKERN-GREP) ────────────────────────────────────────────────────────────────────────────────────
+
+// One J1 question: countByte on both paths against the naive loop, over an EXACT-SIZE heap copy starting `align` bytes into its
+// allocation (so the start is unaligned and a read one byte past the end is an ASan report under strkerncheck's G1 build).
+std::string countByteVsNaive( std::string_view text, std::size_t align, char b )
+{
+    const std::size_t             n = text.size();
+    const std::unique_ptr<char[]> block( new char[ align + n ] );
+    std::memcpy( block.get() + align, text.data(), n );
+    const char* const p     = block.get() + align;
+    const std::size_t want  = std::size_t( std::count( p, p + n, b ) );   // the naive answer: what the newline-counting call sites use today
+    const std::size_t vec   = sk::countByte( p, n, b );
+    const std::size_t twin  = sk::countByte( p, n, b, sk::KernelPath::Scalar );
+    if( vec == want && twin == want )
+    {
+        return {};
+    }
+    char msg[ 160 ];
+    std::snprintf( msg, sizeof( msg ), "n=%zu align=%zu b=0x%02x vector=%zu scalar=%zu naive=%zu", n, align, unsigned( static_cast<unsigned char>( b ) ), vec, twin, want );
+    return msg;
+}
+
+// J1a: every length 0..200 at every alignment 0..31, the byte drawn so half the buffer equals it; b walks all 256 values across the sweep.
+std::string countByteShortSweep( std::size_t& questions )
+{
+    DeterministicRng gen{ 0xC0A17B17E5ull };
+    std::string      fail;
+    for( std::size_t n = 0; n <= 200; ++n )
+    {
+        for( std::size_t align = 0; align < 32; ++align )
+        {
+            const char  b = char( ( n * 32 + align ) & 0xFF );
+            std::string text( n, '\0' );
+            for( char& c : text )
+            {
+                const std::uint64_t r = gen.next();
+                c                     = ( r & 1 ) ? b : char( ( r >> 8 ) & 0xFF );
+            }
+            ++questions;
+            if( fail.empty() ) { fail = countByteVsNaive( text, align, b ); }
+        }
+    }
+    return fail;
+}
+
+// J1b: every byte value counted in one random buffer at every prefix length 0..200, and in a buffer holding each value exactly k times.
+std::string countByteAllValues( std::size_t& questions )
+{
+    DeterministicRng gen{ 0xA11B17E5ull };
+    std::string      text( 200, '\0' );
+    for( char& c : text ) { c = char( gen.next() & 0xFF ); }
+    std::string every;
+    for( int k = 0; k < 3; ++k )
+    {
+        for( unsigned v = 0; v < 256; ++v ) { every.push_back( char( v ) ); }
+    }
+    std::string fail;
+    for( unsigned v = 0; v < 256; ++v )
+    {
+        for( std::size_t n = 0; n <= text.size(); ++n )
+        {
+            ++questions;
+            if( fail.empty() ) { fail = countByteVsNaive( std::string_view( text ).substr( 0, n ), n & 31u, char( v ) ); }
+        }
+        ++questions;
+        if( fail.empty() ) { fail = countByteVsNaive( every, v & 31u, char( v ) ); }
+    }
+    return fail;
+}
+
+// J1c: long runs of ONE byte either side of the NEON accumulator's 255-round widening (64 bytes a round), where a lane that counts one
+// round too many wraps to zero — the defect STRKERN_MUTATE plants — plus long random text. A short buffer cannot reach that boundary.
+std::string countByteLongRuns( std::size_t& questions )
+{
+    std::string fail;
+    for( const char b : { '\n', char( 0x00 ), char( 0xFF ) } )
+    {
+        for( const std::size_t n : { 64u * 255u - 1u, 64u * 255u, 64u * 255u + 1u, 64u * 255u + 15u, 64u * 255u + 16u, 64u * 255u + 63u, 64u * 256u,
+                                     64u * 256u + 17u, 64u * 510u, 64u * 511u + 5u, 100000u } )
+        {
+            ++questions;
+            if( fail.empty() ) { fail = countByteVsNaive( std::string( n, b ), n & 7u, b ); }
+        }
+    }
+    DeterministicRng gen{ 0x10C6B17E5ull };
+    for( int iter = 0; iter < 8; ++iter )
+    {
+        std::string text( 20000 + std::size_t( gen.next() % 50000u ), '\0' );
+        for( char& c : text ) { c = "ab\n"[ gen.next() % 3u ]; }
+        ++questions;
+        if( fail.empty() ) { fail = countByteVsNaive( text, std::size_t( iter ), '\n' ); }
+    }
+    return fail;
+}
+
+TEST_CASE( "strkern: J1 countByte == scalar twin == std::count (lengths 0..200 x alignments 0..31, all 256 values, long runs past the NEON widening)" )
+{
+    std::size_t       questions = 0;
+    const std::string shortFail = countByteShortSweep( questions );
+    const std::string valueFail = countByteAllValues( questions );
+    const std::string longFail  = countByteLongRuns( questions );
+    INFO( "questions: ", questions, "  path: ", sk::kPathName, "  short: ", shortFail, "  values: ", valueFail, "  long: ", longFail );
+    CHECK( questions >= 58000 );
+    CHECK( shortFail.empty() );
+    CHECK( valueFail.empty() );
+    CHECK( longFail.empty() );
+}
+
+// J2: the pair filter with ANY two offsets must give the naive answer — that is the whole correctness argument for choosing them by
+// rarity. Every occurrence is walked (from hit + 1) through findByEndBytesOn on both paths, exact and folded, over exact-size buffers.
+template<class Fold, class Verify>
+std::vector<std::size_t> walkPair( sk::KernelPath path, std::string_view hay, const sk::NeedlePair& ends, Verify&& verifyAt )
+{
+    std::vector<std::size_t> hits;
+    for( std::size_t from = 0; from <= hay.size(); )
+    {
+        const std::size_t left = hay.size() - from;
+        const std::size_t at   = sk::findByEndBytesOn<Fold>( path, hay.data() + from, left, ends, [ & ]( std::size_t a ) { return verifyAt( from + a ); } );
+        if( at == left ) { break; }
+        hits.push_back( from + at );
+        from += at + 1;
+    }
+    return hits;
+}
+
+// Every start where `needle` occurs in `hay` (`folded`: after the A-Z fold of hay; the needle is already lowered).
+std::vector<std::size_t> naiveOccurrences( std::string_view hay, std::string_view needle, bool folded )
+{
+    std::vector<std::size_t> hits;
+    for( std::size_t k = 0; needle.size() <= hay.size() && k + needle.size() <= hay.size(); ++k )
+    {
+        bool match = true;
+        for( std::size_t j = 0; j < needle.size() && match; ++j )
+        {
+            const char c = folded ? sk::asciiLower( hay[ k + j ] ) : hay[ k + j ];
+            match        = c == needle[ j ];
+        }
+        if( match ) { hits.push_back( k ); }
+    }
+    return hits;
+}
+
+// One J2 question: one (needle, pair) over one haystack, both paths, exact and folded. "" when every walk equals the naive list.
+std::string pairWalkVsNaive( std::string_view hayIn, std::string_view needleIn, std::size_t firstAt, std::size_t lastAt )
+{
+    const std::size_t             n = hayIn.size(), m = needleIn.size();
+    const std::unique_ptr<char[]> hayCopy( new char[ n ] );
+    const std::unique_ptr<char[]> needleCopy( new char[ m ] );
+    std::memcpy( hayCopy.get(), hayIn.data(), n );
+    std::memcpy( needleCopy.get(), needleIn.data(), m );
+    const std::string_view hay( hayCopy.get(), n ), needle( needleCopy.get(), m );
+    const std::string      lowered = sk::lowerAsciiCopy( needle );
+    const sk::NeedlePair   exact{ .first = needle[ firstAt ], .last = needle[ lastAt ], .span = m, .firstOffset = firstAt, .lastOffset = lastAt };
+    const sk::NeedlePair   folded{ .first = lowered[ firstAt ], .last = lowered[ lastAt ], .span = m, .firstOffset = firstAt, .lastOffset = lastAt };
+    const auto             wantExact  = naiveOccurrences( hay, needle, false );
+    const auto             wantFolded = naiveOccurrences( hay, lowered, true );
+    for( const sk::KernelPath path : { sk::KernelPath::Vector, sk::KernelPath::Scalar } )
+    {
+        const auto gotExact = walkPair<sk::ExactBytes>( path, hay, exact, [ & ]( std::size_t a ) { return std::memcmp( hay.data() + a, needle.data(), m ) == 0; } );
+        const auto gotFolded =
+            walkPair<sk::AsciiLowerBytes>( path, hay, folded, [ & ]( std::size_t a ) { return sk::lowerFoldedEquals( hay.data() + a, lowered.data(), m ); } );
+        if( gotExact != wantExact || gotFolded != wantFolded )
+        {
+            char msg[ 200 ];
+            std::snprintf( msg, sizeof( msg ), "path=%s n=%zu m=%zu pair=(%zu,%zu) exact %zu/%zu hits folded %zu/%zu hits", path == sk::KernelPath::Scalar ? "scalar" : "vector", n,
+                           m, firstAt, lastAt, gotExact.size(), wantExact.size(), gotFolded.size(), wantFolded.size() );
+            return msg;
+        }
+    }
+    return {};
+}
+
+// J2's pairs for a needle of length m: every (firstAt, lastAt) when m <= 6, else the ends, the rare pair of both tables and ten random ones.
+std::vector<std::pair<std::size_t, std::size_t>> pairsFor( DeterministicRng& gen, std::string_view needle )
+{
+    const std::size_t                                m = needle.size();
+    std::vector<std::pair<std::size_t, std::size_t>> pairs;
+    if( m <= 6 )
+    {
+        for( std::size_t a = 0; a < m; ++a )
+        {
+            for( std::size_t b = a; b < m; ++b ) { pairs.emplace_back( a, b ); }
+        }
+        return pairs;
+    }
+    pairs.emplace_back( 0, m - 1 );
+    for( const auto* rank : { &sk::kSourceByteRank, &sk::kSourceByteRankFolded } )
+    {
+        const sk::NeedlePair e = sk::rarePair( needle.data(), m, *rank );
+        pairs.emplace_back( e.firstOffset, e.lastOffset );
+    }
+    for( int k = 0; k < 10; ++k )
+    {
+        const std::size_t a = std::size_t( gen.next() % m ), b = std::size_t( gen.next() % m );
+        pairs.emplace_back( std::min( a, b ), std::max( a, b ) );
+    }
+    return pairs;
+}
+
+// J2's text: a dense alphabet (overlapping matches), mixed case and the fold's edges, or every byte value.
+std::string drawPairText( DeterministicRng& gen, std::size_t n, int style )
+{
+    static constexpr char kDense[] = "ab\n";
+    static constexpr char kCase[]  = "aAbBzZ@[`{\xC1\xE1\x80\xFF_";
+    std::string           text( n, '\0' );
+    for( char& c : text )
+    {
+        const std::uint64_t r = gen.next();
+        c = style == 0 ? kDense[ r % 3u ] : style == 1 ? kCase[ r % ( sizeof( kCase ) - 1 ) ] : char( r & 0xFF );
+    }
+    return text;
+}
+
+TEST_CASE( "strkern: J2 the pair filter at ANY two offsets == naive occurrences, both paths, exact and folded (n 0..200, needles at start and end)" )
+{
+    DeterministicRng gen{ 0x9A1B0FF5E7ull };
+    std::string      fail;
+    std::size_t      questions = 0;
+    for( std::size_t n = 0; n <= 200; ++n )
+    {
+        for( int style = 0; style < 3; ++style )
+        {
+            std::string hay = drawPairText( gen, n, style );
+            if( n == 0 ) { continue; }
+            const std::size_t m      = 1 + std::size_t( gen.next() % std::min<std::size_t>( n, 40 ) );
+            const std::string needle = drawPairText( gen, m, style );
+            hay.replace( 0, m, needle );        // at the very start
+            hay.replace( n - m, m, needle );    // and ending on the very last byte
+            for( const auto& [ a, b ] : pairsFor( gen, needle ) )
+            {
+                ++questions;
+                if( fail.empty() ) { fail = pairWalkVsNaive( hay, needle, a, b ); }
+            }
+        }
+    }
+    INFO( "questions: ", questions, "  path: ", sk::kPathName, "  first divergence: ", fail );
+    CHECK( questions > 2000 );
+    CHECK( fail.empty() );
+}
+
+// J3's oracle for rarePair, spelled as the definition: the smallest rank, earliest offset on a tie; then the smallest rank among the
+// bytes whose value differs, earliest on a tie; a needle of one value takes its ends. Returns ( lo, hi ).
+std::pair<std::size_t, std::size_t> rarePairOracle( std::string_view needle, const std::uint8_t ( &rank )[ 256 ] )
+{
+    const auto  r      = [ & ]( std::size_t k ) { return rank[ static_cast<unsigned char>( needle[ k ] ) ]; };
+    std::size_t rarest = 0;
+    for( std::size_t k = 0; k < needle.size(); ++k )
+    {
+        if( r( k ) < r( rarest ) ) { rarest = k; }
+    }
+    std::size_t partner = needle.size();
+    for( std::size_t k = 0; k < needle.size(); ++k )
+    {
+        if( needle[ k ] != needle[ rarest ] && ( partner == needle.size() || r( k ) < r( partner ) ) ) { partner = k; }
+    }
+    if( partner == needle.size() ) { return { 0, needle.size() - 1 }; }
+    return { std::min( rarest, partner ), std::max( rarest, partner ) };
+}
+
+// J3's needles: the chosen shapes (one repeated byte, common ends around a rare middle, identifiers, rare bytes only) and 3000 random ones.
+std::vector<std::string> rarePairNeedles()
+{
+    std::vector<std::string> needles = { "a", "aa", "aaaa", "ab", "self.", "return", " = ", "__init__", "lineAtOffset", "#include", "std::string", "zZ~^@Q" };
+    DeterministicRng         gen{ 0x4A3EFA1Bull };
+    for( int iter = 0; iter < 3000; ++iter )
+    {
+        needles.push_back( drawPairText( gen, 1 + std::size_t( gen.next() % 80u ), iter % 3 ) );
+    }
+    return needles;
+}
+
+// "" when `rank` holds every value 0..255 once: a rank is a position in one order, so two byte values may not share one.
+std::string rankTableIsPermutation( const std::uint8_t ( &rank )[ 256 ] )
+{
+    bool seen[ 256 ] = {};
+    for( const std::uint8_t v : rank ) { seen[ v ] = true; }
+    return std::find( std::begin( seen ), std::end( seen ), false ) == std::end( seen ) ? std::string{} : "a rank table is not a permutation of 0..255";
+}
+
+// One J3 question: rarePair and the plan built on it against the oracle, for one needle and one table. "" when they agree.
+std::string rarePairVsOracle( const std::string& needle, const std::uint8_t ( &rank )[ 256 ] )
+{
+    const sk::NeedlePair    e    = sk::rarePair( needle.data(), needle.size(), rank );
+    const sk::PlannedNeedle plan = sk::planNeedle( needle, rank );
+    const auto [ lo, hi ]        = rarePairOracle( needle, rank );
+    if( e.span != needle.size() || e.firstOffset != lo || e.lastOffset != hi || e.first != needle[ lo ] || e.last != needle[ hi ] )
+    {
+        return "needle of " + std::to_string( needle.size() ) + " bytes: got (" + std::to_string( e.firstOffset ) + "," + std::to_string( e.lastOffset ) + ") want (" +
+               std::to_string( lo ) + "," + std::to_string( hi ) + ")";
+    }
+    const bool planHoldsPair = plan.bytes.data() == needle.data() && plan.bytes.size() == needle.size() && plan.pair.firstOffset == lo && plan.pair.lastOffset == hi;
+    return planHoldsPair ? std::string{} : "a plan does not carry its needle's rare pair (needle of " + std::to_string( needle.size() ) + " bytes)";
+}
+
+TEST_CASE( "strkern: J3 rarePair == its definition; both rank tables are permutations; a plan carries the needle's rare pair" )
+{
+    std::string fail = rankTableIsPermutation( sk::kSourceByteRank );
+    if( fail.empty() ) { fail = rankTableIsPermutation( sk::kSourceByteRankFolded ); }
+    std::size_t questions = 0;
+    for( const std::string& needle : rarePairNeedles() )
+    {
+        for( const auto* rank : { &sk::kSourceByteRank, &sk::kSourceByteRankFolded } )
+        {
+            ++questions;
+            if( fail.empty() ) { fail = rarePairVsOracle( needle, *rank ); }
+        }
+    }
+    INFO( "questions: ", questions, "  first divergence: ", fail );
+    CHECK( questions > 6000 );
+    CHECK( fail.empty() );
+}
+
+// J4: find and find<AsciiLowerBytes> (ciFindLiteral's fold) through a PlannedNeedle against the standard library, every start 0..n+1, both paths, exact-size buffers
+// (D2/D3's driver): D2's chosen cases, source-like text built from the commonest source bytes (so the ends are weak and the rare pair
+// sits inside the needle) with the needle planted at the very start, the middle and the very end, and random dense text.
+std::string plannedVsStd( std::string_view hay, std::string_view needle )
+{
+    // each plan is made inside the kernel lambda, from the driver's exact-size needle copy, so the plan's view is the buffer ASan watches
+    const std::string fail = kernelVsReference( hay, needle,
+                                                []( std::string_view h, std::string_view nd, std::size_t from, sk::KernelPath path ) { return sk::find( h, sk::planNeedle( nd ), from, path ); },
+                                                [ & ]( std::size_t from ) { return hay.find( needle, from ); } );
+    if( !fail.empty() ) { return "find: " + fail; }
+    std::string folded( hay );
+    for( char& c : folded ) { c = sk::asciiLower( c ); }
+    const std::string lowered = asciiLowered( std::string( needle ) );
+    const std::string ciFail  = kernelVsReference( hay, lowered,
+                                                   []( std::string_view h, std::string_view nd, std::size_t from, sk::KernelPath path ) { return sk::find<sk::AsciiLowerBytes>( h, sk::planNeedle( nd, sk::kSourceByteRankFolded ), from, path ); },
+                                                   [ & ]( std::size_t from ) { return std::string_view( folded ).find( lowered, from ); } );
+    return ciFail.empty() ? std::string{} : "ciFindLiteral: " + ciFail;
+}
+
+// J4's cases: D2's chosen ones; source-like haystacks built from the commonest source bytes, so the ends are weak and the rare pair sits
+// inside the needle, with the needle planted at the very start, the middle and the very end; and D2-style random text, dense or not.
+std::vector<std::pair<std::string, std::string>> plannedCases()
+{
+    auto                         cases      = needleCases();
+    static constexpr const char* kNeedles[] = { "self.", "return", " = ", "__init__", "lineAtOffset", "std::string", "e", "ee", "test_",
+                                                "the quick", "QZ", "if (", "grepScanText", "a\nb", "\xC1Zz" };
+    static constexpr char        kText[]    = "eeeeettttaaoinsr  __..\n\n(:=)abAB";
+    DeterministicRng             gen{ 0x7A4BD00Dull };
+    for( const std::string_view needle : kNeedles )
+    {
+        for( const std::size_t n : { 17u, 48u, 100u, 200u, 1100u } )
+        {
+            std::string hay( n, '\0' );
+            for( char& c : hay ) { c = kText[ gen.next() % ( sizeof( kText ) - 1 ) ]; }
+            for( const std::size_t at : { std::size_t( 0 ), n / 2, n - needle.size() } ) { hay.replace( at, needle.size(), needle ); }
+            cases.emplace_back( hay, needle );
+        }
+    }
+    const auto random = randomNeedleCases( 0x7A4BD00Eull, 1000, 201u );
+    cases.insert( cases.end(), random.begin(), random.end() );
+    return cases;
+}
+
+TEST_CASE( "strkern: J4 find / find<AsciiLowerBytes> through a PlannedNeedle == std::string_view::find / ciFindLiteral (every start, both paths, planted at start/middle/end)" )
+{
+    const auto        cases = plannedCases();
+    const std::string fail  = firstDivergenceOver( cases, plannedVsStd );
+    INFO( "cases: ", cases.size(), "  path: ", sk::kPathName, "  first divergence: ", fail );
+    CHECK( cases.size() > 1100 );
     CHECK( fail.empty() );
 }
 
