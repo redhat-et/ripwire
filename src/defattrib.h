@@ -921,9 +921,27 @@ struct OneHopAttribution
     // BX1 FIX 2 (callhierarchy.h macroSeeThroughRows): parallel to the rows, the function-like macro a see-through caller row
     // invokes (its via="macro:NAME"), kNoNode on a direct row; empty when the answer has none, so it keeps its bytes
     std::vector<NodeId> macro;
+    // #672 (rowsSplitConf): parallel to the rows, the lowest mean confidence over the split-arm edges joining the row to the
+    // matches, < 0 where none does; empty when no row has one, so an answer without one keeps its bytes
+    std::vector<float> conf;
 
     bool   nameOnly( std::size_t row ) const noexcept { return tokens.strongest( row ) == DefMark::Name; }   // None when none recorded
     bool   splitArm( std::size_t row ) const noexcept { return rowSplitArm( groups, tokens, row ); }
+    // #672: ` conf="X"` beside a row's prov="split" (and its JSON twin); empty on every other row
+    std::string splitConfText( std::size_t row ) const
+    {
+        return splitArm( row ) && row < conf.size() ? rw::splitConfText( conf[ row ] ) : std::string();   // < 0 (no split edge) or 0: none
+    }
+    std::string splitConfAttrXml( std::size_t row ) const
+    {
+        const std::string text = splitConfText( row );
+        return text.empty() ? text : " conf=\"" + text + "\"";
+    }
+    std::string splitConfKeyJson( std::size_t row ) const
+    {
+        const std::string text = splitConfText( row );
+        return text.empty() ? text : ",\"conf\":" + text;
+    }
     bool   viaImpl( std::size_t row ) const noexcept { return row < impl.size() && impl[ row ] != 0; }
     NodeId viaMacro( std::size_t row ) const noexcept
     {
@@ -935,15 +953,16 @@ struct OneHopAttribution
         return macro[ row ];
     }
 };
-// BX1 FIX 2: a see-through row has no edge to the matches — it reaches them through the macro row it invokes — so it carries
-// that macro row's ties (of_def, the ~n/~s marks), followed down a chain of macros to the direct macro row. `viaMacro` is
-// parallel to `rows` (kNoNode on a direct row); every macro it names is an earlier row (macroSeeThroughRows appends a row
-// only after the macro it invokes). Returns `tokens` unchanged when no row is a see-through row or none was computed.
-inline RowDefTokens inheritMacroRowTies( const RowDefTokens& tokens, std::span<const NodeId> rows, std::span<const NodeId> viaMacro )
+// BX1 FIX 2: a see-through row has no edge to the matches — it reaches them through the macro row it invokes. Per row, the
+// row whose ties it reads: itself on a direct row, else that macro row, followed down a chain of macros to the direct macro
+// row. `viaMacro` is parallel to `rows` (kNoNode on a direct row); every macro it names is an earlier row
+// (macroSeeThroughRows appends a row only after the macro it invokes). Empty when `viaMacro` is not parallel to `rows`.
+inline std::vector<std::size_t> macroSourceRows( std::span<const NodeId> rows, std::span<const NodeId> viaMacro )
 {
-    if( tokens.empty() || viaMacro.size() != rows.size() )
+    std::vector<std::size_t> source;
+    if( viaMacro.size() != rows.size() )
     {
-        return tokens;
+        return source;
     }
     HashMap<NodeId, std::size_t> rowOf;
     rowOf.reserve( rows.size() );
@@ -951,8 +970,7 @@ inline RowDefTokens inheritMacroRowTies( const RowDefTokens& tokens, std::span<c
     {
         rowOf.emplace( rows[i], i );
     }
-    RowDefTokens out;
-    out.off.push_back( 0 );
+    source.resize( rows.size() );
     for( std::size_t i = 0; i < rows.size(); ++i )
     {
         std::size_t src = i;
@@ -961,11 +979,28 @@ inline RowDefTokens inheritMacroRowTies( const RowDefTokens& tokens, std::span<c
             const auto it = rowOf.find( viaMacro[src] );
             if( it == rowOf.end() )
             {
-                break;   // the macro is not a row: no tie to inherit (never reached: macroSeeThroughRows lists it first)
+                break;   // the macro is not a row: nothing to inherit (never reached: macroSeeThroughRows lists it first)
             }
             src = it->second;
         }
-        const std::span<const std::uint32_t> ties = tokens.of( src );
+        source[i] = src;
+    }
+    return source;
+}
+// A see-through row carries its macroSourceRows row's ties (of_def, the ~n/~s marks). Returns `tokens` unchanged when no row
+// is a see-through row or none was computed.
+inline RowDefTokens inheritMacroRowTies( const RowDefTokens& tokens, std::span<const NodeId> rows, std::span<const NodeId> viaMacro )
+{
+    const std::vector<std::size_t> source = tokens.empty() ? std::vector<std::size_t>() : macroSourceRows( rows, viaMacro );
+    if( source.empty() )
+    {
+        return tokens;
+    }
+    RowDefTokens out;
+    out.off.push_back( 0 );
+    for( std::size_t i = 0; i < rows.size(); ++i )
+    {
+        const std::span<const std::uint32_t> ties = tokens.of( source[i] );
         out.tok.insert( out.tok.end(), ties.begin(), ties.end() );
         out.off.push_back( std::uint32_t( out.tok.size() ) );
     }
@@ -1003,6 +1038,47 @@ inline std::vector<char> rowsViaImpl( const Graph& g, std::span<const NodeId> ma
     }
     return out;
 }
+// #672: the lowest Graph::outConf mean over the split-arm edges joining `row` to the matches; -1 where none does
+inline float rowSplitConf( const Graph& g, std::span<const NodeId> matches, NodeId row, bool towardMatches )
+{
+    float lowest = -1.f;
+    for( const NodeId m : matches )
+    {
+        const std::size_t e = towardMatches ? edgeIndex( g, row, m ) : edgeIndex( g, m, row );
+        if( e < g.outConf.size() && e < g.outProv.size() && g.outProv[ e ] == kProvSplit )
+        {
+            lowest = lowest < 0.f ? g.outConf[ e ] : std::min( lowest, g.outConf[ e ] );
+        }
+    }
+    return lowest;
+}
+// #672: per row, the lowest Graph::outConf mean over the split-arm edges joining it to the matches (row → match toward the
+// matches, match → row away); -1 where none does. A see-through row takes its macro row's, as it takes its ties
+// (inheritMacroRowTies). Empty when the graph kept no means or no row has such an edge.
+inline std::vector<float> rowsSplitConf( const Graph& g, std::span<const NodeId> matches, std::span<const NodeId> rows, bool towardMatches,
+                                         std::span<const NodeId> viaMacro )
+{
+    std::vector<float> out;
+    if( g.outConf.empty() || g.outProv.empty() )
+    {
+        return out;
+    }
+    std::vector<float> conf( rows.size(), -1.f );
+    for( std::size_t i = 0; i < rows.size(); ++i )
+    {
+        conf[ i ] = rowSplitConf( g, matches, rows[ i ], towardMatches );
+    }
+    const std::vector<std::size_t> source = macroSourceRows( rows, viaMacro );
+    for( std::size_t i = 0; i < source.size(); ++i )
+    {
+        conf[ i ] = conf[ source[ i ] ];   // a see-through row reads its macro row's (an earlier row, so already its own)
+    }
+    if( std::any_of( conf.begin(), conf.end(), []( float c ) noexcept { return c >= 0.f; } ) )
+    {
+        out.swap( conf );
+    }
+    return out;
+}
 inline OneHopAttribution attributeOneHopAnswer( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches,
                                                 std::span<const NodeId> rows, bool towardMatches, std::span<const NodeId> viaMacro = {} )
 {
@@ -1014,6 +1090,7 @@ inline OneHopAttribution attributeOneHopAnswer( const IngestResult& ing, const G
         defGroupsDropSilent( out.groups, out.tokens );
     }
     out.impl  = rowsViaImpl( g, matches, rows, towardMatches );
+    out.conf  = rowsSplitConf( g, matches, rows, towardMatches, viaMacro );   // #672
     out.macro.assign( viaMacro.begin(), viaMacro.end() );
     return out;
 }

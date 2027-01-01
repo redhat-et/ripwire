@@ -281,6 +281,8 @@ inline constexpr std::string_view kCompactProsePrefixes[] =
     "<!-- set=exact: complete=1 ",     // LEGEND-PRESENT-ALL: grep's set= comment (answergrade.h kGrepSetLegend); its per-value
                                        // grep rows restate the reading the page's set= needs
     "<!-- src_cut: ",                  // --pack-top-n's cut reading (serialize.h kPackSourceCutLegend); the two src rows below
+    "<!-- shed=conf: ",                // #1101 review: a --max-tokens map's shed= comment (serialize.h kMapShedConfLegend); the
+                                       // root-qualified shed row below restates it
 };
 
 // Comments that share a prose opener and must stay: --for's trailer (est_tokens=/dropped_positive=/weak= are
@@ -334,7 +336,8 @@ struct CompactCompletenessTerm
                                           // element means different things on two verbs (<f files=> on context-ratio vs ensemble)
     std::string_view unlessTag  = {};     // with unlessAttr: NOT read on a payload where this element carries that attribute — the
     std::string_view unlessAttr = {};     // row a richer one replaces there (declined_calls= beside a <dc via=> row says "in no row").
-                                          // unlessTag may name alternatives, `a|b`: the row steps aside where EITHER carries it
+                                          // unlessTag may name alternatives, `a|b`: the row steps aside where EITHER carries it;
+                                          // unlessAttr may name one attribute per alternative, `x|y`, or one for all
 };
 
 // #60: the escaped spelling of the module-scope owner's name, as it reaches a rendered document, and the
@@ -583,6 +586,14 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "lpin",              "lpin=K: K calls pinned by locality alone (a guess)", true },
     { "overloads",         "overloads=N: N same-name defs merged in this row; shown= counts each", true },
     { "prov",              "prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only", true },
+    // #672: present-only, and only ever beside prov="split" (Graph::outConf)
+    { "conf",              "conf=: beside prov=split, the resolver's mean confidence in that edge over its sites (tier x deboosts / arms; x= row: the lowest); compare splits, not a probability; none: listed by name, never weighted", true },
+    // #1101 review (joyful): a split <c> row with no conf= must not leave the reader guessing. The conf= row above says so only
+    // where some row prints conf=; this one reads a <c prov="split"> on a map where no <c> carries conf= and the root did not
+    // shed it (a --max-tokens map's shed="conf" says why there instead).
+    { "prov",              "prov=split without conf=: listed by name, never weighted", true, "c", MapHeaderRead::No, "split", {}, "c|r", "conf|shed" },
+    // #1101 review: a --max-tokens map sheds conf= first (serialize.h mapShedsConf), and its root names what went
+    { "shed",              "shed=conf: the split arms' confidence left off to fit max_tokens", false, "r", MapHeaderRead::No, {}, "map" },
     // THE FOURTH SWEEP (2026-09-12): attributes that ride their documents with no reading here, which the earlier sweeps stopped
     // on at the byte pins. Owner decision: per-verb pins that fit honest definitions (docs/METHODOLOGY.md §9). The unconditional
     // root vocabulary of --impact, --safe-delete, --communities and --community reads in those roots' purpose lines above, and
@@ -2711,14 +2722,17 @@ inline bool isCompletenessTermPresent( const CompactCompletenessTerm& t, std::st
     {
         return false;
     }
+    std::string_view attrs = t.unlessAttr;
     for( std::string_view rest = t.unlessTag; !rest.empty(); )   // each `|`-separated alternative: the row steps aside beside any
     {
-        const std::size_t bar = rest.find( '|' );
-        if( payloadHasAnyAttr( doc, t.unlessAttr, rest.substr( 0, bar ) ) )
+        const std::size_t bar     = rest.find( '|' );
+        const std::size_t attrBar = attrs.find( '|' );   // unlessAttr may pair an attribute with each alternative: `c|r` with `conf|shed`
+        if( payloadHasAnyAttr( doc, attrs.substr( 0, attrBar ), rest.substr( 0, bar ) ) )
         {
             return false;
         }
-        rest = bar == std::string_view::npos ? std::string_view() : rest.substr( bar + 1 );
+        rest  = bar == std::string_view::npos ? std::string_view() : rest.substr( bar + 1 );
+        attrs = attrBar == std::string_view::npos ? attrs : attrs.substr( attrBar + 1 );   // one attribute serves every alternative
     }
     if( !t.onTag.empty() )
     {

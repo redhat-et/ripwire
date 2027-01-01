@@ -1078,7 +1078,7 @@ merge_arms(){
     use="$( sed 's/<s /\n<s /g' "$full" | grep -m1 '<s t="fn" n="use"' )"
     proven="$( sed 's/<s /\n<s /g' "$full" | grep -m1 '<s t="fn" n="proven"' )"
     if [ -z "$use" ] || [ -z "$proven" ]; then no "(H) merge: the map has no row for use/proven (the premise): $( head -c 400 "$full" )"; return; fi
-    [ "$( printf '%s' "$use" | grep -o '<c n="get"[^>]*>' | wc -l | tr -d ' ' )" = 1 ] && printf '%s' "$use" | grep -qE '<c n="get"( prov="split")? via="name" x="3"/>' \
+    [ "$( printf '%s' "$use" | grep -o '<c n="get"[^>]*>' | wc -l | tr -d ' ' )" = 1 ] && printf '%s' "$use" | grep -qE '<c n="get"( prov="split"( conf="[0-9.]+")?)? via="name" x="3"/>' \
         && ok "(H) merge: use's three same-named hedged get candidates print ONE row <c n=\"get\" via=\"name\" x=\"3\"/>" \
         || no "(H) merge: use's get rows are not one x=\"3\" row: $use"
     printf '%s' "$use" | grep -q '<c n="put"[^>]* x="' \
@@ -1093,7 +1093,7 @@ merge_arms(){
     grep -q 'x=N' "$full" && P legend "$full" && [ "$PARSED" = "DEFINED" ] \
         && ok "(H) merge: the full map legend defines via=\"name\" and x=" \
         || no "(H) merge: the full map legend does not define via=\"name\" (name alone + does NOT mean) and x="
-    grep -q '<c x=N>' "$comp" && grep -qE '<c n="get"( prov="split")? via="name" x="3"/>' "$comp" \
+    grep -q '<c x=N>' "$comp" && grep -qE '<c n="get"( prov="split"( conf="[0-9.]+")?)? via="name" x="3"/>' "$comp" \
         && ok "(H) merge: the compact map defines <c x=N> and keeps the merged row" \
         || no "(H) merge: the compact map does not define <c x=N> beside the merged row"
 }

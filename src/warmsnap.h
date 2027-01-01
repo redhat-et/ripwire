@@ -106,9 +106,11 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 26;                       // bump on ANY layout change in the header or the sections
+inline constexpr std::uint32_t kVersion = 27;                       // bump on ANY layout change in the header or the sections
                                                                     // 26: lane uses-external-credit (PLACEHOLDER above main's 24; 25 left to an in-flight lane, the train
                                                                     //     renumbers) — the GRAPH section carries Graph::externalCallSites after keptForwards.
+                                                                    // 27: #672 — GRAPH stores Graph::outConf (a split arm's mean confidence, conf=), after
+                                                                    //     outAnchorMiss; the 25 left for it above was taken past by 26.
                                                                     // 24: NOISE-TIERS — the files section's FileHealth rows gain copyrightHolder.
                                                                     // 23: train 072b — ONE bump above every lane number (the lanes held 19-22), for:
                                                                     //     PY-SELFHOOK-VETO: GRAPH stores Graph::renamedImportBases (the self hook's renamed-import base edges).

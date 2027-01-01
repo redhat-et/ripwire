@@ -382,6 +382,7 @@ struct BodySlotInputs
     const std::vector<std::uint8_t>*  outProv           = nullptr;   // Graph::outProv (nullptr: no split labels)
     bool                              splitLegendInHead = false;     // the header already defines prov="split"
     const std::vector<std::uint8_t>*  outAnchor         = nullptr;   // Graph::outAnchorMiss (nullptr: no anchor="missing")
+    const std::vector<float>*         outConf           = nullptr;   // #672: Graph::outConf (nullptr: no conf= beside prov="split")
 };
 inline BodySlotRender renderForBodySlot( const BodySlotInputs& in, ForBodySlotOwner owner, std::optional<std::size_t> share )
 {
@@ -396,7 +397,7 @@ inline BodySlotRender renderForBodySlot( const BodySlotInputs& in, ForBodySlotOw
         // not one candidate's body, and capping them would move bytes on answers this lane never measured.
         // Which of the three fires depends on the query, so a rule bound to only one of them would be a rule a
         // caller cannot predict -- that is why the gate asserts the unit, not the shell.
-        { packBodies( f, in.ing, { owner.id }, kForBodySlotMaxBytes, in.outOff, in.outTargets, withAnchorEdge( CalleeEdgeBytes( in.outNameOnly, in.outProv, nullptr ), in.outAnchor ),
+        { packBodies( f, in.ing, { owner.id }, kForBodySlotMaxBytes, in.outOff, in.outTargets, withSplitConf( withAnchorEdge( CalleeEdgeBytes( in.outNameOnly, in.outProv, nullptr ), in.outAnchor ), in.outConf ),
                       in.compress, in.redact, /*ranges=*/nullptr, in.notes, /*outEmitted=*/nullptr, /*truncateOversizedFirst=*/true,
                       /*withFileContext=*/false, in.rootArg, &in.lensRank, CalleeLegendsInHead( in.viaLegendInHead, in.splitLegendInHead ),
                       /*bodyLineCap=*/kCappedBodyLines ); },
