@@ -1942,13 +1942,16 @@ private:
     // named `ns` and no method answers: the free functions of `fns` whose immediate scope is ns — the last segment of a symbol's
     // scope, the one the call side's canonical `ns::f` key reads — visible from r's file as resolveName's bare C lookup sees them: a
     // body (a static one only in r's own file or a header r reaches), else a prototype in r's own file. Nothing else is a target
-    // (a floor, as before). Fix round 1: the WHOLE written qualifier must name the function's namespace path (qualifierNamesPath,
+    // (a floor, as before). Fix round 1: the WHOLE written qualifier must name the function's namespace path (qualifierReach,
     // r's memberVia = model.h VrMemberScope): `extlib::detail::f` never binds mine::detail::f, and `config::v` never binds logx::config::v().
+    // CR-1224: only from the NEAREST scope that has the qualifier's first segment (nearestReach) — inside `outer`, `a::f` is
+    // outer::a's f when outer::a exists, never a global a::f behind it.
     std::vector<NodeId> namespaceMembersOf( const Reference& r, std::string_view ns, std::span<const NodeId> fns ) const
     {
-        const VrMemberScope           at = vrMemberScopeOf( r.memberVia() );
-        std::vector<NodeId>           bodies, declsHere;
-        std::vector<std::string>      path;
+        const VrMemberScope                 at = vrMemberScopeOf( r.memberVia() );
+        std::vector<std::pair<NodeId, int>> found;   // a candidate and the scope its qualifier is read from (qualifierReach)
+        std::vector<std::uint32_t>          files { r.fileId };
+        std::vector<std::string>            path;
         for( const NodeId id : fns )
         {
             const Symbol& s = m_ing.symbols[id];
@@ -1956,9 +1959,26 @@ private:
             {
                 continue;   // a C++17 `namespace a::b { … }` def carries the scope "a::b": its last segment is b
             }
-            if( !namespacePathOf( s, path ) || !qualifierNamesPath( path, at, ns ) )
+            if( !namespacePathOf( s, path ) )
             {
                 continue;
+            }
+            files.push_back( s.fileId );
+            if( const int reach = qualifierReach( path, at, ns ); reach != kNoReach )
+            {
+                found.emplace_back( id, reach );
+            }
+        }
+        std::ranges::sort( files );
+        files.erase( std::ranges::unique( files ).begin(), files.end() );
+        const int           nearest = nearestReach( at, ns, found, files );
+        std::vector<NodeId> bodies, declsHere;
+        for( const auto& [ id, reach ] : found )
+        {
+            const Symbol& s = m_ing.symbols[id];
+            if( reach != nearest && !( reach == kViaDirective && nearest == 0 ) )
+            {
+                continue;   // a directive's namespace reads as if declared at file scope (level 0)
             }
             if( s.sigEndByte >= s.endByte )
             {
@@ -1981,20 +2001,7 @@ private:
     // namespace adds no segment; the function's own scope adds the segments the chain does not end with (`void a::b::f()`).
     bool namespacePathOf( const Symbol& s, std::vector<std::string>& path ) const
     {
-        auto it = m_scopeIndexOf.find( s.fileId );
-        if( it == m_scopeIndexOf.end() )
-        {
-            EditCheckScopeIndex index;
-            std::string         scratch;
-            if( const std::string* text = lexicalScanText( m_ing, s.fileId, scratch ); text != nullptr && !text->empty() )
-            {
-                std::string blanked = *text;
-                editCheckBlankComments( blanked );
-                index = EditCheckBraceLexer( blanked ).scopeIndex();
-            }
-            it = m_scopeIndexOf.emplace( s.fileId, std::move( index ) ).first;
-        }
-        const std::optional<std::vector<std::string>> chain = it->second.chainAt( s.sigStartByte );
+        const std::optional<std::vector<std::string>> chain = scopeIndexOf( s.fileId ).chainAt( s.sigStartByte );
         if( !chain )
         {
             return false;
@@ -2020,10 +2027,92 @@ private:
         }
         return true;
     }
-    // Does the qualifier written at `at` (its segments then `ns`) name namespace path `path` as C++ qualified lookup reads it: the
-    // whole path after a leading `::`; else the path relative to a scope enclosing the site (a prefix of at.site, the global one
-    // included), or to one of the file's `using namespace D;` directives read from such a scope.
-    static bool qualifierNamesPath( std::span<const std::string> path, const VrMemberScope& at, std::string_view ns )
+    // file → its brace-lexed scope chains, lexed once (an unreadable file: an index that is not ok, every chain unknown)
+    const EditCheckScopeIndex& scopeIndexOf( std::uint32_t fileId ) const
+    {
+        auto it = m_scopeIndexOf.find( fileId );
+        if( it == m_scopeIndexOf.end() )
+        {
+            EditCheckScopeIndex index;
+            std::string         scratch;
+            if( const std::string* text = lexicalScanText( m_ing, fileId, scratch ); text != nullptr && !text->empty() )
+            {
+                std::string blanked = *text;
+                editCheckBlankComments( blanked );
+                index = EditCheckBraceLexer( blanked ).scopeIndex();
+            }
+            it = m_scopeIndexOf.emplace( fileId, std::move( index ) ).first;
+        }
+        return it->second;
+    }
+    // CR-1224: does file `fileId` open the namespace or class scope `joined` ("a::b", outermost first; an anonymous namespace adds
+    // no segment)? Its chains' prefixes, collected once per file.
+    bool scopeOpenedIn( std::uint32_t fileId, const std::string& joined ) const
+    {
+        auto it = m_scopePathsOf.find( fileId );
+        if( it == m_scopePathsOf.end() )
+        {
+            HashMap<std::string, char> paths;
+            const EditCheckScopeIndex& index = scopeIndexOf( fileId );
+            for( std::size_t c = 0, n = index.ok ? index.chainAfter.size() : 0; c < n; ++c )
+            {
+                std::string prefix;
+                for( const std::string& label : index.chainAfter[ c ] )
+                {
+                    if( label != kAnonymousNamespaceLabel )
+                    {
+                        prefix += prefix.empty() ? "" : "::";
+                        prefix += label;
+                        paths.try_emplace( prefix, char( 1 ) );
+                    }
+                }
+            }
+            it = m_scopePathsOf.emplace( fileId, std::move( paths ) ).first;
+        }
+        return it->second.contains( joined );
+    }
+    // CR-1224: the length of the innermost scope enclosing the site (a prefix of at.site) where the qualifier's first segment
+    // names a scope, as C++ lookup finds it: one a candidate is read from (`found`), or a namespace or class that r's file or a
+    // candidate's file (`files`) opens there; kViaDirective when none is known; 0 after a leading `::`. A scope only another
+    // file opens is not seen (a floor: the outer candidate stays).
+    int nearestReach( const VrMemberScope& at, std::string_view ns, std::span<const std::pair<NodeId, int>> found, std::span<const std::uint32_t> files ) const
+    {
+        if( at.qualifier.starts_with( "::" ) )
+        {
+            return 0;
+        }
+        int best = kViaDirective;
+        for( const auto& f : found )
+        {
+            best = std::max( best, f.second );
+        }
+        std::vector<std::string_view> site, written;
+        namesplit::appendFields( at.site, "::", site );
+        namesplit::appendFields( at.qualifier, "::", written );
+        const std::string_view first = written.empty() ? ns : written.front();
+        std::string            prefix;
+        for( std::size_t len = 0; len <= site.size(); ++len )
+        {
+            const std::string scope = prefix.empty() ? std::string( first ) : prefix + "::" + std::string( first );
+            if( int( len ) > best && std::ranges::any_of( files, [ & ]( std::uint32_t f ) { return scopeOpenedIn( f, scope ); } ) )
+            {
+                best = int( len );
+            }
+            if( len < site.size() )
+            {
+                prefix += prefix.empty() ? "" : "::";
+                prefix += site[ len ];
+            }
+        }
+        return best;
+    }
+    static constexpr int kNoReach      = -2;
+    static constexpr int kViaDirective = -1;
+    // How the qualifier written at `at` (its segments then `ns`) names namespace path `path` as C++ qualified lookup reads it:
+    // the whole path after a leading `::` (0); else the path relative to a scope enclosing the site (a prefix of at.site, the
+    // global one included: that prefix's length), or to one of the file's `using namespace D;` directives read from such a scope
+    // (kViaDirective); kNoReach when it does not.
+    static int qualifierReach( std::span<const std::string> path, const VrMemberScope& at, std::string_view ns )
     {
         const bool                    anchored = at.qualifier.starts_with( "::" );
         std::vector<std::string_view> written, site;
@@ -2031,12 +2120,12 @@ private:
         written.push_back( ns );
         if( written.size() > path.size() || !std::equal( written.rbegin(), written.rend(), path.rbegin() ) )
         {
-            return false;
+            return kNoReach;
         }
         const std::span<const std::string> head = path.first( path.size() - written.size() );
         if( anchored )
         {
-            return head.empty();
+            return head.empty() ? 0 : kNoReach;
         }
         namesplit::appendFields( at.site, "::", site );
         const auto siteLeads = [ & ]( std::span<const std::string> h )
@@ -2045,7 +2134,7 @@ private:
         };
         if( siteLeads( head ) )
         {
-            return true;
+            return int( head.size() );
         }
         for( const auto d : std::views::split( at.directives, ',' ) )
         {
@@ -2055,10 +2144,10 @@ private:
             if( !dir.empty() && dir.size() <= head.size() && std::equal( dir.rbegin(), dir.rend(), head.rbegin() )
                 && ( text.starts_with( "::" ) ? dir.size() == head.size() : siteLeads( head.first( head.size() - dir.size() ) ) ) )
             {
-                return true;
+                return kViaDirective;
             }
         }
-        return false;
+        return kNoReach;
     }
     // How many C-family type declarations (a class, struct, union, enum, interface, alias or typedef; a forward declaration too)
     // the tree has named `name` (counted once, on first use) — CU-1 fix round 1: a type-form template argument of that name binds
@@ -2513,6 +2602,7 @@ private:
     mutable HashMap<std::string, char>                   m_typeNames;        // CU-1 fix round 1: C-family type names (typeDeclared)
     mutable bool                                         m_typeNamesBuilt = false;
     mutable HashMap<std::uint32_t, EditCheckScopeIndex>  m_scopeIndexOf;    // CU-1 fix round 1: file → its brace-lexed scope chains (namespacePathOf)
+    mutable HashMap<std::uint32_t, HashMap<std::string, char>> m_scopePathsOf;   // CR-1224: file → the scopes it opens (scopeOpenedIn)
     mutable FileAdjacency                                m_includers;       // BX1 FIX 3: header -> its includers (built on first use)
     mutable HashMap<std::uint32_t, std::vector<char>>    m_reachesHeader;   //   header -> per file: reaches it over #include edges
     HashMap<std::string, std::vector<NodeId>>            m_fnByOwner;   // part 2: "family#Owner::name" → a path language's owned functions
