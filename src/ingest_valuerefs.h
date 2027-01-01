@@ -2386,9 +2386,10 @@ private:
     // a member pointer to data (no method m) are no rows.
     // CU-1: the same row for a qualified name written WITHOUT `&` (`ns::f`, a static member `Cls::f`) and for a template-id tail
     // (`&ns::kern<T>`, `ns::kern<T>`): m is the template's name. When no class of the tree is named by the owner segment, the row
-    // names the namespace function of that immediate scope (valuerefindex.h namespaceMembersOf). A leading segment that names a
-    // namespace alias of this file (`namespace kk = a::b;`) is read as the alias's target. A std-rooted chain without `&` is no
-    // row (no standard-library name is defined in the tree, and `std::` values are the bulk of qualified values).
+    // names the namespace function whose whole namespace path the written qualifier names (valuerefindex.h namespaceMembersOf). A
+    // leading segment that names a namespace alias in force there (`namespace kk = a::b;`, VrUsings::aliasTarget) is read as the
+    // alias's target. A std-rooted chain without `&`, read after that expansion, is no row (no standard-library name is defined
+    // in the tree, and `std::` values are the bulk of qualified values).
     void memberPointerValueAt( std::size_t i )
     {
         if( i < 2 )
