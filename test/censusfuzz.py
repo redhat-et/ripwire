@@ -38,7 +38,7 @@ import tempfile
 ECMA = [
     ( "@n( x );", 1 ), ( "x.@n();", 1 ), ( "@n( @m( x ) );", 2 ), ( "@me( x );", 1 ), ( "@u( x );", 1 ), ( "@R( x );", 1 ),
     ( "x?.@n();", 1 ), ( "x.y.@n();", 1 ), ( "x.@n().@m();", 2 ), ( "@n( x )( x );", 1 ), ( "if( @n( x ) ) { @m( x ); }", 2 ),
-    ( "const g@i = y => @n( y );", 1 ), ( "const g@i = function() { return @n( x ); };", 1 ), ( "function inner@i( y ) { return @n( y ); }", 1 ),
+    ( "x[ '@n' ]();", 1 ), ( "const g@i = y => @n( y );", 1 ), ( "const g@i = function() { return @n( x ); };", 1 ), ( "function inner@i( y ) { return @n( y ); }", 1 ),
     ( "const o@i = { f: () => @n( x ) };", 1 ), ( "const s@i = `a ${ @n( x ) }`;", 1 ), ( "( () => @n( x ) )();", 1 ),
 ]
 C_FAMILY = [
@@ -189,8 +189,6 @@ LANGS = {
 # change that starts to count one of them turns the gate red and moves the shape into the table above.
 NOT_COUNTED = [
     ( "go", "@n[int]( x )", "parses like fs[ i ]( x ), an indexed value that is called; queries/go/tags.scm rejects the shape on purpose" ),
-    ( "javascript", "x[ '@n' ]();", "the member is a string, not a name" ),
-    ( "typescript", "x[ '@n' ]();", "the member is a string, not a name" ),
     ( "elixir", "x.@n()", "a call on a variable, not on a module" ),
 ]
 
