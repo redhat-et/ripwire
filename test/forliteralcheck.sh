@@ -1044,6 +1044,39 @@ PY
 then ok 'T22n [P] page 1 favors a source match over optional locations and preserves the continuation';
 else no 'T22n page 1 did not prioritize the source match or changed later evidence'; fi
 
+# T22o: the plan before the location layout serves this answer whole. The layout with the moved legend needs 26 B more to do that.
+# The core legend must be on: without it both plans serve the answer whole from the same size. The root path is in the answer, so
+# the gate measures the distance from the whole answer to the smallest page size that serves it (1,919 B; 1,893 B with the defect).
+if env -u RIPWIRE_NO_CORE_LEGEND RIPWIRE_PAGE_BUDGET=0 python3 -I - "$BIN" "$TL" <<'PY'
+import subprocess
+import sys
+
+binary, root = sys.argv[1:]
+
+def page(size):
+    return subprocess.check_output(
+        [binary, root, '--no-cache', '--for=register `flag_enabled` `flag_disabled`', f'--page-bytes={size}'],
+        stdin=subprocess.DEVNULL,
+    )
+
+def paged(size):
+    return b' pages="' in page(size)
+
+small, large = 350, 20000
+whole = page(large)
+assert b'<lo ' in whole and paged(small) and not paged(large)
+while large - small > 1:
+    middle = (small + large) // 2
+    if paged(middle):
+        small = middle
+    else:
+        large = middle
+assert page(large) == whole
+assert len(whole) - large == 1919, f'the whole answer ({len(whole)} B) is served from {large} B: {len(whole) - large} B apart, expected 1919 B'
+PY
+then ok 'T22o [P] a location answer that fits one page stays whole';
+else no 'T22o the location layout paged an answer that fits one page, or the fixture moved: measure the distance again'; fi
+
 # ── T23-T29 (lane TABLE-CONST V2, fix round; [P] RED on e2df59ee): natural task wording, statements in function bodies, the capped note, silent anchors ──
 NF="$TMP/nfix"; mkdir -p "$NF/py" "$NF/src" "$NF/rs" "$NF/go"
 cat > "$NF/py/run.py" <<'PY'

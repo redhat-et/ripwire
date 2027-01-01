@@ -1128,7 +1128,8 @@ namespace detail
 // Replan every requested page on the same layout. Keep the original stream available for a whole answer.
 inline void planLiteralPages( const Stream& original, std::string& layout, std::optional<Stream>& st, const PageAsk& asked, std::pair<PagePlan, PageAsk>& planned )
 {
-    if( !original.view.contains( kForLiteralOtherLegend ) ) { return; }
+    // A plan that already serves the whole answer stays: the moved legend shifts where one page stops fitting.
+    if( !original.view.contains( kForLiteralOtherLegend ) || planned.first.ends.size() == 1 || planned.first.wholeFirst ) { return; }
     layout = placeLiteralLocations( original, /*defer=*/false );
     st = readStream( layout );
     if( !st ) { return; }
@@ -1168,7 +1169,7 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
     const detail::Cut& end = st.cuts[ ends[ ask.page - 1 ] ];
     std::string out = ask.page == 1 ? detail::firstPage( st, ask, end, pages )
                                     : detail::continuationPage( st, ask, st.cuts[ ends[ ask.page - 2 ] ], end, pages, st.cuts[ ends[ 0 ] ].at );
-    if( ask.page == 1 && out.size() >= st.view.size() ) { return detail::servedWhole( doc, *original, ask, pages ); }
+    if( ask.page == 1 && out.size() >= doc.size() ) { return detail::servedWhole( doc, *original, ask, pages ); }   // paging saves nothing on page 1
     detail::pricePage( out );
     doc.swap( out );
     return { .outcome = PageResult::Outcome::Paged, .pages = pages, .pointBodies = ask.page == 1 && ask.pointBodies,
