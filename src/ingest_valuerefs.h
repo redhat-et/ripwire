@@ -710,11 +710,14 @@ struct VrNsAliases
         }
     }
     // The target of the alias `seg` names at byte `at` (`site()`: the scope path enclosing `at`, read only when a namespace-body alias
-    // of that name is met), the latest declaration in force there; "" when `seg` is no alias there.
+    // of that name is met), "" when `seg` is no alias there. CR-1224: the NEAREST declaration in force wins, as C++ lookup reads
+    // scopes inside out (nearness): a block's alias (the innermost block first), then one in a namespace body enclosing the site
+    // (the deepest first), then a file-scope one or one a using-directive reaches; the latest of equally near ones.
     template <class Site>
     std::string_view targetAt( std::string_view seg, std::uint32_t at, const Site& site, std::span<const std::string> directives ) const
     {
         std::string_view target;
+        std::uint64_t    best = 0;
         std::string      here;
         bool             hereRead = false;
         for( const Entry& a : entries )
@@ -723,19 +726,36 @@ struct VrNsAliases
             {
                 continue;
             }
-            bool inForce = a.blockEnd != 0 ? ( a.blockStart <= at && at < a.blockEnd ) : a.declPath.empty();
-            if( a.blockEnd == 0 && !a.declPath.empty() )
+            if( a.blockEnd == 0 && !a.declPath.empty() && !hereRead )
             {
-                if( !hereRead )
-                {
-                    here     = site();
-                    hereRead = true;
-                }
-                inForce = vrPathLeads( a.declPath, here ) || std::ranges::any_of( directives, [ & ]( const std::string& d ) { return vrPathTail( a.declPath, d ); } );
+                here     = site();
+                hereRead = true;
             }
-            target = inForce ? std::string_view( a.target ) : target;   // the latest declaration wins
+            const std::uint64_t near = nearness( a, at, here, directives );
+            if( near != 0 && near >= best )
+            {
+                best   = near;
+                target = a.target;
+            }
         }
         return target;
+    }
+    // 0 when entry `a` is not in force at byte `at` (site path `here`); else larger the nearer its declaration is to the site
+    static std::uint64_t nearness( const Entry& a, std::uint32_t at, std::string_view here, std::span<const std::string> directives )
+    {
+        if( a.blockEnd != 0 )
+        {
+            return a.blockStart <= at && at < a.blockEnd ? ( std::uint64_t( 1 ) << 33 ) + a.blockStart : 0;   // an inner block starts later
+        }
+        if( a.declPath.empty() )
+        {
+            return 1;
+        }
+        if( vrPathLeads( a.declPath, here ) )
+        {
+            return 2 + std::uint64_t( std::ranges::count( a.declPath, ':' ) );   // a deeper namespace body is nearer
+        }
+        return std::ranges::any_of( directives, [ & ]( const std::string& d ) { return vrPathTail( a.declPath, d ); } ) ? 1 : 0;
     }
     // `head` is `path` or leads it on a "::" boundary / `tail` is `path` or ends it on one
     static bool vrPathLeads( std::string_view head, std::string_view path ) noexcept
