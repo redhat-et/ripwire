@@ -14,7 +14,8 @@
 #   (C) control   the C++ twins in the same tree read their known values (no other language moved), and the module itself is
 #                 still not measured (cx="0").
 #   (W) twins     each SV chain reads its C++ twin's numbers, read from this run (dec_c / dec_l: a comment between `else` and
-#                 `if`, in a chain long enough for the parse to take the nested shape).
+#                 `if`, in a chain long enough for the parse to take the nested shape). A comma case list is the one shape
+#                 pinned to DIFFER: `1, 2, 3:` is one arm (one decision), C's `case 1: case 2: case 3:` three.
 # Red on a build before the fix: (S); dec_c / dec_l and (W) also on the first cut of this branch (the comment broke the link:
 # 16/35/6). Mutants killed: the case container counted (f_case), the default arm counted (f_case, f_casezx), the nested else-if
 # read as a fresh if (decode's nest and ccx), the comment not skipped (dec_c, dec_l).
@@ -186,6 +187,13 @@ module cxm;
       if (o == 4'he) return x;
     return ~x;
   endfunction
+  function automatic int f_comma(input int a);
+    case (a)
+      1, 2, 3: return 1;
+      4: return 2;
+      default: return 0;
+    endcase
+  endfunction
 endmodule
 SV
 cat >"$FIX/twin.cpp" <<'CPP'
@@ -269,6 +277,13 @@ bool cdec_l(int o, bool x) {
       if (o == 14) return x;
     return !x;
 }
+int c_comma(int a) {
+    switch (a) {
+        case 1: case 2: case 3: return 1;
+        case 4: return 2;
+        default: return 0;
+    }
+}
 CPP
 
 "$BIN" "$FIX" --no-cache --metrics >"$TMP/metrics.xml" 2>"$TMP/metrics.err" || no "--metrics failed: $( head -c 300 "$TMP/metrics.err" )"
@@ -282,7 +297,7 @@ def no(m):
     bad = 1
     print("  FAIL  " + m)
 got = {s.get("n"): (s.get("cx"), s.get("ccx"), s.get("nest"), s.get("t")) for s in ET.parse(sys.argv[1]).getroot().iter("s")}
-#        name        cx    ccx   nest   (the C++ twin of each shape reads the same numbers)
+#        name        cx    ccx   nest   (a C++ twin of a shape reads the same numbers, except a comma case list: see f_comma)
 sv = {"f_line":   ("1",  "0",  "0"),
       "f_chain":  ("4",  "4",  "1"),    # if + 2 else-if + else: 3 decisions; cognitive 1 + 1 + 1 + 1
       "f_case":   ("4",  "1",  "1"),    # 3 arms + default (none); the container is one cognitive +1
@@ -294,14 +309,16 @@ sv = {"f_line":   ("1",  "0",  "0"),
       "t_nest":   ("5",  "10", "4"),    # 1 + 2 + 3 + 4 cognitive
       "decode":   ("16", "15", "1"),    # 15 conditions; else-ifs flat whichever shape the parse took
       "dec_c":    ("16", "15", "1"),    # the same chain with `else /* arm */ if`: a comment keeps the link
-      "dec_l":    ("16", "15", "1")}    # and with a `// arm` line between `else` and `if`
+      "dec_l":    ("16", "15", "1"),    # and with a `// arm` line between `else` and `if`
+      "f_comma":  ("3",  "1",  "1")}    # RULE: a comma list `1, 2, 3:` is ONE arm (C's `case 1: case 2: case 3:` is three)
 seen = [n for n in sv if n in got]
 (ok if len(seen) == len(sv) else no)(f"(P) --metrics lists {len(seen)}/{len(sv)} SV functions and tasks")
 for n, want in sv.items():
     have = got.get(n, (None, None, None, None))[:3]
     (ok if have == want else no)(f"(S) {n}: cx/ccx/nest {'/'.join(map(str, have))} (want {'/'.join(want)})")
 cpp = {"c_chain": ("4", "4", "1"), "c_bool": ("5", "4", "1"), "c_nest": ("5", "10", "4"),
-       "cdec_c": ("16", "15", "1"), "cdec_l": ("16", "15", "1")}   # dec_c / dec_l's twins: the SV chains must read these
+       "cdec_c": ("16", "15", "1"), "cdec_l": ("16", "15", "1"),   # dec_c / dec_l's twins: the SV chains must read these
+       "c_comma": ("5", "1", "1")}                                 # one decision per label; f_comma's one-arm rule differs by design
 for n, want in cpp.items():
     have = got.get(n, (None, None, None, None))[:3]
     (ok if have == want else no)(f"(C) C++ twin {n}: cx/ccx/nest {'/'.join(map(str, have))} (want {'/'.join(want)})")
@@ -311,7 +328,11 @@ for a, b in twins:
     ha, hb = got.get(a, (None,) * 4)[:3], got.get(b, (None,) * 4)[:3]
     wseen += None not in ha and None not in hb
     (ok if None not in ha and ha == hb else no)(f"(W) {a} reads its C++ twin {b}: {'/'.join(map(str, ha))} vs {'/'.join(map(str, hb))}")
-(ok if wseen == 2 else no)(f"(W) premise: {wseen}/2 SV/C++ twin pairs read")
+ca, cb = got.get("f_comma", (None,) * 4)[:3], got.get("c_comma", (None,) * 4)[:3]
+wseen += None not in ca and None not in cb
+(ok if ca[0] == "3" and cb[0] == "5" and ca[1:] == cb[1:] else no)(
+    f"(W) RULE comma case list: SV f_comma cx {ca[0]} (one arm per item list) vs C++ c_comma cx {cb[0]} (one per label); ccx/nest equal {ca[1:]} {cb[1:]}")
+(ok if wseen == 3 else no)(f"(W) premise: {wseen}/3 SV/C++ twin pairs read")
 mod = got.get("cxm")
 (ok if mod is not None and mod[0] == "0" else no)(f"(C) the module cxm is not measured: cx={mod[0] if mod else 'absent'}")
 sys.exit(bad)
