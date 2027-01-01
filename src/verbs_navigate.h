@@ -1704,7 +1704,7 @@ struct SafeDeleteLegendFlags
     bool        slotJoin        = false; // IX-1: a <vr> row carries via=slot|slot-name
     bool        slotCands       = false; // IX1-V2: a <vr> row carries cands=
     bool        callersFloor  = false;   // callers_floor= on the root (countfloor.h): callers= may be short for THIS definition
-    bool        usesFloor     = false;   // uses_floor= on the root: this kind's reads/type mentions are not indexed in this run
+    bool        usesFloor     = false;   // uses_floor= on the root: uses= may miss this kind's type mentions (and reads where none are indexed)
     bool        viaMacroCapped = false;  // via_macro_capped= on the root: the per-macro ceiling withheld sites from uses= (as from --uses' count=)
     bool        hasSitesAt    = false;   // a <c sites_at=> row is on this page (CALLSITE-AT)
     bool        sitesCut      = false;   // a <c sites_total=> row is on this page: its sites_at= list was cut at kCallSitesPerRowCap
@@ -1737,8 +1737,8 @@ inline std::string safeDeleteFloorLegend( const SafeDeleteLegendFlags& flags, st
     }
     if( flags.usesFloor )
     {
-        clause += "uses_floor=\"1\": uses= could not see this kind's reads, writes or type mentions in this run (only calls, values, "
-                          "imports and extends sites are indexed for it), so a zero there is not a count of its uses. ";
+        clause += "uses_floor=\"1\": uses= may miss this kind's type mentions, and its reads and writes in a language whose reads "
+                          "are not indexed, so a zero there is not a count of its uses. ";
     }
     if( flags.viaMacroCapped )
     {
