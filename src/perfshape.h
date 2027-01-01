@@ -350,6 +350,34 @@ inline bool fileImportsName( std::string_view src, std::string_view root )
     return false;
 }
 
+// One past the last byte before `at` that is no blank: 0 when there is none.
+inline std::size_t endBeforeBlanks( std::string_view src, std::size_t at )
+{
+    while( at > 0 && ( src[at - 1] == ' ' || src[at - 1] == '\t' || src[at - 1] == '\n' || src[at - 1] == '\r' ) )
+    {
+        --at;
+    }
+    return at;
+}
+
+// A name written as a literal key, `table["old"]( x )` (#375), has a quote on both sides and `[` before the first: one past the
+// receiver in front of that bracket. npos for a name written any other way.
+inline std::size_t keyedReceiverEnd( std::string_view src, std::size_t hit, std::size_t nameEnd )
+{
+    const char quote = hit > 0 ? src[hit - 1] : '\0';
+    if( ( quote != '"' && quote != '\'' && quote != '`' ) || nameEnd >= src.size() || src[nameEnd] != quote )
+    {
+        return std::string_view::npos;
+    }
+    const std::size_t bracketEnd = endBeforeBlanks( src, hit - 1 );
+    if( bracketEnd == 0 || src[bracketEnd - 1] != '[' )
+    {
+        return std::string_view::npos;
+    }
+    const std::size_t end = endBeforeBlanks( src, bracketEnd - 1 );
+    return end > 1 && src[end - 1] == '.' && src[end - 2] == '?' ? end - 1 : end;   // `table?.["old"]( x )`: the '?' goes below
+}
+
 // The receiver of the call to `name` written in [at, limit): `at` is the reference's own offset and `limit` the end of
 // the calling definition. A call whose name is not found there reads as None — kept, never dropped.
 inline CallReceiver receiverOfCall( std::string_view src, std::size_t at, std::size_t limit, std::string_view name )
@@ -375,14 +403,11 @@ inline CallReceiver receiverOfCall( std::string_view src, std::size_t at, std::s
     {
         return CallReceiver::None;
     }
-    std::size_t before = hit;   // one past the byte being read
-    while( before > 0 && ( src[before - 1] == ' ' || src[before - 1] == '\t' || src[before - 1] == '\n' || src[before - 1] == '\r' ) )
-    {
-        --before;
-    }
-    const bool dot   = before > 0 && src[before - 1] == '.';
-    const bool arrow = before > 1 && src[before - 1] == '>' && src[before - 2] == '-';
-    if( !dot && !arrow )
+    const std::size_t before = endBeforeBlanks( src, hit );   // one past the byte being read
+    const std::size_t keyed  = keyedReceiverEnd( src, hit, hit + name.size() );
+    const bool        dot    = before > 0 && src[before - 1] == '.';
+    const bool        arrow  = before > 1 && src[before - 1] == '>' && src[before - 2] == '-';
+    if( !dot && !arrow && keyed == std::string_view::npos )
     {
         return CallReceiver::None;   // bare, or `::`-qualified: a scope, not a value
     }
@@ -390,7 +415,7 @@ inline CallReceiver receiverOfCall( std::string_view src, std::size_t at, std::s
     {
         return CallReceiver::Other;   // a pointer is never a module
     }
-    std::size_t chainEnd = before - 1;   // the '.'
+    std::size_t chainEnd = dot ? before - 1 : keyed;   // the '.', or the '['
     if( chainEnd > 0 && ( src[chainEnd - 1] == '?' || src[chainEnd - 1] == '!' ) )
     {
         --chainEnd;

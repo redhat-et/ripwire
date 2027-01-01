@@ -19,8 +19,9 @@
 #       docstring shows the warn, or whose default-argument string spells a marker (N7); a function one of whose PARAMETERS
 #       carries the marker inside the signature (N8: 148 of 414 whole-tree hits on angular before the signature read was
 #       narrowed to the text before the name and after the parameter list); a method call on a VALUE that shares a deprecated
-#       free function's name, and a Python function that warns only after doing work (N9: on cpython, 22 and 2 of 50 sampled).
-#   (M) a deprecated free function called through an imported module (`a.old_py( x )` after `import a`) IS a row.
+#       free function's name, and a Python function that warns only after doing work (N9: on cpython, 22 and 2 of 50 sampled); a
+#       table entry called by a literal key, `t["oldTs"]( x )`, that shares a deprecated free function's name (N10, #375).
+#   (M) a deprecated free function called through an imported module (`a.old_py( x )` after `import a`, `a["oldTs"]( x )` in TypeScript) IS a row.
 #   (L) an answer with a perf-shape row defines rule= in its own legend, full and compact.
 #   (R) --quality-delta=A..B over the same two commits reports the same perf-shape rows as the working-tree form.
 #   (S) --quality-kinds=perf-shape alone reports them too.
@@ -224,6 +225,15 @@ export function paramTs(info: {
 export function useParamTs(x: number): number {
     return x;
 }
+export function useKeyTs(t: { [k: string]: (x: number) => number }, x: number): number {
+    return x;
+}
+EOF
+cat > m.ts <<'EOF'
+import * as a from "./a";
+export function useModKeyTs(x: number): number {
+    return x;
+}
 EOF
 cat > a.rs <<'EOF'
 #[deprecated(since = "1.2.0", note = "use new_rs")]
@@ -325,7 +335,10 @@ sub( 'a.py', 'def use_text_py(x):\n    return new_py(x)', 'def use_text_py(x):\n
 sub( 'a.ts', 'export function useParamTs(x: number): number {\n    return x;', 'export function useParamTs(x: number): number {\n    return paramTs({value: x});' )
 # (N9) a METHOD call on a value that shares a deprecated free function's name, and a call to a function that warns late
 sub( 'a.py', 'def use_recv_py(n):\n    return new_py(n)', 'def use_recv_py(n):\n    return n.to_bytes(4, "big") + bytes(late_warn_py(n))' )
-# (M) a deprecated free function called through an imported module
+# (N10) the same with the name as a literal key: the table's own function, not the deprecated one of that name (#375)
+sub( 'a.ts', 'x: number): number {\n    return x;\n}\n', 'x: number): number {\n    return t["oldTs"](x);\n}\n' )
+# (M) a deprecated free function called through an imported module, by a dotted name and by a literal key
+sub( 'm.ts', 'return x;', 'return a["oldTs"](x);' )
 sub( 'm.py', 'def use_mod_py(x):\n    return x', 'def use_mod_py(x):\n    return a.old_py(x)' )
 # (N5) a deprecated function gains a call to a deprecated helper
 sub( 'a.cpp', '[[deprecated]] int oldWrapperCpp( int x )\n{\n    return x;', '[[deprecated]] int oldWrapperCpp( int x )\n{\n    return oldCpp( x );' )
@@ -348,7 +361,7 @@ PY
 rows "$TMP/wt.xml" | sort > "$TMP/wt.rows"
 
 # ── (A) one row per language ───────────────────────────────────────────────────────────────────
-for pair in use_mod_py:old_py useCpp:oldCpp use_py:old_py use_warn_py:old_warn_py useJava:oldJava useTs:oldTs use_rs:old_rs UseGo:OldGo UseCs:OldCs useSwift:oldSwift; do
+for pair in use_mod_py:old_py useModKeyTs:oldTs useCpp:oldCpp use_py:old_py use_warn_py:old_warn_py useJava:oldJava useTs:oldTs use_rs:old_rs UseGo:OldGo UseCs:OldCs useSwift:oldSwift; do
     sym="${pair%%:*}"; callee="${pair##*:}"
     line="$( grep "^${sym}|" "$TMP/wt.rows" )"
     if [ "$line" = "${sym}|deprecated-call|0|1|minor||${callee}" ]; then ok "(A) ${sym} gained a call to deprecated ${callee}: one hint row naming it"
@@ -371,12 +384,13 @@ for neg in "N1:untouchedCpp:an untouched caller whose callee the change marked" 
            "N6:useHealthyCpp:a definition directly under a one-line marked prototype" \
            "N7:use_text_py:a marker spelled only inside a docstring or a default-argument string" \
            "N8:useParamTs:a marker on a parameter inside the signature, not on the function" \
-           "N9:use_recv_py:a method call on a value sharing a deprecated free function's name, and a function that warns after doing work"; do
+           "N9:use_recv_py:a method call on a value sharing a deprecated free function's name, and a function that warns after doing work" \
+           "N10:useKeyTs:a table entry called by a literal key that shares a deprecated free function's name"; do
     tag="${neg%%:*}"; rest="${neg#*:}"; sym="${rest%%:*}"; what="${rest#*:}"
-    if [ "$npos" -ge 11 ] && ! grep -q "^${sym}|" "$TMP/wt.rows"; then ok "(${tag}) no row for ${what} (${sym}), beside ${npos} positive rows"
-    else no "(${tag}) ${what}: ${sym} must make no row, and the answer must hold the 11 positive ones (it holds ${npos}): $( grep "^${sym}|" "$TMP/wt.rows" )"; fi
+    if [ "$npos" -ge 12 ] && ! grep -q "^${sym}|" "$TMP/wt.rows"; then ok "(${tag}) no row for ${what} (${sym}), beside ${npos} positive rows"
+    else no "(${tag}) ${what}: ${sym} must make no row, and the answer must hold the 12 positive ones (it holds ${npos}): $( grep "^${sym}|" "$TMP/wt.rows" )"; fi
 done
-if [ "$npos" = 11 ]; then ok "(N) exactly the 11 expected perf-shape rows"; else no "(N) want exactly 11 perf-shape rows, got ${npos}: $( tr '\n' ' ' < "$TMP/wt.rows" )"; fi
+if [ "$npos" = 12 ]; then ok "(N) exactly the 12 expected perf-shape rows"; else no "(N) want exactly 12 perf-shape rows, got ${npos}: $( tr '\n' ' ' < "$TMP/wt.rows" )"; fi
 
 # ── (L) the legend defines rule= ─────────────────────────────────────────────────────────────────
 for leg in wt:full wtc:compact; do

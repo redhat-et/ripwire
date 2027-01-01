@@ -786,6 +786,7 @@ for _g in \
     javarubycheck \
     jsdefnamingcheck \
     jslangcheck \
+    jsliteralcallcheck \
     jsmetricscheck \
     jsnestedcheck \
     jsoncheck \

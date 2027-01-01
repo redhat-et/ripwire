@@ -130,6 +130,17 @@ inline bool isJsxIntrinsicTagIdentifier( TSNode roleNode, TSNode nameNode, std::
     return c >= 'a' && c <= 'z';
 }
 
+// #375: a call written `obj["save"]()` names its method by the string's content, which is any text: `"tasks:canDelete"`, `"a.b"`
+// and `"/users"` are keys of a table, and no definition carries such a name (finalSegment would read `a.b` as `b`). TRUE for such a
+// key, so the capture is dropped. The string's own node kind is the test, so a name captured from an identifier is never asked.
+// `#match?` does not run in the tags pass, which is why the query cannot say this.
+inline bool isLiteralKeyNoName( TSNode nameNode, std::string_view name ) noexcept
+{
+    const auto isNameByte = []( char c ) noexcept { return namesplit::isIdentChar( c ) || c == '$' || static_cast<unsigned char>( c ) >= 0x80; };
+    const bool isName     = !name.empty() && !( name.front() >= '0' && name.front() <= '9' ) && std::ranges::all_of( name, isNameByte );
+    return !isName && kindIs( ts_node_type( nameNode ), "string_fragment" );
+}
+
 // using-declaration re-exports (r9 loss bucket 1): TRUE when a C++ `using_declaration` node is a grammar
 // KEYWORD form rather than a single-symbol re-export — `using namespace ns;` (its qualified spelling
 // `using namespace lib::nested;` carries a qualified_identifier and so matches the tags pattern) or

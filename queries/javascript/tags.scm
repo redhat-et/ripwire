@@ -161,6 +161,14 @@
   function: (member_expression
     property: (private_property_identifier) @name)) @reference.call
 
+; `obj["save"](x)` (#375): a call that writes its method's name as a string literal. Only the string whose whole content is one
+; string_fragment matches: a template with a hole, an escape and a computed key name nothing here. ingest_names.h
+; isLiteralKeyNoName drops a key that is no identifier (`"tasks:canDelete"`), and calleeAccessParent steps over the string, so the
+; receiver is read as `obj.save(x)`'s is.
+(call_expression
+  function: (subscript_expression
+    index: (string . (string_fragment) @name .))) @reference.call
+
 (new_expression
   constructor: (identifier) @name) @reference.call
 

@@ -251,9 +251,9 @@ inline TSNode memberOnlyReceiver( TSNode parent, Lang lang ) noexcept
 {
     parent = csharpThroughGenericName( parent );   // tree-sitter-c-sharp's node kind: no other grammar names it, so the step is inert elsewhere
     const char* t = ts_node_type( parent );
-    if( ( lang == Lang::TypeScript || lang == Lang::JavaScript ) && kindIs( t, "member_expression" ) )
+    if( ( lang == Lang::TypeScript || lang == Lang::JavaScript ) && ( kindIs( t, "member_expression" ) || kindIs( t, "subscript_expression" ) ) )
     {
-        return fieldChild( parent, NodeField::Object );
+        return fieldChild( parent, NodeField::Object );   // `obj.save()`, and `obj["save"]()` through calleeAccessParent
     }
     if( lang == Lang::Go && kindIs( t, "selector_expression" ) )
     {
@@ -1891,9 +1891,16 @@ inline RecvShape phpStaticReceiver( TSNode call, std::string_view src )
 // CUDA grammar is generated from it); no other grammar names either, so the climb is inert everywhere else.
 // A template_method that is not a member callee (a qualified definition's declarator) climbs to a parent
 // that is no member access, which every caller already reads as "not a member call".
+// A name written as a string key, `obj["save"]()` (#375), has the string between it and its access: string_fragment, string,
+// subscript_expression. A string under any other parent keeps the parent it had.
 inline TSNode calleeAccessParent( TSNode nameNode ) noexcept
 {
     TSNode parent = parentOf( nameNode );
+    if( !ts_node_is_null( parent ) && kindIs( ts_node_type( parent ), "string" ) )
+    {
+        const TSNode access = parentOf( parent );
+        return !ts_node_is_null( access ) && kindIs( ts_node_type( access ), "subscript_expression" ) ? access : parent;
+    }
     if( ts_node_is_null( parent ) || !kindIs( ts_node_type( parent ), "template_method" ) )
     {
         return parent;
