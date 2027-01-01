@@ -6128,7 +6128,7 @@ inline BindSite swiftBindingSite( TSNode n, std::uint32_t at )
     {
         return { at, swiftClauseEnd( s, start ), swiftElseStart( s ) };   // a guard's code after it: pushSwiftBinding
     }
-    const TSNode seq = kindIs( st, "for_statement" ) ? ts_node_child_by_field_name( s, "collection", 10 ) : TSNode{};
+    const TSNode seq = kindIs( st, "for_statement" ) ? fieldChild( s, NodeField::Collection ) : TSNode{};
     if( !ts_node_is_null( seq ) && ts_node_start_byte( seq ) > start )
     {
         return { at, ts_node_end_byte( seq ), ts_node_end_byte( s ) };
