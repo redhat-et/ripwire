@@ -1059,6 +1059,7 @@ collectUseSites( const rw::IngestResult& ing, const UsesSelector& sel, std::span
     // Reference-as-value round: valuerefs.h UsesValueFilter — role="value" sites the resolver binds to the selector's
     // definitions (the same rows --callers shows), never a Through, never a duplicate read row at a value site.
     const UsesValueFilter valueFilter( ing, sel.siteMatchName, valueDefs, valueIndex );
+    const UsesInternalLinkageFilter linkageFilter( ing, valueDefs );   // CU2-CX6: a .c static named only in another language
     for( std::uint32_t refIndex = 0; refIndex < ing.references.size(); ++refIndex )
     {
         const Reference& r = ing.references[refIndex];
@@ -1073,7 +1074,8 @@ collectUseSites( const rw::IngestResult& ing, const UsesSelector& sel, std::span
             continue;
         }
         // not a use-site: a type edge, a doc mention, a markdown [[wikilink]], or a forwarded call the resolver did not keep
-        if( r.isCompose || r.isDocLink || r.lang == Lang::Markdown || !forwardCounts( r, refIndex, keptForwards ) )
+        // nor (CU2-CX6) a name-matched row in another language of a .c static (UsesInternalLinkageFilter)
+        if( r.isCompose || r.isDocLink || r.lang == Lang::Markdown || !forwardCounts( r, refIndex, keptForwards ) || linkageFilter.skip( r ) )
         {
             continue;
         }
