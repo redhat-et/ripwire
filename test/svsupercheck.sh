@@ -20,6 +20,10 @@
 #                 typedef of that typedef) walks on to the class it names (ingest_relations.h svCaptureTypeAlias): tbase::tm is
 #                 called by tchild's super call only, never the sibling tsib::tm, and --safe-delete=tbase::tm never reads
 #                 none-found; a typedef of an out-of-tree class (uvm_object) still binds nothing.
+#   (G) FLOOR     `extends pa::base` beside a class `base` in package pb: classes are keyed without their package, so the call
+#                 splits over pa::base::km (the true parent) and pb::base::km. Pinned as the disclosed floor (README): the true
+#                 parent is always listed, the namesake with it, prov="split". A fix that uses the qualifier updates this arm.
+#   (H) extern    an out-of-body method (`function void echild::em(); super.em();`) walks echild's bases: ebase::em only.
 # Every arm counts what it saw and fails on zero. Red on a build before the fix: (A), (B), (C), (E); (F) also on the first cut
 # of this branch (the typedef read as out of tree, tbase::tm none-found).
 #
@@ -151,9 +155,46 @@ class ochild extends ext_t;
   endfunction
 endclass
 SV
+cat >"$FIX/tb/pkgs.sv" <<'SV'
+package pa;
+  class base;
+    virtual function void km();
+    endfunction
+  endclass
+endpackage
+package pb;
+  class base;
+    virtual function void km();
+    endfunction
+  endclass
+endpackage
+package pc;
+  class kchild extends pa::base;
+    virtual function void km();
+      super.km();
+    endfunction
+  endclass
+endpackage
+SV
+cat >"$FIX/tb/extern.sv" <<'SV'
+class ebase;
+  virtual function void em();
+  endfunction
+endclass
+class esib;
+  virtual function void em();
+  endfunction
+endclass
+class echild extends ebase;
+  extern virtual function void em();
+endclass
+function void echild::em();
+  super.em();
+endfunction
+SV
 
 run(){ local out="$1"; shift; "$BIN" "$FIX" --no-cache "$@" >"$TMP/$out.xml" 2>"$TMP/$out.err"; }
-run defs --defs=build_phase,report_phase,run_phase,drive_all,helper,kick,tm,tn
+run defs --defs=build_phase,report_phase,run_phase,drive_all,helper,kick,tm,tn,km,em
 for s in base_test::build_phase base_test::report_phase base_test::run_phase smoke_test::build_phase base_drv::run_phase \
          my_env::build_phase my_env::report_phase deep_test::build_phase stress_test::build_phase; do
     run "callers_$s" "--callers=$s"
@@ -162,10 +203,10 @@ for s in base_test::build_phase base_test::report_phase base_test::run_phase my_
     run "callees_$s" "--callees=$s"
 done
 run sdel --safe-delete=base_test::build_phase
-for s in tbase::tm tbase::tn tsib::tm tsib::tn; do
+for s in tbase::tm tbase::tn tsib::tm tsib::tn ebase::em esib::em; do
     run "callers_$s" "--callers=$s"
 done
-for s in ochild::tm; do
+for s in ochild::tm kchild::km; do
     run "callees_$s" "--callees=$s"
 done
 run sdel_tbase --safe-delete=tbase::tm
@@ -192,7 +233,8 @@ defs = {d.get("n") for d in ET.parse(tmp / "defs.xml").getroot().iter("d")}
 want_defs = {"base_test::build_phase", "smoke_test::build_phase", "stress_test::build_phase", "deep_test::build_phase", "my_env::build_phase",
              "base_test::report_phase", "deep_test::report_phase", "my_env::report_phase", "base_test::run_phase", "stress_test::run_phase",
              "base_drv::run_phase", "drv::run_phase", "base_drv::drive_all", "user::helper", "user::kick",
-             "tbase::tm", "tbase::tn", "tsib::tm", "tsib::tn", "tchild::tm", "tchild2::tn", "ochild::tm"}
+             "tbase::tm", "tbase::tn", "tsib::tm", "tsib::tn", "tchild::tm", "tchild2::tn", "ochild::tm", "kchild::km", "ebase::em",
+             "esib::em", "echild::em"}
 (ok if want_defs <= defs else no)(f"(P) --defs sees {len(want_defs & defs)}/{len(want_defs)} class methods{'' if want_defs <= defs else ': missing ' + str(sorted(want_defs - defs))}")
 
 # (A) each in-tree parent method: exactly its subclasses' super calls
@@ -259,6 +301,19 @@ attrs = node.attrib if node is not None else {}
     f"(F) --safe-delete=tbase::tm callers={attrs.get('callers')} risk={attrs.get('risk')} (want 1, never none-found on a live parent)")
 (ok if fseen == 2 else no)(f"(F) premise: {fseen}/2 typedef'd super->parent edges seen")
 
+# (G) FLOOR, pinned: the package qualifier is not read, so pa::base's km and pb::base's km are both listed
+root = ET.parse(tmp / "callees_kchild::km.xml").getroot()
+node = root if root.tag == "callees" else root.find("callees")
+hits = [(s.get("n"), s.get("p"), s.get("prov")) for s in node.iter("s")] if node is not None else []
+lines = sorted(p for n, p, _ in hits if n == "base::km")
+(ok if lines == ["tb/pkgs.sv:3", "tb/pkgs.sv:9"] and all(pv == "split" for _, _, pv in hits) else no)(
+    f"(G) FLOOR --callees=kchild::km: {hits} (want pa's km pkgs.sv:3, the true parent, beside pb's namesake pkgs.sv:9, prov=split)")
+
+# (H) an out-of-body method walks its class's bases
+node, got = rows("callers_ebase::em", "callers")
+(ok if node is not None and got == {"echild::em"} else no)(f"(H) --callers=ebase::em: {sorted(got)} (want ['echild::em']: out-of-body super call)")
+node, got = rows("callers_esib::em", "callers")
+(ok if node is not None and not got else no)(f"(H) --callers=esib::em: {sorted(got) if got else 'none'} (a sibling)")
 sys.exit(bad)
 PY
 
