@@ -14,6 +14,8 @@
 #include "infra/workcount.h"     // noteWork: one lookup + the entries it examined
 #include "verbfs_slotreg_seam.h"   // SLOTREG: a served index answers the includers adjacency from its record (src/verbfs_slotreg.h)
 #include "model.h"
+#include "cppscopechain.h"      // EditCheckBraceLexer — a C++ function's namespace path (CU-1 fix round 1: C++ records no namespace body)
+#include "lexical.h"            // lexicalScanText — the one file read that lexer takes
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
@@ -1874,7 +1876,7 @@ private:
         if( fam == VrLangFamily::C )
         {
             std::vector<NodeId> members = memberOf( owner, fns, module );
-            return members.empty() && classDefsNamed( owner ) == 0 ? namespaceMembersOf( r, owner, fns ) : members;
+            return members.empty() && classDefsNamed( owner ) == 0 ? namespaceMembersOf( r, owner, fns, module ) : members;
         }
         std::vector<NodeId> out;
         for( const NodeId id : fns )
@@ -1933,17 +1935,24 @@ private:
     // CU-1 (C++ `[&]ns::f`, `ns::kern<T>` in a value position, ingest_valuerefs.h memberPointerValueAt), when no class of the tree is
     // named `ns` and no method answers: the free functions of `fns` whose immediate scope is ns — the last segment of a symbol's
     // scope, the one the call side's canonical `ns::f` key reads — visible from r's file as resolveName's bare C lookup sees them: a
-    // body (a static one only in r's own file or a header r reaches), else a prototype in r's own file. The segments written before
-    // ns are not read (a symbol carries no namespace path), as on the call side. Nothing else is a target (a floor, as before).
-    std::vector<NodeId> namespaceMembersOf( const Reference& r, std::string_view ns, std::span<const NodeId> fns ) const
+    // body (a static one only in r's own file or a header r reaches), else a prototype in r's own file. Nothing else is a target
+    // (a floor, as before). Fix round 1: the WHOLE written qualifier must name the function's namespace path (qualifierNamesPath,
+    // `via` = model.h VrMemberScope): `extlib::detail::f` never binds mine::detail::f, and `config::v` never binds logx::config::v().
+    std::vector<NodeId> namespaceMembersOf( const Reference& r, std::string_view ns, std::span<const NodeId> fns, std::string_view via ) const
     {
-        std::vector<NodeId> bodies, declsHere;
+        const VrMemberScope           at = vrMemberScopeOf( via );
+        std::vector<NodeId>           bodies, declsHere;
+        std::vector<std::string>      path;
         for( const NodeId id : fns )
         {
             const Symbol& s = m_ing.symbols[id];
             if( s.kind != SymKind::Function || valueRefFamily( s.lang ) != VrLangFamily::C || !scopePathEndsWith( s.scope, ns ) )
             {
                 continue;   // a C++17 `namespace a::b { … }` def carries the scope "a::b": its last segment is b
+            }
+            if( !namespacePathOf( s, path ) || !qualifierNamesPath( path, at, ns ) )
+            {
+                continue;
             }
             if( s.sigEndByte >= s.endByte )
             {
@@ -1958,6 +1967,110 @@ private:
             }
         }
         return bodies.empty() ? declsHere : bodies;
+    }
+    // CU-1 fix round 1: the namespace path of C++ function `s`, outermost first, or false when it cannot be read. C++ records no
+    // namespace body (model.h callResultFamilyOf: the C++ Namespace rows are off), so the path is read off the file's braces
+    // (cppscopechain.h EditCheckBraceLexer, one pass per file, kept): unknown when the file is unreadable, its braces do not
+    // balance or a macro may open a scope there — then no namespace function is a target (record nothing). An anonymous
+    // namespace adds no segment; the function's own scope adds the segments the chain does not end with (`void a::b::f()`).
+    bool namespacePathOf( const Symbol& s, std::vector<std::string>& path ) const
+    {
+        auto it = m_scopeIndexOf.find( s.fileId );
+        if( it == m_scopeIndexOf.end() )
+        {
+            EditCheckScopeIndex index;
+            std::string         scratch;
+            if( const std::string* text = lexicalScanText( m_ing, s.fileId, scratch ); text != nullptr && !text->empty() )
+            {
+                std::string blanked = *text;
+                editCheckBlankComments( blanked );
+                index = EditCheckBraceLexer( blanked ).scopeIndex();
+            }
+            it = m_scopeIndexOf.emplace( s.fileId, std::move( index ) ).first;
+        }
+        const std::optional<std::vector<std::string>> chain = it->second.chainAt( s.sigStartByte );
+        if( !chain )
+        {
+            return false;
+        }
+        path.clear();
+        for( const std::string& label : *chain )
+        {
+            if( label != kAnonymousNamespaceLabel )
+            {
+                path.push_back( label );
+            }
+        }
+        std::vector<std::string_view> own;
+        namesplit::appendFields( s.scope, "::", own );
+        std::size_t overlap = std::min( path.size(), own.size() );
+        while( overlap > 0 && !std::equal( own.begin(), own.begin() + std::ptrdiff_t( overlap ), path.end() - std::ptrdiff_t( overlap ) ) )
+        {
+            --overlap;
+        }
+        for( std::size_t k = overlap; k < own.size(); ++k )
+        {
+            path.emplace_back( own[ k ] );
+        }
+        return true;
+    }
+    // Does the qualifier written at `at` (its segments then `ns`) name namespace path `path` as C++ qualified lookup reads it: the
+    // whole path after a leading `::`; else the path relative to a scope enclosing the site (a prefix of at.site, the global one
+    // included), or to one of the file's `using namespace D;` directives read from such a scope.
+    static bool qualifierNamesPath( std::span<const std::string> path, const VrMemberScope& at, std::string_view ns )
+    {
+        const bool                    anchored = at.qualifier.starts_with( "::" );
+        std::vector<std::string_view> written, site;
+        namesplit::appendFields( anchored ? at.qualifier.substr( 2 ) : at.qualifier, "::", written );
+        written.push_back( ns );
+        if( written.size() > path.size() || !std::equal( written.rbegin(), written.rend(), path.rbegin() ) )
+        {
+            return false;
+        }
+        const std::span<const std::string> head = path.first( path.size() - written.size() );
+        if( anchored )
+        {
+            return head.empty();
+        }
+        namesplit::appendFields( at.site, "::", site );
+        const auto siteLeads = [ & ]( std::span<const std::string> h )
+        {
+            return h.size() <= site.size() && std::equal( h.begin(), h.end(), site.begin() );
+        };
+        if( siteLeads( head ) )
+        {
+            return true;
+        }
+        for( const auto d : std::views::split( at.directives, ',' ) )
+        {
+            std::vector<std::string_view> dir;
+            const std::string_view        text( d.begin(), d.end() );
+            namesplit::appendFields( text.starts_with( "::" ) ? text.substr( 2 ) : text, "::", dir );
+            if( !dir.empty() && dir.size() <= head.size() && std::equal( dir.rbegin(), dir.rend(), head.rbegin() )
+                && ( text.starts_with( "::" ) ? dir.size() == head.size() : siteLeads( head.first( head.size() - dir.size() ) ) ) )
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    // How many C-family type declarations (a class, struct, union, enum, interface, alias or typedef; a forward declaration too)
+    // the tree has named `name` (counted once, on first use) — CU-1 fix round 1: a type-form template argument of that name binds
+    // no function.
+    bool typeDeclared( std::string_view name ) const
+    {
+        if( !m_typeNamesBuilt )
+        {
+            m_typeNamesBuilt = true;
+            for( const Symbol& s : m_ing.symbols )
+            {
+                if( ( s.kind == SymKind::Class || s.kind == SymKind::Interface || isStructOrNamedType( s.kind ) ) && valueRefFamily( s.lang ) == VrLangFamily::C )
+                {
+                    m_typeNames.try_emplace( s.name, char( 1 ) );
+                }
+            }
+        }
+        return m_typeNames.contains( std::string( name ) );
     }
     // The class whose member `m` a pointer to `owner`'s m names: owner when it declares one, else the one nearest base that
     // does ("" when none, an ambiguous base level, or a base name two classes share). `methodsOf( {class} )` is that class's m.
@@ -2293,6 +2406,10 @@ private:
         {
             return ownedBy( r, r.memberRoot, it->second, r.memberVia() );
         }
+        if( r.role == RefRole::Value && fam == VrLangFamily::C && r.memberVia() == kVrTypeFormArg && typeDeclared( name ) )
+        {
+            return {};   // CU-1 fix round 1: `make<Widget>()` beside a `struct Widget` — the type-form argument may be the type, so no function
+        }
         if( valueRefFamily( r.lang ) == VrLangFamily::Rust )
         {
             return resolveIn( r, name, r.role == RefRole::Value ? std::string_view( r.memberVia() ) : std::string_view() );
@@ -2387,6 +2504,9 @@ private:
     mutable HashMap<std::string, std::vector<std::string>> m_derivedOf;    //   base → derived classes
     mutable bool                                         m_hierarchyBuilt = false;
     mutable bool                                         m_classDefsBuilt = false;
+    mutable HashMap<std::string, char>                   m_typeNames;        // CU-1 fix round 1: C-family type names (typeDeclared)
+    mutable bool                                         m_typeNamesBuilt = false;
+    mutable HashMap<std::uint32_t, EditCheckScopeIndex>  m_scopeIndexOf;    // CU-1 fix round 1: file → its brace-lexed scope chains (namespacePathOf)
     mutable FileAdjacency                                m_includers;       // BX1 FIX 3: header -> its includers (built on first use)
     mutable HashMap<std::uint32_t, std::vector<char>>    m_reachesHeader;   //   header -> per file: reaches it over #include edges
     HashMap<std::string, std::vector<NodeId>>            m_fnByOwner;   // part 2: "family#Owner::name" → a path language's owned functions
