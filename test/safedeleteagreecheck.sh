@@ -22,6 +22,12 @@
 #           rich verbs, so the disclosure says which ingest it reads (N2), and a class named only in a type alias
 #           (`using GemmF = mg::Gemm<float>;`, which the read scan does not see) keeps its floor, never none-found (N3: vLLM's
 #           cpu_micro_gemm::MicroGemm read none-found on the first cut of this change).
+#   X arms  (CU2-CX6) a C-family `static` function of a translation-unit source, read only in another language (Python):
+#           no row on --uses, the MCP uses verb or --safe-delete's uses= (X1, X9). Controls keep rows: an extern function
+#           (X2), the static's own-file rows (X3), a header static (X4), a source another file #includes (X5), a row in a
+#           file naming the def's source (X6, cffi set_source), Swift/cgo/cffi calls of a header static inline (X7), a
+#           pybind11 registration and the Python call the resolver binds (X8). The premise arm counts the Python names and
+#           fails unless the ingest records the extern twin's read.
 #
 # Usage:  test/safedeleteagreecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/safedeleteagreecheck.sh
 set -u
@@ -158,6 +164,108 @@ case "$roster" in
     "")            no "N2 premise: --doctor printed no rich_verbs= roster" ;;
     *)             no "N2 --doctor $roster omits safe-delete: the roster no longer says which ingest --safe-delete reads" ;;
 esac
+
+echo "-- X: a C-family function with internal linkage, named in another language (recallshapecheck CX6)"
+# Its own fixture, so the arms above keep theirs. A `static` function of a translation-unit source (.c) has no exported
+# symbol: a Python read of its name is no use of it, on --uses, on the MCP uses verb and in --safe-delete's uses=. The rule
+# KEEPS the row whenever another language can reach the function: a header's `static inline` (Swift's Clang importer, cgo,
+# cffi API mode compile it into their own unit), a source another file #includes (a unity build, a cgo preamble), a
+# row in a file that names the def's file (cffi set_source `#include "s_ffi.c"`), a call, and a value the resolver bound.
+LK="$TMP/lk"
+mkl(){ mkdir -p "$( dirname "$LK/$1" )"; printf '%s\n' "$2" > "$LK/$1"; }
+mkl st.c 'static int lk_static(int x) { return x; }
+int lk_extern(int x) { return x; }
+static int lk_own(int x) { return x; }
+static int (*own_tbl[])(int) = { lk_own };
+int own_call(int v) { return lk_own(v) + own_tbl[0](v); }'
+mkl x.py 'XS = [lk_static, lk_extern, lk_own, lk_hdr, lk_incd]'
+mkl hs.h 'static inline int lk_hdr(int x) { return x; }'
+mkl u1.c '#include "hs.h"
+int u1(int v) { return lk_hdr(v); }'
+mkl u2.c '#include "hs.h"
+int u2(int v) { return lk_hdr(v + 1); }'
+mkl inc/incd.c 'static int lk_incd(int x) { return x; }'
+mkl unity.c '#include "inc/incd.c"
+int unity(int v) { return v; }'
+mkl csrc/s_ffi.c 'static int s_fn2(int x) { return x + 2; }'
+mkl build_ffi.py 'from cffi import FFI
+ffi = FFI()
+ffi.cdef("int s_fn2(int x);")
+ffi.set_source("_s", "#include \"csrc/s_ffi.c\"")
+from _s import lib
+cb = lib.s_fn2'
+mkl clamp.h 'static inline int clampi(int x) { return x < 0 ? 0 : x; }'
+mkl main.swift 'func useIt() -> Int32 { return clampi(3) }'
+mkl cgo/w.go 'package w
+
+// #include "../clamp.h"
+import "C"
+
+func Use() int { return int(C.clampi(3)) }'
+mkl clamp_ffi.py 'from _c import lib
+def go():
+    return lib.clampi(3)'
+mkl bind.cpp '#include <pybind11/pybind11.h>
+static int twice(int x) { return 2 * x; }
+PYBIND11_MODULE(m, mod) { mod.def("twice", &twice); }'
+mkl usebind.py 'import m
+print(m.twice(3))'
+
+lraw(){ "$BIN" "$LK" --no-cache --legend=compact "$@" 2>/dev/null; }
+lsd(){ lraw --safe-delete="$1" | grep -o '<safe-delete [^>]*' | head -1; }
+lmcp(){   # SYM -> the MCP uses payload (the verb's own scan, mcpverbs.h usesText)
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"uses","arguments":{"path":"'"$LK"'","symbol":"'"$1"'"}}}' \
+        | "$BIN" --mcp 2>/dev/null | tail -1 | python3 -c 'import sys, json; r = json.load(sys.stdin); print(r["result"]["content"][0]["text"] if "result" in r else "__ERROR__")'
+}
+rows(){ printf '%s' "$1" | grep -oE '<u role="[a-z]+" p="'"$2"'[^"]*"' | wc -l | tr -d ' '; }   # OUT FILE-PREFIX -> rows at that file
+
+# premise for every X arm: the fixture's Python file names each function (fixed-string count), and the ingest records
+# the Python read at all (the extern twin lists it) — else a dropped row is indistinguishable from an unindexed one
+xnamed=$( grep -oF -e lk_static -e lk_extern -e lk_own -e lk_hdr -e lk_incd "$LK/x.py" | wc -l | tr -d ' ' )
+xext=$( rows "$( lraw --uses=lk_extern )" x.py )
+if [ "$xnamed" -ne 5 ] || [ "$xext" -lt 1 ]; then no "X premise: x.py names $xnamed of 5 functions, --uses=lk_extern lists $xext x.py row(s) — the ingest records no Python read to judge"
+else ok "X premise: x.py names all 5 functions; --uses=lk_extern lists its x.py read ($xext)"; fi
+
+drop_arm(){   # ARM SELECTOR WHAT: the x.py read is no row, the verbs agree, nothing else names it -> none-found
+    local u s cnt py sdu risk
+    u="$( lraw --uses="$2" )"; s="$( lsd "$2" )"
+    cnt="$( at "$( printf '%s' "$u" | grep -o '<uses [^>]*' | head -1 )" count )"; py="$( rows "$u" x.py )"
+    sdu="$( at "$s" uses )"; risk="$( at "$s" risk )"
+    if [ -z "$( at "$s" defs )" ]; then no "$1 premise: $2 not found"; return; fi
+    if [ "$py" -eq 0 ] && [ "$cnt" = "0" ] && [ "$sdu" = "0" ] && [ "$risk" = "none-found" ]; then ok "$1 $3: no x.py row, --uses count=0, --safe-delete uses=0 risk=none-found"
+    else no "$1 $3: x.py rows=$py --uses count=${cnt:-none} --safe-delete uses=${sdu:-none} risk=${risk:-none} (want 0/0/0/none-found)"; fi
+}
+keep_arm(){   # ARM SELECTOR FILE-PREFIX WANT-ROWS WHAT: the rows at FILE stay, and --safe-delete uses= equals --uses count=
+    local u s cnt got sdu risk
+    u="$( lraw --uses="$2" )"; s="$( lsd "$2" )"
+    cnt="$( at "$( printf '%s' "$u" | grep -o '<uses [^>]*' | head -1 )" count )"; got="$( rows "$u" "$3" )"
+    sdu="$( at "$s" uses )"; risk="$( at "$s" risk )"
+    if [ -z "$( at "$s" defs )" ]; then no "$1 premise: $2 not found"; return; fi
+    if [ "$got" -eq "$4" ] && [ "$sdu" = "$cnt" ] && [ "$risk" != "none-found" ]; then ok "$1 $5: $got row(s) at $3 kept, --uses count=$cnt = --safe-delete uses=$sdu, risk=$risk"
+    else no "$1 $5: $got row(s) at $3 (want $4), --uses count=${cnt:-none} --safe-delete uses=${sdu:-none} risk=${risk:-none}"; fi
+}
+drop_arm X1a lk_static      "a .c static read only by Python (bare name)"
+drop_arm X1b st.c:lk_static "a .c static read only by Python (file-qualified, the CX6 spelling)"
+keep_arm X2  lk_extern      x.py 1 "control: an EXTERN function's Python read is kept"
+keep_arm X3a st.c:lk_own    st.c 2 "control: a static's own-file table value and call are kept"
+u3="$( lraw --uses=st.c:lk_own )"
+if [ "$( rows "$u3" x.py )" -eq 0 ] && [ "$( rows "$u3" st.c )" -eq 2 ]; then ok "X3b st.c:lk_own: its own-file rows stay (2) and only the Python read goes"
+else no "X3b st.c:lk_own: st.c rows=$( rows "$u3" st.c ) x.py rows=$( rows "$u3" x.py ) (want 2 / 0)"; fi
+keep_arm X4  lk_hdr         x.py 1 "a header's static inline (included by u1.c and u2.c): the Python read is kept"
+keep_arm X5  lk_incd        x.py 1 "a .c static in a file another file #includes (unity build): the Python read is kept"
+keep_arm X6  s_fn2          build_ffi.py 1 "a .c static named by a file that names its source (cffi set_source \"csrc/s_ffi.c\"): kept"
+keep_arm X7a clampi         main.swift 1 "a header static inline called from Swift (Clang importer)"
+keep_arm X7b clampi         cgo/w.go 1 "… from Go (cgo preamble #include)"
+keep_arm X7c clampi         clamp_ffi.py 1 "… from Python (cffi API mode)"
+keep_arm X8a twice          usebind.py 1 "a pybind11-registered static: the Python call the resolver binds is kept"
+s8="$( lsd twice )"; u8="$( lraw --uses=twice )"
+if [ "$( at "$s8" callers )" -ge 1 ] && [ "$( rows "$u8" bind.cpp )" -eq 1 ]; then ok "X8b twice: --safe-delete callers=$( at "$s8" callers ) and --uses keeps the registration value at bind.cpp (--callers and --uses consistent)"
+else no "X8b twice: callers=$( at "$s8" callers ) bind.cpp rows=$( rows "$u8" bind.cpp ) (want >=1 / 1)"; fi
+m1="$( lmcp lk_static )"; m2="$( lmcp lk_extern )"
+if [ "$( rows "$m2" x.py )" -lt 1 ]; then no "X9 premise: the MCP uses verb lists no x.py row for lk_extern — it reads no Python read to judge"
+elif [ "$( rows "$m1" x.py )" -eq 0 ] && [ "$( at "$( printf '%s' "$m1" | grep -o '<uses [^>]*' | head -1 )" count )" = "0" ]; then ok "X9 MCP uses: lk_static has no x.py row (count=0), lk_extern keeps its own — the CLI's rule, one filter"
+else no "X9 MCP uses: lk_static lists $( rows "$m1" x.py ) x.py row(s), count=$( at "$( printf '%s' "$m1" | grep -o '<uses [^>]*' | head -1 )" count ) (want 0/0)"; fi
 
 [ "$fail" -eq 0 ] && { echo "safedeleteagreecheck: ALL PASS"; exit 0; }
 echo "safedeleteagreecheck: SOME FAILED"; exit 1
