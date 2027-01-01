@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # g1configcheck.sh — millisecond-scale structural gate for sanitizer/fuzzer build contracts, for the nightly
 # workflow that runs the ThreadSanitizer build against main (.github/workflows/nightly.yml), and for ci.yml's
-# light-set-vs-full-matrix split (owner decision 2026-09-17 — the last section).
+# light-set-vs-full-matrix split (owner decision 2026-09-17 — the last section), and for the advisory clang-tidy's own
+# workflow (.github/workflows/tidy-advisory.yml, moved out of ci.yml by CI-FAST 2026-12-31).
 
 set -u
 
@@ -11,6 +12,7 @@ HARNESS="$ROOT/test/fuzz/fuzz_ingest.cpp"
 RUNNER="$ROOT/test/fuzz/run.sh"
 NIGHTLY="$ROOT/.github/workflows/nightly.yml"
 CI="$ROOT/.github/workflows/ci.yml"
+TIDYWF="$ROOT/.github/workflows/tidy-advisory.yml"
 fail=0
 
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
@@ -497,6 +499,13 @@ fi
 #   reportperms   top-level permissions are exactly `contents: read`, and the ONLY write anywhere is
 #                 `issues: write`, held by report-failure and report-green and nothing else in their blocks
 #   reportscope   report-failure/report-green only act on the scheduled full-matrix run against main
+#   tidysplit     ci.yml holds no tidy-advisory / tidy-advisory-report job and no job needs one (CI-FAST 2026-12-31): the
+#                 hours-long advisory run lives in tidy-advisory.yml, so it cannot hold this run open and block a re-run
+# and on .github/workflows/tidy-advisory.yml:
+#   tidytriggers  exactly workflow_dispatch + schedule (a valid 5-field cron); never push or pull_request
+#   tidyperms     top-level `contents: read`; the ONLY write is tidy-advisory-report's `issues: write`
+#   tidyscope     tidy-advisory-report only acts on the scheduled run against main
+#   tidyconc      its concurrency group is its own (`tidy-advisory-...`), so it never cancels or is cancelled by ci.yml
 # push/trainmember/otherpr/dispatch/schedule are not read off the text — they EXTRACT the plan job's one
 # `run: |` step (the real bash GitHub would run) and EXECUTE it under synthetic EVENT/REF/PR_LABELS, then
 # check the `full=` and `release_matrix=` lines it writes to a stand-in $GITHUB_OUTPUT. A regex guess at what
@@ -632,7 +641,7 @@ def scan(path):
             block = mapping(children(jobs[name], i), 6) if value == "" else {"*": value}
             blocks[name] = block
             writes |= {(name, p) for p, v in block.items() if v in ("write", "write-all")}
-    reportJobs = {"report-failure", "report-green", "tidy-advisory-report"}   # tidy-advisory-report: the nightly advisory clang-tidy tracking issue (ci.yml)
+    reportJobs = {"report-failure", "report-green"}   # tidy-advisory-report moved to tidy-advisory.yml (CI-FAST): [tidyperms] holds it there
     expected = {(n, "issues") for n in reportJobs}
     permsOk = topPerms == {"contents": "read"} and writes == expected and all(blocks.get(n) == {"issues": "write"} for n in reportJobs)
     rows["reportperms"] = (permsOk, f"top={topPerms} writes={sorted(writes)}")
@@ -642,6 +651,10 @@ def scan(path):
     reportScopeOk = ("failure()" in failIf and "schedule" in failIf and "refs/heads/main" in failIf
                       and "success()" in greenIf and "schedule" in greenIf and "refs/heads/main" in greenIf)
     rows["reportscope"] = (reportScopeOk, f"report-failure if=[{failIf}] report-green if=[{greenIf}]")
+
+    tidyJobs = sorted(n for n in jobs if n in ("tidy-advisory", "tidy-advisory-report"))
+    tidyNeeds = sorted(n for n in jobs if re.search(r"\btidy-advisory\b", jobKeys(n).get("needs", ("", 0))[0]))
+    rows["tidysplit"] = (not tidyJobs and not tidyNeeds, f"tidy jobs in ci.yml={tidyJobs} jobs needing one={tidyNeeds}")
 
     # labelscope: this workflow's tracking issue is its OWN (nightly-full-matrix alongside the shared
     # nightly-failure), never nightly.yml's (nightly-tsan) — a green run here must not be able to close an
@@ -680,8 +693,37 @@ def scan(path):
         rows[name] = (ok, detail)
     return rows
 
+def scan_tidy(path):
+    lines = open(path, encoding="utf-8").read().split("\n")
+    rows = {}
+    top = keyed(lines, 0)
+    on = children(lines, top["on"][1]) if "on" in top else []
+    onKeys = keyed(on, 2)
+    cronTimes = [re.search(r'"([^"]+)"', s).group(1) for s in on if re.match(r'^ {4}- cron: "[^"]+"', strip_comment(s))]
+    cronOk = bool(cronTimes) and all(len(t.split()) == 5 for t in cronTimes)
+    rows["tidytriggers"] = (set(onKeys) == {"workflow_dispatch", "schedule"} and cronOk, f"on={sorted(onKeys)} cron={cronTimes}")
+    jobsBlock = children(lines, top["jobs"][1]) if "jobs" in top else []
+    jobs = {name: [jobsBlock[i]] + children(jobsBlock, i) for name, (_, i) in keyed(jobsBlock, 2).items()}
+    topPerms = mapping(children(lines, top["permissions"][1]), 2) if "permissions" in top and top["permissions"][0] == "" else None
+    writes, blocks = set(), {}
+    for name in jobs:
+        k = keyed(jobs[name], 4)
+        if "permissions" in k:
+            value, i = k["permissions"]
+            blocks[name] = mapping(children(jobs[name], i), 6) if value == "" else {"*": value}
+            writes |= {(name, p) for p, v in blocks[name].items() if v in ("write", "write-all")}
+    permsOk = (topPerms == {"contents": "read"} and writes == {("tidy-advisory-report", "issues")}
+               and blocks.get("tidy-advisory-report") == {"issues": "write"} and "tidy-advisory" in jobs)
+    rows["tidyperms"] = (permsOk, f"top={topPerms} writes={sorted(writes)} jobs={sorted(jobs)}")
+    repIf = keyed(jobs["tidy-advisory-report"], 4).get("if", ("", 0))[0] if "tidy-advisory-report" in jobs else ""
+    rows["tidyscope"] = ("schedule" in repIf and "refs/heads/main" in repIf, f"tidy-advisory-report if=[{repIf}]")
+    conc = mapping(children(lines, top["concurrency"][1]), 2) if "concurrency" in top else {}
+    group = conc.get("group", "")
+    rows["tidyconc"] = (group.startswith("tidy-advisory-"), f"group=[{group}]")
+    return rows
+
 for label, path in zip(sys.argv[1::2], sys.argv[2::2]):
-    for row, (good, detail) in scan(path).items():
+    for row, (good, detail) in (scan_tidy(path) if label.startswith("tidy") else scan(path)).items():
         print(f"{label}\t{row}\t{'ok' if good else 'bad'}\t{detail}")
 PY
     CIMUT="$TMP/cimut.py"
@@ -689,7 +731,16 @@ PY
 import sys
 src = open(sys.argv[1], encoding="utf-8").read()
 out = sys.argv[2]
+prefix = sys.argv[3] if len(sys.argv) > 3 else "ci"
 # row -> (anchor, replacement); every anchor must occur exactly once, or the control refuses instead of passing inert
+tidyMutations = {
+    "tidytriggers": ("on:\n  workflow_dispatch:\n", "on:\n  pull_request:\n  workflow_dispatch:\n"),
+    "tidyperms": ("permissions:\n  contents: read   # least privilege at the top; only tidy-advisory-report below widens, and only for itself\n",
+                  "permissions:\n  contents: read   # least privilege at the top; only tidy-advisory-report below widens, and only for itself\n  issues: write\n"),
+    "tidyscope": ("    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}",
+                  "    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}"),
+    "tidyconc": ("  group: tidy-advisory-${{ github.ref }}", "  group: ci-CI-${{ github.ref }}"),
+}
 mutations = {
     "push": ('              if [ "$REF" = refs/heads/main ]; then\n                full=false\n              fi',
              '              if [ "$REF" = refs/heads/main ]; then\n                full=true\n              fi'),
@@ -704,24 +755,27 @@ mutations = {
                  "    types: [opened, synchronize, reopened]"),
     "heavygate": ("  fallback-emitter:\n    needs: plan\n    if: needs.plan.outputs.full == 'true'   # not part of the light set — see the header comment\n",
                    "  fallback-emitter:\n    needs: plan\n"),
-    "reportperms": ("permissions:\n  contents: read   # least privilege at the top; only report-failure/report-green/tidy-advisory-report below widen, and only for themselves\n",
-                     "permissions:\n  contents: read   # least privilege at the top; only report-failure/report-green/tidy-advisory-report below widen, and only for themselves\n  issues: write\n"),
+    "reportperms": ("permissions:\n  contents: read   # least privilege at the top; only report-failure/report-green below widen, and only for themselves\n",
+                     "permissions:\n  contents: read   # least privilege at the top; only report-failure/report-green below widen, and only for themselves\n  issues: write\n"),
     "reportscope": ("    if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'",
                      "    if: failure() && github.ref == 'refs/heads/main'"),
     # Regressing report-green to the bare shared label is exactly the bug the two-label split fixes: it
     # would let a green full-matrix night close nightly.yml's still-red TSan issue (or vice versa).
     "labelscope": ("gh issue list --repo \"$REPO\" --label nightly-failure,nightly-full-matrix --state open --json number --jq '.[].number'",
                    "gh issue list --repo \"$REPO\" --label nightly-failure --state open --json number --jq '.[].number'"),
+    # a tidy-advisory job back inside ci.yml is the CI-FAST regression: its hours hold the run open and block re-runs
+    "tidysplit": ("  release:\n    needs: plan\n",
+                  "  tidy-advisory:\n    name: tidy-advisory (clang-tidy, never gates)\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n\n  release:\n    needs: plan\n"),
 }
-for row, (anchor, replacement) in mutations.items():
+for row, (anchor, replacement) in (tidyMutations if prefix == "tidy" else mutations).items():
     count = src.count(anchor)
     if count != 1:
         print(f"{row}\tanchor occurs {count} times")
         continue
-    open(f"{out}/ci-mut-{row}.yml", "w", encoding="utf-8").write(src.replace(anchor, replacement))
+    open(f"{out}/{prefix}-mut-{row}.yml", "w", encoding="utf-8").write(src.replace(anchor, replacement))
     print(f"{row}\twritten")
 PY
-    ciRows=( push trainmember otherpr dispatch schedule triggers heavygate reportperms reportscope labelscope )
+    ciRows=( push trainmember otherpr dispatch schedule triggers heavygate reportperms reportscope labelscope tidysplit )
     mutLog="$( python3 "$CIMUT" "$CI" "$TMP" 2>&1 )" || no "ci mutation writer crashed: $mutLog"
     scanArgs=( real "$CI" )
     for row in "${ciRows[@]}"; do
@@ -754,6 +808,49 @@ PY
             fi
         fi
     done
+fi
+
+# ── tidy-advisory.yml: the advisory clang-tidy's own workflow (CI-FAST 2026-12-31) ─────────────────────────────────────
+# Same scanner, same mutation discipline: each row is read off the real file, then each mutated copy must red EXACTLY
+# its own row. The rows are listed with ci.yml's above.
+if [ ! -f "$TIDYWF" ]; then
+    no "tidy-advisory workflow missing: $TIDYWF"
+elif [ -f "$CISCAN" ] && [ -f "$CIMUT" ]; then
+    tidyRows=( tidytriggers tidyperms tidyscope tidyconc )
+    tidyMutLog="$( python3 "$CIMUT" "$TIDYWF" "$TMP" tidy 2>&1 )" || no "tidy mutation writer crashed: $tidyMutLog"
+    tidyScanArgs=( tidyreal "$TIDYWF" )
+    for row in "${tidyRows[@]}"; do
+        if [ -f "$TMP/tidy-mut-$row.yml" ]; then tidyScanArgs+=( "tidymut-$row" "$TMP/tidy-mut-$row.yml" ); fi
+    done
+    if ! python3 "$CISCAN" "${tidyScanArgs[@]}" >"$TMP/tidyscan.tsv" 2>"$TMP/tidyscan.err"; then
+        no "tidy workflow scanner crashed: $( head -n 3 "$TMP/tidyscan.err" | tr '\n' ' ' )"
+    fi
+    for row in "${tidyRows[@]}"; do
+        line="$( awk -F'\t' -v r="$row" '$1 == "tidyreal" && $2 == r' "$TMP/tidyscan.tsv" )"
+        verdict="$( printf '%s' "$line" | cut -f3 )"; detail="$( printf '%s' "$line" | cut -f4- )"
+        if [ "$verdict" = ok ]; then
+            ok "tidy-advisory.yml [$row] holds ($detail)"
+        else
+            no "tidy-advisory.yml [$row] does not hold (${detail:-the scanner printed no row})"
+        fi
+    done
+    for row in "${tidyRows[@]}"; do
+        mut="$TMP/tidy-mut-$row.yml"
+        if [ ! -f "$mut" ]; then
+            no "tidy mutation [$row] was not written: $( printf '%s\n' "$tidyMutLog" | awk -F'\t' -v r="$row" '$1 == r { print $2 }' )"
+        elif cmp -s "$TIDYWF" "$mut"; then
+            no "tidy mutation [$row] did not take — the copy is byte-identical to tidy-advisory.yml, nothing was checked"
+        else
+            badRows="$( awk -F'\t' -v m="tidymut-$row" '$1 == m && $3 == "bad" { print $2 }' "$TMP/tidyscan.tsv" | paste -sd, - )"
+            if [ "$badRows" = "$row" ]; then
+                ok "tidy mutation [$row] reds exactly its own row"
+            else
+                no "tidy mutation [$row] red rows are [${badRows:-none}], expected exactly [$row]"
+            fi
+        fi
+    done
+else
+    no "tidy-advisory.yml rows not checked: the ci.yml scanner/mutator scripts were not written"
 fi
 
 # Reader fuzzers (test/fuzz/readers/): ripwire's own parsers of bytes it did not create. The reader list lives ONCE in
