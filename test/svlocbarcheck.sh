@@ -13,7 +13,9 @@
 #   (T) callable  the grown task and the grown class method still gate (verbosity, gating="1", exit 2): the bar is not off for
 #                 the language, and a method is judged whatever holds it.
 #   (C) control   the same growth in a C++ struct still gates: no other language moved (that wider question stays open).
-# Red on a build before the fix: (N). Mutant killed: every SystemVerilog symbol exempt (T).
+#   (S) stale ack a verbosity ack on a symbol that is now a container reads why="finding-gone"; a live function's ack does not.
+# Red on a build before the fix: (N); (S) on bf44db9ab (#1225 before its CodeRabbit round: stale="0"). Mutant killed: every
+# SystemVerilog symbol exempt (T).
 #
 # SVCHECK_EXPECT is test/svcheck.sh's switch: `on` makes a build without the grammar a FAILURE; unset, the gate prints one SKIP
 # line there and exits 0.
@@ -81,6 +83,30 @@ else no "(T) the grown class method does not gate: ${r:-no row}"; fi
 r="$( row BigS )"
 if printf '%s' "$r" | grep -q 'gating="1"'; then ok "(C) a C++ struct grown the same way still gates: $r"
 else no "(C) the C++ control moved: ${r:-no row}"; fi
+
+# (S) stale ack: a verbosity ack written while a module's extent was still judged reads finding-gone now that the bar skips it
+#     (quality.h staleForMetricKind, Snapshot::locBarExempt). The ack is acquired the only way a fixed binary can: on a file-scope
+#     function of the same name in the same file (the same quality key), which is then rewritten as the module. A function acked
+#     the same way and still 80 lines stays a live ack (not stale).
+A="$TMP/ack"; mkdir -p "$A"
+GA=( git -C "$A" -c user.name=t -c user.email=t@t -c commit.gpgsign=false )
+git -C "$A" init -q .
+fn(){ { echo "function automatic int $1(input int n);"; echo "  int r = n;"; lines "$2" "  r = r + %d; // %d"; echo "  return r;"; echo "endfunction"; } >"$A/$1.sv"; }
+fn stale_mod 50; fn live_fn 50; "${GA[@]}" add -A; "${GA[@]}" commit -q -m base
+fn stale_mod 80; fn live_fn 80
+"$BIN" "$A" --no-cache --quality-delta --quality-ack="fixture: accepted" >/dev/null 2>"$TMP/ack.err"
+acked="$( grep -c '^ack verbosity ' "$A/.ripwire_quality_acks" 2>/dev/null )"
+skey="$( grep '^ack verbosity .* p=stale_mod.sv:1 ' "$A/.ripwire_quality_acks" 2>/dev/null | awk '{print $3}' )"
+lkey="$( grep '^ack verbosity .* p=live_fn.sv:1 ' "$A/.ripwire_quality_acks" 2>/dev/null | awk '{print $3}' )"
+if [ "${acked:-0}" = 2 ] && [ -n "$skey" ] && [ -n "$lkey" ]; then ok "(S) premise: two verbosity acks written (stale_mod $skey, live_fn $lkey)"
+else no "(S) premise: $acked verbosity acks (want 2: $( head -c 200 "$TMP/ack.err" ))"; fi
+{ echo "module stale_mod (input logic clk, output logic [7:0] y);"; echo "  logic [7:0] r;"; lines 80 "  assign r[0] = clk ^ %d; // %d"; echo "endmodule"; } >"$A/stale_mod.sv"
+"$BIN" "$A" --no-cache --quality-delta --show-stale --legend=compact >"$TMP/stale.xml" 2>/dev/null
+sa="$( grep -o "<sa kind=\"verbosity\"[^>]*key=\"${skey:-none}\"[^>]*>" "$TMP/stale.xml" | head -1 )"
+if printf '%s' "$sa" | grep -q 'why="finding-gone"'; then ok "(S) the module's verbosity ack reads finding-gone: $sa"
+else no "(S) the module's verbosity ack is not reported stale: ${sa:-no <sa> row} ($( grep -o 'stale="[0-9]*"' "$TMP/stale.xml" | head -1 ))"; fi
+if [ -n "$lkey" ] && ! grep -q "<sa [^>]*key=\"$lkey\"" "$TMP/stale.xml"; then ok "(S) the live 80-line function's ack is not stale"
+else no "(S) the live function's ack ${lkey:-<unread>} was reported stale"; fi
 
 [ "$fail" = 0 ] && { echo "svlocbarcheck: PASS"; exit 0; }
 echo "svlocbarcheck: FAIL"; exit 1
