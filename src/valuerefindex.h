@@ -3424,7 +3424,8 @@ private:
 //   1. every def is a Function of a language whose facts row says staticLinkage, with Symbol::internalLinkage set;
 //   2. every def's file is a translation-unit source (resolve.h cxxSourceFile: a header's `static inline` is compiled into
 //      Swift's Clang importer, cgo's preamble and cffi's set_source unit), and no #include of the tree names its basename
-//      (a unity build or a cgo preamble including the .c), and no FFI binding declaration (IngestResult::bindingAliases:
+//      (a unity build or a cgo preamble including the .c) or is a macro spelling that may expand to it (`#include LKM_IMPL`,
+//      test/safedeleteagreecheck.sh X11: a quote-form C-family target with no extension, or a function-like one), and no FFI binding declaration (IngestResult::bindingAliases:
 //      pybind, extern "C", ctypes) targets its name;
 //   3. the row's language is a code language (model.h isCodeLang: an import row carries none, and a row with no known
 //      language keeps) outside the defs' family (graph.h langCompatible);
@@ -3456,6 +3457,11 @@ public:
             while( !written.empty() && ( written.back() == '"' || written.back() == '>' || written.back() == ' ' ) )
             {
                 written.remove_suffix( 1 );
+            }
+            if( cChainIncluder( rootRelPath( ing, inc.fileId ) ) && !inc.isAngle && !inc.isSymbolic
+                && ( written.find( '.' ) == std::string_view::npos || inc.target.find( '(' ) != std::string::npos ) )
+            {
+                return true;   // PR #1223 review: `#include LKM_IMPL` is stored as the macro's name (includePathOf), never the file it expands to
             }
             return std::ranges::any_of( m_baseNames, [ & ]( std::string_view b ) { return written == b; } );
         };
