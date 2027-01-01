@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2027-01-01, lane gpu-hw CU-1 (fix/cuda-template-id-uses, C++/CUDA template-id / qualified / template-argument values; rebased on main
+#   5e179b98c): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 498 -> 500 (PLACEHOLDER above main's 498
+#   and its rich 499; rich 501; the landing renumbers) with their history comments. kCacheVersion 66 and kQSnapCacheScheme unchanged.
+#   Nothing else moved. Hash c63a0d45d7…4c221f4efd.
 # 2026-12-31, lane/qd-kinds-7, rebased on main ef90f654e (QD-KINDS step 7, refactor only): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
 #   dead-code call, addDeadSet( snap, ..., macroIds, facts.deadEvidence( ing ) ) -> deadcode_kind::record( ..., facts, snap ). The builder's
 #   body moved word for word into src/qdkind_deadcode.h (the same predicate, keys and order; it reads Facts::macroIds and
