@@ -267,8 +267,10 @@ instrumentation + harness, build NOTHING else this round** — the honest, desig
 (the staleness / post-edit cache-miss path) fired during that request; a later field `vri=<0|1>` (added in train 25)
 says the request built the value-reference index, which happens once after each rebuild; `hmint=<N>` counts the handle
 identities it minted; and the work keys at the end of the line (`dym_passes= dym_cells= bracelex_passes= bracelex_bytes=
-vri_asks= vri_steps= kmp_passes= kmp_steps=` and the `qscan_*` counters, `mcpWorkFields` in `src/mcp.h`) are the request's
-share of the test-only work counters, every key on every line, 0 when it did none of that work. Off by default → the server is
+vri_asks= vri_steps= kmp_passes= kmp_steps=` and the `qscan_*` counters, `mcpWorkFields` in `src/mcp.h`) are how far the
+process-wide test-only work counters moved while the request was handled, every key on every line. They can include
+concurrent background work (a detached snapshot worker after a HEAD change); with none running, a key is 0 when the
+request did none of that work. Off by default → the server is
 byte-identical + silent on stdout (gated by `test/spectimingcheck.sh`, and the A/B in `bench/spec_trace.py
 --determinism`). Same precedent as `ingest.cpp`'s `RIPWIRE_CACHE_STATS`.
 

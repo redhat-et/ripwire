@@ -926,9 +926,10 @@ inline std::atomic<std::uint64_t>& mcpRebuildCounter()
 // the value-reference index (McpIndex::valueRefBuilds) — once after every rebuild, never on a warm reuse. hmint=N: how many
 // symbol handle identities the handle resolver minted serving this request (McpIndex::handleIdMints) — N>0 on the request that
 // built the H3-A handle table, 0 on every later handle resolution against the same index. The work keys that follow
-// hmint= are this request's share of the test-only work counters (`work`, mcpWorkFields in mcp.h; infra/workcount.h
-// WorkDeltas): every key on every line, 0 when the request did none of that work, always at the END so a reader that
-// matches the fields before them keeps matching. Off (the env unset): no clock read, no counter read, nothing printed.
+// hmint= are how far the test-only work counters (`work`, mcpWorkFields in mcp.h; infra/workcount.h WorkDeltas) moved
+// while the request was handled: every key on every line, always at the END so a reader that matches the fields before
+// them keeps matching. The counters are process-wide, so the interval also counts concurrent background work (a detached
+// snapshot worker after a HEAD change); with none running, a key is 0 when the request did none of that work. Off (the env unset): no clock read, no counter read, nothing printed.
 // stderr only, after the response is out.
 struct McpRequestTiming
 {
