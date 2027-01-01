@@ -40,10 +40,11 @@
 #                   under --ignore-tests; the file's real fn and its non-test `mod utils` survive.
 #   2. PYTHON     — `class TestFoo` + its methods and a module-level `def test_bar` are gone; the real
 #                   def survives.
-#   3. TS/JS      — a helper declared inside a `describe(…)`/`it(…)` block is gone; the real exported
+#   3. TS/JS      — a helper declared inside a `describe(…)`/`it(…)`/`test(…)` block is gone; the real
 #                   function survives.
 #   4. C#         — a `[Fact]`/`[Test]` method is gone; the production class and its method survive.
-#   5-8. NEGATIVE — `mod utils`/`helper_in_utils`, `class Testament`/`compute`, `describe_thing`,
+#   5-8. NEGATIVE — `mod utils`/`helper_in_utils`, `class Testament`/`compute`, its method `test_connection`,
+#                   a def nested in a module-level `def test_bar` (`nested_in_test`), `describe_thing`,
 #                   `RealService`/`Compute` all SURVIVE --ignore-tests (no over-trigger).
 #   9. TESTED=    — a production fn called ONLY from an in-file test now carries tested="1" on
 #                   --metrics. Path-only classification could never see that caller, so this is the
@@ -136,6 +137,9 @@ class Testament:
     def compute( self ):
         return real_helper( 1 )
 
+    def test_connection( self ):
+        return real_helper( 1 )
+
 class TestFoo:
     def check_one( self ):
         return real_helper( 1 )
@@ -144,6 +148,8 @@ class TestFoo:
         return real_helper( 2 )
 
 def test_bar():
+    def nested_in_test( x ):
+        return x + 1
     return real_helper( 3 )
 EOF
 
@@ -167,6 +173,21 @@ describe( "suite", () => {
         const v = innerHelper();
         return v;
     } );
+} );
+EOF
+
+cat > "$FIX/e.js" <<'EOF'
+function plainJs( x )
+{
+    return x + 1;
+}
+
+test( "suite", () => {
+    function innerJs()
+    {
+        return plainJs( 3 );
+    }
+    return innerJs();
 } );
 EOF
 
@@ -225,7 +246,8 @@ has(){ grep -q "n=\"$1\"" "$2"; }
 missing=""
 for s in real_function utils helper_in_utils tests cursor_builder it_adds top_level_test_fn async_test_fn \
          real_helper compute_widget_layout Testament compute TestFoo check_one test_bar \
-         realFunction describe_thing innerHelper \
+         test_connection nested_in_test \
+         realFunction describe_thing innerHelper plainJs innerJs \
          RealService Compute ServiceTests ComputeWorks AnotherOne
 do
     has "$s" "$MAP" || missing="$missing $s"
@@ -253,14 +275,14 @@ armdrop "arm1 rust"   tests cursor_builder it_adds top_level_test_fn async_test_
 armkeep "arm1 rust"   real_function
 armdrop "arm2 python" TestFoo check_one test_bar
 armkeep "arm2 python" real_helper
-armdrop "arm3 ts"     innerHelper
-armkeep "arm3 ts"     realFunction
+armdrop "arm3 ts/js"  innerHelper innerJs
+armkeep "arm3 ts/js"  realFunction plainJs
 armdrop "arm4 csharp" ComputeWorks AnotherOne
 armkeep "arm4 csharp" RealService Compute
 
 # ── arms 5-8: NEGATIVE controls — no over-trigger ────────────────────────────────────────────────────
 armkeep "arm5 negative rust"   utils helper_in_utils
-armkeep "arm6 negative python" Testament compute
+armkeep "arm6 negative python" Testament compute test_connection nested_in_test
 armkeep "arm7 negative ts"     describe_thing
 armkeep "arm8 negative csharp" ServiceTests
 
