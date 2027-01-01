@@ -1855,7 +1855,7 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
                 "verbs already disclose it. callers= is the 1-hop caller count (the callers verb's own walk over defs' "
                 "in-edges); impact_reaches= is the FULL transitive blast radius (the impact verb's own walk); uses= is every "
                 "read/write/import/call/extends SITE of the name (the uses verb's own walk, less a definition's own line: its initialising "
-                "write, a class's own name), reference-name-based, so an "
+                "write, a class's name), reference-name-based, so an "
                 "overloaded name unions every definition's sites. All three are counts_floor= FLOORS, never totals — see "
                 "COUNTING UNIT below. tested_self= is 1 when an indexed test transitively CALLS this symbol (the tested= "
                 "lens; a test symbol itself is never counted, matching the metrics/for/exemplar verbs' rule), and "
