@@ -2491,6 +2491,7 @@ private:
         {
             return true;
         }
+        w.anchored = target.starts_with( "::" );   // CR-1224: `namespace al = ::g;` names the global g wherever al is used
         std::vector<std::string_view> expanded;
         for( const auto part : std::views::split( target, std::string_view( "::" ) ) )
         {
