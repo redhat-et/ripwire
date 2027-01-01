@@ -10474,23 +10474,89 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
     return mf == v.memberImportFile.end() ? kNoNode : pythonImportEndpoint( ing, v, byName, mf->second, member, key );
 }
 
+// the class-like kinds: Class, Interface, Struct, NamedType..FuncType
+inline bool isClassLikeKind( SymKind k ) noexcept { return CallResultTypes::classKind( k ) || isStructOrNamedType( k ); }
+
 // RENAMED-IMPORT-PIN (#487): what renamedImportPin reads, for the languages whose renamed import names a declared container
 // (LangFacts::renamedImport == DeclaredContainer). `byAlias`: "<fileId>#alias" → the container and member a TypeImport row with
-// var != typeName names (Kotlin `import a.build as make`: "a" and "build"); two rows that give one alias different targets leave
+// var != typeName names (Kotlin `import a.build as make`: "a" and "build"; PHP `use Lib\Real as R`: "Lib" and "Real"), and the byte the
+// import is written at; two rows that give one alias different targets leave
 // an empty member (poisoned: no decision), and so does any other explicit import that binds the alias name (`import d.make`,
 // `import x.make as make`): Kotlin's overload resolution may pick that one, so the rename alone decides nothing.
 struct RenamedImportPins
 {
     struct Target
     {
-        std::string container;
-        std::string member;
+        std::string   container;
+        std::string   member;
+        std::uint32_t at      = 0;
+        bool          anyCase = false;   // LangFacts::classNamesAnyCase of the importing file
     };
     HashMap<std::string, Target> byAlias;
     [[nodiscard]] bool           empty() const noexcept { return byAlias.empty(); }
 };
 
-// One pass over the TypeImport rows: only a rename (var != typeName) whose path has a container (`a.build`, not `build`), in a
+// The PHP class names the tree declares, for the targets of `pins` only: the path in lower case → each spelling, as (namespace, class).
+using ClassSpellings = HashMap<std::string, std::vector<std::pair<std::string_view, std::string_view>>>;
+inline std::string foldedPhpPath( std::string_view container, std::string_view member )
+{
+    return strkern::lowerAsciiCopy( std::string( container ).append( 1, '\\' ).append( member ) );
+}
+inline ClassSpellings phpTargetSpellings( const IngestResult& ing, const RenamedImportPins& pins )
+{
+    ClassSpellings out;
+    for( const auto& [ alias, target ] : pins.byAlias )
+    {
+        if( target.anyCase )
+        {
+            out.try_emplace( foldedPhpPath( target.container, target.member ) );
+        }
+    }
+    HashMap<std::uint32_t, std::vector<const Binding*>> namespaces;   // a PHP file's namespaces: one never holds another
+    for( const Binding& b : ing.bindings )
+    {
+        if( !out.empty() && b.kind == LocalBindKind::Namespace && b.fileId < ing.files.size() && langFacts( langOfPath( ing.files[ b.fileId ] ) ).classNamesAnyCase )
+        {
+            namespaces[ b.fileId ].push_back( &b );
+        }
+    }
+    for( std::size_t i = 0; !namespaces.empty() && i < ing.symbols.size(); ++i )
+    {
+        const Symbol& s  = ing.symbols[ i ];
+        const auto    in = isClassLikeKind( s.kind ) ? namespaces.find( s.fileId ) : namespaces.end();
+        for( const Binding* ns : in == namespaces.end() ? std::span<const Binding* const>{} : std::span<const Binding* const>( in->second ) )
+        {
+            const bool holds = ns->spanStart <= s.sigStartByte && s.sigStartByte < ns->spanEnd;
+            if( const auto of = holds ? out.find( foldedPhpPath( ns->var, s.name ) ) : out.end(); of != out.end() )
+            {
+                of->second.emplace_back( ns->var, s.name );
+            }
+        }
+    }
+    return out;
+}
+
+// `use lib\real as R` names `Lib\Real`: each PHP target takes the spelling the tree declares its class in, so every later lookup is exact.
+// A target no class spells, or one spells as written, stays; two classes that differ only in case leave no decision.
+inline void spellTargetsAsDeclared( const IngestResult& ing, RenamedImportPins& pins )
+{
+    const ClassSpellings declared = phpTargetSpellings( ing, pins );
+    for( auto& [ alias, target ] : pins.byAlias )
+    {
+        const auto of = target.anyCase ? declared.find( foldedPhpPath( target.container, target.member ) ) : declared.end();
+        if( of == declared.end() || of->second.empty() || std::ranges::contains( of->second, std::pair<std::string_view, std::string_view>( target.container, target.member ) ) )
+        {
+            continue;
+        }
+        const auto [ container, member ] = of->second.front();
+        const bool one = std::ranges::all_of( of->second, [ & ]( const auto& other ) { return other.first == container && other.second == member; } );
+        target.container.assign( container );
+        target.member.assign( one ? member : std::string_view{} );
+    }
+}
+
+// One pass over the TypeImport rows: only a rename (var != typeName) whose path has a container (`a.build`, not `build`; Kotlin parts
+// it with `.`, PHP with `\`, and neither language allows the other's mark in a name), in a
 // language whose renamed import names a declared container. A plain or `as`-itself import keeps the ladder, and poisons a rename
 // to the name it binds.
 inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
@@ -10506,13 +10572,14 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
             continue;
         }
         const std::string_view path = b.importedName;
-        const std::size_t      dot  = path.rfind( '.' );
+        const std::size_t      dot  = path.find_last_of( ".\\" );
         if( b.var == b.typeName || dot == std::string_view::npos || dot == 0 || path.substr( dot + 1 ) != std::string_view( b.typeName ) )
         {
             otherBinding.insert( fileNameKey( key, b.fileId, b.var ) );
             continue;
         }
-        RenamedImportPins::Target target{ .container = std::string( path.substr( 0, dot ) ), .member = std::string( b.typeName ) };
+        RenamedImportPins::Target target{ .container = std::string( path.substr( 0, dot ) ), .member = std::string( b.typeName ), .at = b.startByte,
+                                          .anyCase = langFacts( langOfPath( ing.files[ b.fileId ] ) ).classNamesAnyCase };
         const auto [ it, fresh ] = out.byAlias.try_emplace( fileNameKey( key, b.fileId, b.var ), target );
         if( !fresh && ( it->second.container != target.container || it->second.member != target.member ) )
         {
@@ -10526,6 +10593,7 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
             target.member.clear();   // another explicit import binds the alias too: no decision
         }
     }
+    spellTargetsAsDeclared( ing, out );
     return out;
 }
 
@@ -10595,6 +10663,86 @@ inline bool renamedImportPin( const IngestResult& ing, const RenamedImportPins& 
         }
     }
     return out.size() > before;
+}
+
+// RENAMED-IMPORT-PIN, the receiver position (#552): what `R::build()` reaches through `use Lib\Real as R`. Undecided: the ladder runs as
+// before. Pinned: the class's own definitions of the name, appended to `out`. Refused: the import says the call reaches none of the
+// tree's definitions of the name, and `out` holds them for the decline.
+enum class RenamedReceiver : std::uint8_t { Undecided, Pinned, Refused };
+
+// Is `c` a method of a class named `member`, or of none, in a file that did not parse whole: the parser can lose the `namespace` around the
+// class, or the class.
+inline bool mayBelongToLostClass( const IngestResult& ing, const CallResultTypes& types, NodeId c, std::string_view member )
+{
+    const std::uint32_t file  = ing.symbols[ c ].fileId;
+    const NodeId        owner = types.enclosingSymbol( c );
+    return file < ing.fileHealth.size() && ing.fileHealth[ file ].errNodes > 0 && ( owner == kNoNode || std::string_view( ing.symbols[ owner ].name ) == member );
+}
+
+// The import names ONE class, `Real` declared in the namespace `Lib` (a Namespace record holds it) of the caller's workspace root, so a
+// `Real` of another namespace is never the target. A method of that class is the answer. With none, the call is refused when no other
+// definition can be: the class is not in the tree at all (`use Vendor\Pkg\Real as R`), or it is and takes the name from nowhere, that is
+// it has no base (`chaUp`, by class name, so a namesake's base keeps the ladder), no `__callStatic` of its own or of a trait to forward an
+// unknown name, and no candidate is a trait's (the index does not record which class uses a trait). Everything else is undecided: an
+// inherited, forwarded or trait method, an alias two imports disagree on, and an alias written under another `namespace` than the call
+// (it is in force only in the namespace part that holds it).
+template <class Admits>
+inline RenamedReceiver renamedReceiverPin( const IngestResult& ing, const RenamedImportPins& pins, const CallResultTypes& types,
+                                           const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const HashMap<std::string, std::vector<std::string>>& chaUp,
+                                           const Reference& r, const Admits& admits, std::vector<NodeId>& out )
+{
+    std::string key;
+    const auto  found   = pins.byAlias.find( fileNameKey( key, r.fileId, r.memberRoot ) );
+    const auto  callees = byName.find( std::string( r.calleeName ) );
+    if( found == pins.byAlias.end() || found->second.member.empty() || callees == byName.end() )
+    {
+        return RenamedReceiver::Undecided;
+    }
+    const RenamedImportPins::Target& target = found->second;
+    if( types.namespaceAt( r.fileId, target.at ) != types.namespaceAt( r.fileId, r.startByte ) )
+    {
+        return RenamedReceiver::Undecided;
+    }
+    const auto isNamed = [ & ]( NodeId c )   // the class the import names (an enum has static methods too; a function that holds others is none)
+    {
+        const Symbol&  s  = ing.symbols[ c ];
+        const Binding* ns = types.namespaceAt( s.fileId, s.sigStartByte );
+        return isClassLikeKind( s.kind ) && std::string_view( s.name ) == target.member && ns != nullptr && std::string_view( ns->var ) == target.container && admits( c );
+    };
+    const auto        ofTrait = [ & ]( NodeId owner ) { return owner != kNoNode && ing.symbols[ owner ].kind == SymKind::Interface; };
+    const std::size_t before  = out.size();
+    bool              trait   = false;
+    for( const NodeId c : callees->second )
+    {
+        const NodeId owner = admits( c ) ? types.enclosingSymbol( c ) : kNoNode;
+        if( owner != kNoNode && isNamed( owner ) )
+        {
+            out.push_back( c );
+        }
+        trait = trait || ofTrait( owner );
+    }
+    if( out.size() > before )
+    {
+        return RenamedReceiver::Pinned;
+    }
+    const auto anyOf = [ & ]( std::string_view name, const auto& test )
+    {
+        const auto it = byName.find( std::string( name ) );
+        return it != byName.end() && std::ranges::any_of( it->second, test );
+    };
+    const auto forwards = [ & ]( NodeId c )   // a `__callStatic` of the class, or of any trait it may use
+    {
+        const NodeId owner = admits( c ) ? types.enclosingSymbol( c ) : kNoNode;
+        return owner != kNoNode && ( isNamed( owner ) || ofTrait( owner ) );
+    };
+    const auto unplaced = [ & ]( NodeId c ) { return admits( c ) && mayBelongToLostClass( ing, types, c, target.member ); };
+    if( std::ranges::any_of( callees->second, unplaced )
+        || ( anyOf( target.member, isNamed ) && ( trait || chaUp.contains( target.member ) || anyOf( "__callStatic", forwards ) ) ) )
+    {
+        return RenamedReceiver::Undecided;
+    }
+    std::ranges::copy_if( callees->second, std::back_inserter( out ), admits );
+    return out.size() > before ? RenamedReceiver::Refused : RenamedReceiver::Undecided;
 }
 
 // tier 2, JS/TS: a bare name an ES named import pins, or a CommonJS `const { Node } = require('./a')` (a ModuleAlias, not
@@ -11975,8 +12123,7 @@ private:
     std::optional<std::string_view>                      head_;             // …and its receiver's proven standard type
 };
 
-// moved out of buildGraph by train 1117d2 (quality-delta). The inheritance overlay's class-like kinds: Class, Interface, Struct, NamedType..FuncType
-inline bool isClassLikeKind( SymKind k ) noexcept { return CallResultTypes::classKind( k ) || isStructOrNamedType( k ); }
+// moved out of buildGraph by train 1117d2 (quality-delta)
 inline bool sameComposePair( const ComposeEdge& a, const ComposeEdge& b ) noexcept { return a.ownerSym == b.ownerSym && a.fieldName == b.fieldName; }
 inline bool sameRouteEdge( const RouteEdge& a, const RouteEdge& b ) noexcept { return a.fromSym == b.fromSym && a.toSym == b.toSym && a.path == b.path; }
 // the arity rule the dispatch tier shares with B2.2: a known argument count over an exact arity, or under `paramsMin` (its fewest)

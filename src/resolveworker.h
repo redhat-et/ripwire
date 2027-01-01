@@ -2267,6 +2267,21 @@ struct ResolveWorker : ResolveRefs
                 importPinned      = true;
                 overloadSetPinned = true;
             }
+            // …and in the receiver position (#552): `use Lib\Real as R; R::build()` (renamedReceiverPin). A refused call is declined, one candidate
+            // or many: the import names its class, and none of them is that class's.
+            if( !scipPinned && !canonical && !narrowed && !renamedPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None && !r.memberRoot.empty()
+                && r.memberPath().empty() && langFacts( r.lang ).renamedImportReceiver )
+            {
+                const auto admits = [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ) && sameRoot( c, r.fileId ); };
+                const RenamedReceiver pin = renamedReceiverPin( ing, renamedPins, recvEv.types, byName, chaUp, r, admits, cand );
+                if( pin == RenamedReceiver::Refused )
+                {
+                    recordDecline( r, cand, DeclinedSiteKind::Ladder );
+                    disposition = CallDisposition::Declined;
+                    continue;
+                }
+                narrowed = importPinned = overloadSetPinned = pin == RenamedReceiver::Pinned;
+            }
             // PY-CLASS-SPRAY: a bare Python call binds what the first binding scope of its chain (LEGB) binds by def / class (pythonScopePinAt)
             if( !scipPinned && !canonical && !narrowed )
             {

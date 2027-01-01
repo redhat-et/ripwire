@@ -434,7 +434,11 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 496;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 498;          // bump on any grammar/.scm/extraction change
+                                                      // 498 = 2026-12-31, #552 PHP `use .. as` (PLACEHOLDER above main's 496, whose rich file tag is 497; the landing
+                                                      //   renumbers): a PHP file records a TypeImport per aliased class import and a Namespace per `namespace`, and a
+                                                      //   static call on a plain class name carries it in memberRoot. A cache written by 496 holds none of the three,
+                                                      //   which a warm run would serve. No record format moves: kCacheVersion unchanged (66).
                                                       // 496 = 2026-12-31, lane SWIFT-EXT, audit S1 (PLACEHOLDER above main's 484; 486-494 are held by open PRs and other
                                                       //   lanes; the landing renumbers; rich 497): a member of a Swift `extension T { }` records Symbol::scope = the extended
                                                       //   type's last written segment (ingest_names.h swiftExtensionMemberOwnerOf). No record format moves (scope was already

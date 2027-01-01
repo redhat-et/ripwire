@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-31, #552 PHP `use .. as`: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror
+#   496 -> 498 (placeholder above main's 496, whose rich tag is 497; rich 499) with their history comments: a PHP file now records its aliased
+#   class imports, its namespaces and the class a static call names. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 5ea4d8caa1…cd405e8f73.
 # 2026-12-31, lane SWIFT-EXT (audit S1, Swift extension members owned by the extended type; rebased on main 20d77f9b1): RE-PINNED with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 484 -> 496 (PLACEHOLDER, rich 497; the landing renumbers).
 #   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash e4c819fd51…05e814c188.

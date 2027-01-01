@@ -116,3 +116,17 @@
 
 (object_creation_expression
   (qualified_name (name) @name)) @reference.call
+
+; ---- imports ----
+
+; use Lib\Real as R;  /  use Lib\{Real as Q};  — an ALIASED class import (#552): @import.names is the name as written in the clause (the
+; group's prefix is read from the statement above it), @import.alias the local name. ingest_importcap.h phpUseAliasBindOf turns the
+; pair into one TypeImport record and refuses `use function` / `use const`. A plain `use Lib\Real;` binds the class's own name, which
+; the call already spells, so it is not captured here. The --deps rows of every `use` come from captureIncludes as before.
+(namespace_use_clause
+  (qualified_name) @import.names
+  alias: (name) @import.alias)
+
+(namespace_use_clause
+  (name) @import.names
+  alias: (name) @import.alias)

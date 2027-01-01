@@ -2193,6 +2193,7 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         captureJsImportFacts( root, le.lang, fileId, src, binds );
         captureJsRebindFacts( root, le.lang, fileId, src, binds );   // FC3: written bindings → JsRebind (graph.h: the call is undecided)
         captureGoImportFacts( root, le.lang, fileId, src, binds );   // FE-A: Go import specs → ModuleAlias (graph.h FalseEdgeRules)
+        capturePhpNamespaces( root, le.lang, fileId, src, binds );   // #552: PHP `namespace` bodies → Namespace (graph.h renamedReceiverPin)
 
         // A4-R5: cross-language FFI binding declarations (pybind11 / extern "C" / ctypes handle). Inert on a
         // binding-free file (pybind gated on a file signal; extern-C/ctypes only fire on their exact shapes).

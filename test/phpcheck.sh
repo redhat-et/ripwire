@@ -200,6 +200,15 @@ if echo "$CE" | grep -q 'n="greet"'; then ok "--callees=describe lists greet"; e
 CR="$( "$BIN" "$FIX" --callers=wrap --no-cache 2>/dev/null )"
 if echo "$CR" | grep -q 'n="decorate"'; then ok "--callers=wrap lists decorate"; else no "--callers=wrap did not list decorate: $CR"; fi
 
+# (#552) the same call through `use PhpFix\Support\Formatter as Fmt;`, with a second class that also has a wrap().
+# Built in $TMP so the fixture's own counts stay as they are. The full alias contract is phpaliascallcheck.sh.
+rm -rf "$TMP/alias"; cp -R "$FIX" "$TMP/alias"
+sed -e 's/^use PhpFix\\Support\\Formatter;$/use PhpFix\\Support\\Formatter as Fmt;/' -e 's/Formatter::wrap(/Fmt::wrap(/' "$FIX/src/Greeter.php" >"$TMP/alias/src/Greeter.php"
+printf '<?php\n\nnamespace PhpFix\\Theme;\n\nclass Banner\n{\n    public static function wrap(string $who): string\n    {\n        return $who;\n    }\n}\n' >"$TMP/alias/src/Banner.php"
+if grep -qF 'use PhpFix\Support\Formatter as Fmt;' "$TMP/alias/src/Greeter.php" && grep -qF 'return Fmt::wrap($who);' "$TMP/alias/src/Greeter.php"; then ok "(#552) the copy calls Formatter through an alias"; else no "(#552) the sed did not write the aliased call — the next arm would be inert"; fi
+AL="$( "$BIN" "$TMP/alias" --callees=src/Greeter.php:decorate --no-cache 2>/dev/null )"
+if echo "$AL" | grep -q 'count="1"' && echo "$AL" | grep -q 'n="wrap"' && echo "$AL" | grep -q 'src/Formatter.php' && ! echo "$AL" | grep -q 'src/Banner.php'; then ok "(#552) Fmt::wrap() reaches Formatter::wrap() and not Banner::wrap()"; else no "(#552) Fmt::wrap() did not resolve to Formatter::wrap() alone: $( echo "$AL" | grep -v '^<!--' | tail -5 )"; fi
+
 # ═══════════════════════════════════════════════════════════════════════════
 echo
 echo '=== 2. IMPORTS: a use directive -> Include records + import use-sites ==='
