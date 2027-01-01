@@ -257,8 +257,8 @@ NEXT_E="$( attr "$ROW_E" floor_next )"
 if [ "$NEXT_E" = "--uses=BACKEND" ]; then ok "(E) floor_next=\"--uses=BACKEND\""; else no "(E) floor_next=\"$NEXT_E\""; fi
 if run py "$NEXT_E" | grep -q 'pkg/app.py:4'; then ok "(E) the clue leads to the reader: --uses=BACKEND lists pkg/app.py:4"; else no "(E) --uses=BACKEND did not list the reading line"; fi
 R_ED="$( root_tag "$( run py --safe-delete=BACKEND )" safe-delete )"
-[ "$( attr "$R_ED" uses_floor )" = 1 ] && [ "$( attr "$R_ED" risk )" = uses-exist ] && [ "$( attr "$R_ED" uses )" = 2 ] && [ "$( attr "$R_ED" next )" = "--uses=BACKEND" ] \
-    && ok "(E) --safe-delete=BACKEND: uses=\"2\" uses_floor=\"1\" risk=\"uses-exist\" next=\"--uses=BACKEND\" (it reads the index --uses reads since CU-2; the floor stays on a variable)" \
+[ "$( attr "$R_ED" uses_floor )" = 1 ] && [ "$( attr "$R_ED" risk )" = uses-exist ] && [ "$( attr "$R_ED" uses )" = 1 ] && [ "$( attr "$R_ED" next )" = "--uses=BACKEND" ] \
+    && ok "(E) --safe-delete=BACKEND: uses=\"1\" (the read at pkg/app.py:4; BACKEND's own initialising write is not a use) uses_floor=\"1\" risk=\"uses-exist\" next=\"--uses=BACKEND\" (it reads the index --uses reads since CU-2; the floor stays on a variable)" \
     || no "(E) --safe-delete=BACKEND: $R_ED"
 
 # ── F: a declined call ───────────────────────────────────────────────────────────────────────────────────

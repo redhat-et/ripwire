@@ -1854,7 +1854,8 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
                 "— never a verdict. defs= is resolveAllByNameQualified's match count, exactly as the impact/uses/callers "
                 "verbs already disclose it. callers= is the 1-hop caller count (the callers verb's own walk over defs' "
                 "in-edges); impact_reaches= is the FULL transitive blast radius (the impact verb's own walk); uses= is every "
-                "read/write/import/call/extends SITE of the name (the uses verb's own walk), reference-name-based, so an "
+                "read/write/import/call/extends SITE of the name (the uses verb's own walk, less a definition's own line: its initialising "
+                "write, a class's own name), reference-name-based, so an "
                 "overloaded name unions every definition's sites. All three are counts_floor= FLOORS, never totals — see "
                 "COUNTING UNIT below. tested_self= is 1 when an indexed test transitively CALLS this symbol (the tested= "
                 "lens; a test symbol itself is never counted, matching the metrics/for/exemplar verbs' rule), and "
@@ -1886,6 +1887,23 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
                 ( rw::unprovenDefsVerbLegend( rw::UnprovenDefsVerb::SafeDelete, unprovenDefs > 0 ) + declinedClause ).c_str(),
                 rw::modScopeLegend( hasModScope ),   // #60: exactly when a <c n="<file-scope>"> row is on this page
                 rw::graphCountDisclosure( hasUnindexed ).c_str(), rw::rootRelPathsLegend( singleRoot ) );
+}
+
+// CU-2 fix round 1: is use site `u` one of `defs`' own definition rows — on a definition's declaring line, the initialising write
+// (`LIMIT = 3`, an enum member `saturation = 2`), or, for a class-like definition, the read of its name on its own `class X:` line?
+// --uses lists them as a write or a read; --safe-delete counts neither, so a definition read nowhere never reads uses-exist.
+inline bool ownDefinitionSite( const rw::IngestResult& ing, std::span<const rw::NodeId> defs, const UseSite& u )
+{
+    if( u.role != rw::RefRole::Write && u.role != rw::RefRole::Read )
+    {
+        return false;
+    }
+    return std::ranges::any_of( defs, [ & ]( rw::NodeId d )
+    {
+        const rw::Symbol& s = ing.symbols[d];
+        const bool classLike = s.kind == rw::SymKind::Class || s.kind == rw::SymKind::Struct || s.kind == rw::SymKind::Interface;
+        return s.fileId == u.fileId && s.line == u.line && ( u.role == rw::RefRole::Write || classLike );
+    } );
 }
 
 // count-floor: uses= is a floor when a definition is read/named rather than called and this run indexed no reads for its
@@ -1984,16 +2002,23 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // selector grammar, unchanged.
     const UsesSelector        sel            = resolveUsesSelector( ing, cfg.safeDeleteSym, defs );
     const std::vector<char>   isChosenCaller = ( sel.fileQualified || sel.scopeNarrowed ) ? usesChosenCallers( ing, g, defs ) : std::vector<char>{};
-    const std::vector<NodeId> literalDefs = rw::resolveAllByName( ing, sel.siteMatchName );
+    // CU-2 fix round 1: the literal-receiver filter's definitions exactly as --uses passes them (runUses), so the scan is --uses' own
+    const std::vector<NodeId> literalDefs = ( sel.fileQualified || sel.scopeNarrowed ) ? rw::resolveAllByName( ing, sel.siteMatchName ) : std::vector<NodeId>{};
     std::size_t sdDeclinedLiteralCalls = 0;
-    const auto                sitesPair      = collectUseSites( ing, sel, isChosenCaller,
-                                                                 sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view{}, defs, nullptr, g.keptForwards, { literalDefs, &sdDeclinedLiteralCalls }, g.provenSites, g.externalCallSites );
-                                                                                               // .second (the un-narrowed
-                                                                                               // call-site total) is not read here;
-                                                                                               // .in_id is unused on this verb too, root
-                                                                                               // threaded anyway so a future reader of
-                                                                                               // sites gets the correct spelling for free
-    const std::vector<UseSite>& sites        = sitesPair.first;
+    // The value index --uses' value-site filter reads (CU-2 fix round 1: passed in, not rebuilt inside the scan), also the one the
+    // dead-code test and the <vrs> rows below read.
+    const rw::ValueRefIndex   sdVri( ing );
+    const std::string_view    sdRootForId = sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view{};
+    std::vector<UseSite>      sites = collectUseSites( ing, sel, isChosenCaller, sdRootForId, defs, &sdVri, g.keptForwards,
+                                                       { literalDefs, &sdDeclinedLiteralCalls }, g.provenSites, g.externalCallSites ).first;
+    // CU-2 fix round 1: --uses' count= also holds the sites written through an alias of the definition (XF-ALIAS-HOP) and through a
+    // function-like macro that calls it (BX1 FIX 2); counted here the same way, the alias rows hedged by name left out as count= leaves them
+    const rw::AliasUsesFacts sdAliasFacts = appendAliasUseSites( ing, g, defs, sdRootForId, /*columnar=*/false, sites );
+    rw::MacroCeilingCut      sdMacroCut;
+    appendMacroUseSites( ing, g, defs, sdRootForId, sites, sdAliasFacts.hedged, sdMacroCut );
+    sites.resize( sites.size() - sdAliasFacts.hedged );   // the hedged alias rows are the tail (appendMacroUseSites inserts before them)
+    // CU-2 fix round 1: a definition's own line is the definition, never a use of it (ownDefinitionSite)
+    std::erase_if( sites, [ & ]( const UseSite& u ) { return ownDefinitionSite( ing, defs, u ); } );
     // METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's string literals are uses too — in uses= and in the evidence risk= reads
     const rw::GpuNameBound      sdNameBound  = rw::gpuNameBound( ing, defs, sel.siteMatchName, /*wantStrings=*/true, !cfg.noCache );
     const std::size_t           sdUseCount   = sites.size() + sdNameBound.strings.size();
@@ -2023,7 +2048,6 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // Reference-as-value round: a function a table, field or argument holds is not dead — its value sites are uses
     // (sites above) and they keep dead_code_candidate at 0 by --dead-code's own rule (ValueRefIndex::isValueReferenced):
     // a row made inside the function itself (`timer_set( tick )` in tick) or a wrapper decorator does not.
-    const rw::ValueRefIndex sdVri( ing );
     const rw::ValueRefRows  sdValueRefs = rw::withPatternRows( rw::valueRefCallerRows( ing, sdVri, defs ), rw::PatternIndex( ing, sdVri ), defs, true );
     const rw::VrRender      sdVr { sdSingleRoot, sdRootPrefix };   // the <vrs> rows' and the depth cut's paths
     // IX-3: name-template lookups that may name a def — rows and a risk reading, never a caller and never the dead set

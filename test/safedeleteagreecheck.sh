@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# safedeleteagreecheck.sh — CU-2: --safe-delete's uses= is --uses' own count, so it never reads risk="none-found" while --uses
-# lists a use of the same selector.
+# safedeleteagreecheck.sh — CU-2: --safe-delete's uses= is --uses' own count= less the definition's own rows (its initialising
+# write; a class's read of its own name on its `class` line), so it never reads risk="none-found" while --uses lists a use of the
+# same selector, and never risk="uses-exist" off the definition's own rows alone. (An interface or abstract method's answer also
+# reads its implementors' bodies, impls=, so its uses= may exceed --uses' count=; no arm here has one.)
 #
 # THE FAILURE THIS PINS (lang-hw audit CU-2, 2026-12-28): --safe-delete ran on the LEAN ingest (cli.h needsValueUses), which
 # records no role="read" site, while --uses runs rich. `reg( (void*)handlerA, 1 )` and a CUDA `cudaLaunchKernel( (void*)k, … )`
