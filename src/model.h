@@ -866,6 +866,10 @@ struct VrMemberScope
     std::string_view site;
     std::string_view directives;
 };
+// CU-1 (fix round 1): the memberVia of a C++ Value row read off a lone TYPE-form template argument (`launch<kernFn>( … )`, no
+// memberRoot). The grammar cannot tell that name from a type, so the join binds no function when the tree declares a type of that
+// name (valuerefindex.h resolveName); a row with a memberRoot never carries it.
+inline constexpr std::string_view kVrTypeFormArg = "\x1e";
 inline VrMemberScope vrMemberScopeOf( std::string_view via ) noexcept
 {
     VrMemberScope out;
