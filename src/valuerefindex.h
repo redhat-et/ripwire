@@ -1899,7 +1899,8 @@ private:
     // owner is not proven: no target (a floor, never a guess).
     std::vector<NodeId> memberOf( std::string_view owner, std::span<const NodeId> fns, std::string_view via ) const
     {
-        if( classDefsNamed( owner ) > 1 || !ownerInScope( owner, vrMemberScopeOf( via ) ) )
+        const VrMemberScope at = vrMemberScopeOf( via );
+        if( classDefsNamed( owner ) > 1 || !ownerInScope( owner, at ) )
         {
             return {};
         }
@@ -1921,7 +1922,8 @@ private:
         {
             return {};
         }
-        std::vector<std::string> classes = derivedFrom( std::string( owner ) );
+        // CR-1224: `Cls::f` without `&` is a static function (model.h kVrUnaddressed): the declaring class's only, no derived class's
+        std::vector<std::string> classes = at.unaddressed ? std::vector<std::string>{} : derivedFrom( std::string( owner ) );
         classes.push_back( declaring );
         std::vector<NodeId> bodies, declOwn, declOver;
         for( const NodeId id : methodsOf( classes ) )
