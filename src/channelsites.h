@@ -145,7 +145,8 @@ private:
         return best;
     }
 
-    // The Go structs of the tree by name, each with the function that declares it, if one does.
+    // The Go structs of the tree by name, each with the function that declares it, if one does; and the other types a function declares,
+    // which hide a package's struct of the name there as well (`type Queue Other`).
     void collectStructs()
     {
         std::vector<StructDecl>                            all;
@@ -153,7 +154,7 @@ private:
         for( NodeId id = 0; id < m_ing.symbols.size(); ++id )
         {
             const Symbol& s = m_ing.symbols[ id ];
-            if( s.kind == SymKind::Struct && slotTypeKeyOf( s.lang ) == VrSlotTypeKey::PackageDir )
+            if( ( isStructOrNamedType( s.kind ) || s.kind == SymKind::Interface ) && slotTypeKeyOf( s.lang ) == VrSlotTypeKey::PackageDir )
             {
                 inFile[ s.fileId ].push_back( std::uint32_t( all.size() ) );
                 all.push_back( StructDecl{ id, kNoNode } );
@@ -172,7 +173,11 @@ private:
         }
         for( const StructDecl& d : all )
         {
-            m_structs[ m_ing.symbols[ d.id ].name ].push_back( d );
+            const Symbol& s = m_ing.symbols[ d.id ];
+            if( s.kind == SymKind::Struct || d.holder != kNoNode )
+            {
+                m_structs[ s.name ].push_back( d );
+            }
         }
     }
     void markHeld( NodeId fn, const std::vector<std::uint32_t>& rows, std::vector<StructDecl>& all ) const

@@ -59,6 +59,14 @@ func (j *Job) wait() int { return <-j.done }
 
 func sendOuter(j *Job) { j.done <- 1 }
 
+func sendNamed() {
+	type Job other
+	var j Job
+	j.done <- 1
+}
+
+type other struct{ done chan int }
+
 func sendLocal() {
 	type Job struct{ done chan int }
 	j := &Job{done: make(chan int, 1)}
@@ -165,7 +173,7 @@ check( "(N3) a channel handed over as an argument: LocalSend stays a proven call
        attr( root( t5, "impact" ), "reaches" ) == "1" and 'via="channel"' not in body( t5 ), root( t5, "impact" )[:300] )
 check( "(N4) Shadow sends on the inner h, an Other", "Shadow" not in senders( run( F, "--impact=SelectReceive" ) ), "" )
 t6 = run( tmp + "/local", "--impact=wait" )
-check( "(N5) a type declared inside the function is not the package's: sendOuter alone", senders( t6 ) == [ "sendOuter" ], repr( senders( t6 ) ) )
+check( "(N5) a type declared inside the function, a struct or not, is not the package's: sendOuter alone", senders( t6 ) == [ "sendOuter" ], repr( senders( t6 ) ) )
 check( "(N6) rig.go's Real is its own, not the test file's", senders( run( tmp + "/tests", "--impact=recv" ) ) == [ "push" ], repr( senders( run( tmp + "/tests", "--impact=recv" ) ) ) )
 check( "(N6) ... and the test file's Real is the test file's", senders( run( tmp + "/tests", "--impact=recvInTest" ) ) == [ "pushInTest" ], repr( senders( run( tmp + "/tests", "--impact=recvInTest" ) ) ) )
 
@@ -173,11 +181,12 @@ check( "(N6) ... and the test file's Real is the test file's", senders( run( tmp
 r7 = root( run( tmp + "/w16", "--impact=drain" ), "impact" )
 check( "(W1) 16 senders compose: reaches_hedged=32 (16 senders and their 16 proven callers)", attr( r7, "reaches_hedged" ) == "32", r7[:300] )
 t8 = run( tmp + "/w17", "--impact=drain" ); r8 = root( t8, "impact" )
-check( "(W1) 17 senders are counted and compose nothing: reaches_hedged=17, 16 rows shown of 17",
+check( "(W1) 17 senders are counted, their proven callers are not: reaches_hedged=17, 16 rows shown of 17",
        attr( r8, "reaches_hedged" ) == "17" and attr( ring( t8 ), "total" ) == "17" and attr( ring( t8 ), "shown" ) == "16", ( r8 + ring( t8 ) )[:400] )
+p17 = run( tmp + "/w17", "--path=c1,drain" )
 check( "(W1) a path composes through one of 16 senders and through none of 17",
-       'via="channel"' in bridge( run( tmp + "/w16", "--path=c1,drain" ) ) and 'via="channel"' not in bridge( run( tmp + "/w17", "--path=c1,drain" ) ),
-       bridge( run( tmp + "/w17", "--path=c1,drain" ) )[:300] )
+       'via="channel"' in bridge( run( tmp + "/w16", "--path=c1,drain" ) ) and root( p17, "path" ) != "" and 'via="channel"' not in bridge( p17 ),
+       ( root( p17, "path" ) or "no answer" )[:200] + bridge( p17 )[:300] )
 
 to = [ last( attr( r, "called_by" ) ) for r in re.findall( r'<rh [^>]*/>', ring( run( F, "--impact=take" ) ) ) ]
 check( "(O1) --impact=take lists its own two senders before serve's single one", to == [ "put", "putAll", "halt" ], repr( to ) )
