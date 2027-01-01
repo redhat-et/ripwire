@@ -1394,6 +1394,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // count-floor + CALLSITE-LINE on safe-delete (src/verbs_navigate.h runSafeDelete): root markers beside the counts they qualify.
     { "callers_floor", "callers_floor=1: callers= and impact_reaches= may be short (a declined, unbound or value use, or a kind read not called); not proof of more", false, {}, MapHeaderRead::No, {}, "safe-delete" },
     { "uses_floor", "uses_floor=1: this kind's reads and type mentions are not indexed in this run; uses= does not count them", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    // PR #1223 review: the macro ceiling's cut of uses=, as --uses carries it on count=
+    { "via_macro_capped", "via_macro_capped=N: N more sites reach sym= via a macro, not in uses= (one per file per macro, at most 16 files)", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    { "via_macro_next", "via_macro_next=: lists the macro with most of them whole", false, {}, MapHeaderRead::No, {}, "safe-delete" },
     { "risk", "risk=unmodelled: nothing found, but the counts cannot see this kind's uses; next= lists them", false, "safe-delete", MapHeaderRead::No, "unmodelled", "safe-delete" },
     // TIER-FOLLOWUP: the value whose meaning a reader cannot guess from untested-radius beside it
     { "risk", "risk=tests-only: every symbol in the transitive radius is a test definition (radius_tests=); no production caller was found in the resolved graph", false, "safe-delete", MapHeaderRead::No, "tests-only", "safe-delete" },

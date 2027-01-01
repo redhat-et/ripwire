@@ -1705,6 +1705,7 @@ struct SafeDeleteLegendFlags
     bool        slotCands       = false; // IX1-V2: a <vr> row carries cands=
     bool        callersFloor  = false;   // callers_floor= on the root (countfloor.h): callers= may be short for THIS definition
     bool        usesFloor     = false;   // uses_floor= on the root: this kind's reads/type mentions are not indexed in this run
+    bool        viaMacroCapped = false;  // via_macro_capped= on the root: the per-macro ceiling withheld sites from uses= (as from --uses' count=)
     bool        hasSitesAt    = false;   // a <c sites_at=> row is on this page (CALLSITE-AT)
     bool        sitesCut      = false;   // a <c sites_total=> row is on this page: its sites_at= list was cut at kCallSitesPerRowCap
     bool        valueRefDepthCut = false;   // the depth disclosure is on the root: the value walk stopped at its depth cap
@@ -1738,6 +1739,11 @@ inline std::string safeDeleteFloorLegend( const SafeDeleteLegendFlags& flags, st
     {
         clause += "uses_floor=\"1\": uses= could not see this kind's reads, writes or type mentions in this run (only calls, values, "
                           "imports and extends sites are indexed for it), so a zero there is not a count of its uses. ";
+    }
+    if( flags.viaMacroCapped )
+    {
+        clause += "via_macro_capped=N: N more sites through a function-like macro are not in uses= (per macro one per file, at most 16 "
+                          "files); via_macro_next= lists the macro with most whole. ";
     }
     if( flags.callersFloor && risk == "none-found" )
     {
@@ -2162,7 +2168,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                           SafeDeleteLegendFlags{ .singleRoot = sdSingleRoot, .hasUnindexed = rw::graphGaugeClauses( g ),
                                                  .hasModScope = anyModuleScopeRow( ing, std::span<const NodeId>( callerIds ).subspan( sdLw.begin, sdLw.end - sdLw.begin ) ),
                                                  .declinedCalls = sdDeclinedCalls, .gateDeclined = g.gateDeclinedCalls > 0, .stdDeclined = g.stdMemberDeclinedCalls > 0,
-                                                 .valueRefs = sdValueRefs.rows.size(), .patternDispatch = !sdPatterns.empty() || !sdWide.empty(), .patternWideRows = sdWideRows, .slotJoin = sdValueRefs.slotCallers, .slotCands = sdValueRefs.slotCands, .callersFloor = sdFloor.isFloor, .usesFloor = usesFloor,
+                                                 .valueRefs = sdValueRefs.rows.size(), .patternDispatch = !sdPatterns.empty() || !sdWide.empty(), .patternWideRows = sdWideRows, .slotJoin = sdValueRefs.slotCallers, .slotCands = sdValueRefs.slotCands, .callersFloor = sdFloor.isFloor, .usesFloor = usesFloor, .viaMacroCapped = sdMacroCut.withheld > 0,
                                                  .hasSitesAt = sdSites.any, .sitesCut = sdSites.anyCut, .valueRefDepthCut = sdValueRefs.depthCut.files > 0,
                                                  .defTable = sdAttr.groups.multi(), .defTableCut = sdListing.cut, .splitArms = sdHasSplit,
                                                  .linkRows = sdHasLink, .anchorRows = sdHasMiss,
@@ -2185,7 +2191,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // count-floor: each marker straight after the count it qualifies (absent when the index holds no evidence of a miss),
     // and the follow-up last, after root= — the place every other verb's next= rides.
     const char* const sdCallersFloorAttr = sdFloor.isFloor ? " callers_floor=\"1\"" : "";
-    const char* const sdUsesFloorAttr    = usesFloor ? " uses_floor=\"1\"" : "";
+    // PR #1223 review: after uses=, the macro ceiling's cut as --uses carries it (absent when nothing was withheld)
+    const std::string sdUsesFloorAttr    = ( usesFloor ? " uses_floor=\"1\"" : "" ) + rw::viaMacroCappedAttrXml( ing, sdMacroCut, "--uses=" );
     // CALLSITE-AT: a row whose sites_at= list was cut needs the call that lists the rest; when no floor already named one,
     // next= is the uses verb on the same selector (the floor's own next= is that call or the literal scan, both of which list it).
     // METAL-NAMEBOUND: beside an unread name check's unmodelled, the literal grep for the name (no caller, so no cut row either).
@@ -2196,7 +2203,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                 "impact_reaches=\"{}\" uses=\"{}\"{} tested_self=\"{}\" radius_tested=\"{}\" radius_untested=\"{}\"{} "
                 "dead_code_candidate=\"{}\" risk=\"{}\"{}{}{}{}{}{}{}{}>",
                 ex( cfg.safeDeleteSym ).c_str(), symTag( lead.kind ), ex( sdPathRel( lead.fileId ) ).c_str(), lead.line,
-                defs.size(), callerIds.size(), sdCallersFloorAttr, ambiguousCallers, reach.size(), sdUseCount, sdUsesFloorAttr,
+                defs.size(), callerIds.size(), sdCallersFloorAttr, ambiguousCallers, reach.size(), sdUseCount, sdUsesFloorAttr.c_str(),
                 testedSelf ? 1 : 0, radiusTested, radius.untested,
                 rw::radiusTestTierFields( radius.tests, cfg.ignoreTests, /*json=*/false ),   // IMPACT-TEST-TIER: absent when inert
                 deadCodeCandidate ? 1 : 0, risk,
