@@ -72,7 +72,7 @@ struct RecvShape
     bool        viaArrow = false;
     bool        member = false;   // FE-A: Go/JS/TS/Rust — the callee is a member access's field (model.h Reference::memberCall);
                                   //   FE-B adds Java, Kotlin, C# and Swift, whose member calls recorded no shape at all
-    std::string root;             // FE-A: that access's receiver-chain root identifier, "" when not an identifier
+    std::string root;             // FE-A: that access's receiver-chain root identifier, "" when not an identifier; PHP: phpStaticReceiver
     std::string path;             // FE-B: the member names between root and the callee, '.'-joined (model.h Reference::memberPath)
     std::string ctor;             // FE-B: the class a constructed receiver names (model.h Reference::memberCtor)
 };
@@ -1869,6 +1869,20 @@ inline RecvKind classifyJsTsLiteralRecv( TSNode node, std::string_view src, int 
     return jsLitChainResult( inner, pattern::nodeText( prop, src ) );
 }
 
+// PHP `Real::build()` (#552): the class as written, in `root` alone. `member` stays false, so every rule that asks for a member call
+// still reads the site as it did; only a renamed import's alias (graph.h renamedReceiverPin) looks the name up. A path
+// (`\Lib\Real::build()`), `self` / `static` / `parent`, a variable or an expression is no alias and names nothing here.
+inline RecvShape phpStaticReceiver( TSNode call, std::string_view src )
+{
+    RecvShape    shape;
+    const TSNode scope = fieldChild( call, NodeField::Scope );
+    if( !ts_node_is_null( scope ) && kindIs( ts_node_type( scope ), "name" ) )
+    {
+        shape.root.assign( pattern::nodeText( scope, src ) );
+    }
+    return shape;
+}
+
 // The node a call's @name hangs under once the C++ template-argument wrappers are stepped over. For
 // `x.m()` that is the name's own parent. `x.m<T>()` puts ONE wrapper between them — field_expression
 // field: (template_method name: m arguments: …) — and the disambiguated `x.template m<T>()` a second —
@@ -1962,6 +1976,10 @@ inline RecvShape receiverOf( TSNode nameNode, Lang lang, std::string_view src )
     if( ts_node_is_null( parent ) )
     {
         return {};
+    }
+    if( kindIs( ts_node_type( parent ), "scoped_call_expression" ) )
+    {
+        return phpStaticReceiver( parent, src );
     }
     if( const TSNode obj = memberOnlyReceiver( parent, lang ); !ts_node_is_null( obj ) )
     {

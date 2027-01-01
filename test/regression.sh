@@ -1023,6 +1023,7 @@ for _g in \
     pathroutecheck \
     patterncheck \
     perfharnesscheck \
+    phpaliascallcheck \
     phpcheck \
     pincensuscheck \
     planlanescheck \

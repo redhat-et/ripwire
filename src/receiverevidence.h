@@ -516,19 +516,21 @@ struct CallResultTypes
         }
         return up;
     }
-    // does a Namespace record of `c`'s file hold `c`
-    bool inNamespace( NodeId c ) const
+    // the innermost Namespace record of file `f` whose body holds byte `at`; null when none does
+    const Binding* namespaceAt( std::uint32_t f, std::uint32_t at ) const
     {
-        const Symbol& cs = ing.symbols[ c ];
-        for( const Binding* ns : namespacesOf( cs.fileId ) )
+        const Binding* best = nullptr;
+        for( const Binding* ns : namespacesOf( f ) )
         {
-            if( ns->spanStart <= cs.sigStartByte && cs.sigStartByte < ns->spanEnd )
+            if( ns->spanStart <= at && at < ns->spanEnd && ( best == nullptr || ns->spanStart > best->spanStart ) )
             {
-                return true;
+                best = ns;
             }
         }
-        return false;
+        return best;
     }
+    // does a Namespace record of `c`'s file hold `c`
+    bool inNamespace( NodeId c ) const { return namespaceAt( ing.symbols[ c ].fileId, ing.symbols[ c ].sigStartByte ) != nullptr; }
     // does C-family symbol `c`'s scope (Symbol::scope, the innermost segment) name a class rather than a namespace? C++ keeps
     // no Namespace record (callResultFamilyOf is None for it), so the scope is read against the tree's classes: a template
     // specialization's scope (`formatter<Status, char>`) or the name of an in-tree C-family class-like is a class; any other

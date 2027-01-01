@@ -465,6 +465,39 @@ inline bool webReexportBindOf( TSNode namesNode, TSNode aliasNode, std::string_v
     return true;
 }
 
+// PHP (#552): `use Lib\Real as R;`, one clause of `use A\B as C, D\E as F;`, or a group's `use Lib\{Real as Q};`, whose prefix is the
+// statement's own namespace name. The record binds var = the alias to typeName = the class's last segment, importedName = its full
+// name without the one leading `\` PHP allows. `use function` / `use const` import no class: the keyword is the `type:` field of the
+// statement, or of the clause in a mixed group, and either one refuses the clause.
+inline bool phpUseAliasBindOf( TSNode namesNode, TSNode aliasNode, std::string_view src, CapturedImportBind& out )
+{
+    const TSNode clause = parentOf( namesNode );
+    const TSNode holder = parentOf( clause );
+    const bool   group  = !ts_node_is_null( holder ) && kindIs( ts_node_type( holder ), "namespace_use_group" );
+    out.directive       = group ? parentOf( holder ) : holder;
+    if( ts_node_is_null( out.directive ) || !kindIs( ts_node_type( out.directive ), "namespace_use_declaration" )
+        || !ts_node_is_null( fieldChild( clause, NodeField::Type ) ) || !ts_node_is_null( fieldChild( out.directive, NodeField::Type ) ) )
+    {
+        return false;
+    }
+    std::string path;
+    for( std::uint32_t i = 0; group && path.empty() && i < ts_node_named_child_count( out.directive ); ++i )
+    {
+        if( const TSNode child = ts_node_named_child( out.directive, i ); kindIs( ts_node_type( child ), "namespace_name" ) )
+        {
+            path.append( nodeTextOf( child, src ) ).append( 1, '\\' );
+        }
+    }
+    path.append( nodeTextOf( namesNode, src ) );
+    path.erase( 0, path.starts_with( '\\' ) ? 1 : 0 );
+    const std::size_t mark = path.rfind( '\\' );
+    out.bound        = nodeTextOf( aliasNode, src );
+    out.target       = mark == std::string::npos ? path : path.substr( mark + 1 );   // a class of the global namespace is its own last segment
+    out.importedName = std::move( path );
+    out.kind         = LocalBindKind::TypeImport;
+    return true;
+}
+
 // the shared emitter: the dialect arm reads the clause, then reach and depth apply to bindings as to Includes (a cut or
 // ERROR-wrapped import must not narrow a call), and the record is sited at the STATEMENT byte with empty spans.
 void emitCapturedImportBind( TSNode namesNode, TSNode aliasNode, std::uint32_t fileId, Lang lang, std::string_view src, std::vector<RawBind>& binds )
@@ -475,6 +508,7 @@ void emitCapturedImportBind( TSNode namesNode, TSNode aliasNode, std::uint32_t f
     {
         case DepDialect::Python: read = pythonImportBindOf( namesNode, aliasNode, src, c ); break;
         case DepDialect::Web:    read = webReexportBindOf( namesNode, aliasNode, src, c ); break;   // re-exports only (lane alias-import)
+        case DepDialect::Php:    read = phpUseAliasBindOf( namesNode, aliasNode, src, c ); break;   // aliased class imports only (#552)
         default:                 break;   // no arm: this dialect's query writes no @import.names (slice 2b adds one per PR)
     }
     if( !read )

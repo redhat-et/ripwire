@@ -1536,6 +1536,8 @@ struct Reference : RefColdFields
     //   is the field of a member access, and memberRoot is the receiver chain's ROOT identifier as written (`crypto` for
     //   `crypto.subtle.verify()`, `this`, a package alias), "" when the root is not an identifier (a call, a literal,
     //   `new X()`). Read only by graph.h's FalseEdgeRules. false/"" for every other language and every non-call ref.
+    //   PHP (#552) writes memberRoot alone, on a static call whose class is one plain name (`Real` for `Real::build()`): memberCall
+    //   stays false, so the site still reads as bare to every rule above, and graph.h renamedReceiverPin looks an alias up in it.
     rw::InternedText memberRoot;   // MEM-R1a: a 4 B pool id like the three above (a name, an alias, a scope path: never a position)
     // FE-B (test/receiverevidencecheck.sh): the rest of a member call's receiver chain, for the receiver-evidence rule
     //   (graph.h ReceiverEvidence). memberPath is the member names BETWEEN memberRoot and the callee, '.'-joined —

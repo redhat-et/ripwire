@@ -338,6 +338,35 @@ inline void captureGoImportFacts( TSNode root, Lang lang, std::uint32_t fileId, 
     }
 }
 
+// PHP (#552): one Namespace record per `namespace`, over the code it covers (model.h LocalBindKind::Namespace), so a class reads as
+// Lib's `Real` and not as any `Real`. `namespace Lib { .. }` covers its braces; the statement `namespace Lib;` runs to the next
+// `namespace`, or to the end of the file. PHP allows `namespace` at the top level only, so the root's own children are all of them.
+// The nameless `namespace { .. }` is the global namespace: no record.
+inline void capturePhpNamespaces( TSNode root, Lang lang, std::uint32_t fileId, std::string_view src, std::vector<RawBind>& binds )
+{
+    if( lang != Lang::Php ) { return; }
+    ChildCursor cursor( root );
+    std::vector<TSNode> statements;
+    collectChildren( root, cursor.cur, statements );
+    std::erase_if( statements, []( TSNode n ) { return !jsNodeIs( n, "namespace_definition" ); } );
+    for( std::size_t i = 0; i < statements.size(); ++i )
+    {
+        const TSNode nameNode = fieldChild( statements[ i ], NodeField::Name );
+        if( ts_node_is_null( nameNode ) ) { continue; }
+        const TSNode        body = fieldChild( statements[ i ], NodeField::Body );
+        const std::uint32_t next = i + 1 < statements.size() ? ts_node_start_byte( statements[ i + 1 ] ) : static_cast<std::uint32_t>( src.size() );
+        RawBind bind;
+        bind.fileId    = fileId;
+        bind.lang      = lang;
+        bind.startByte = ts_node_start_byte( statements[ i ] );
+        bind.kind      = LocalBindKind::Namespace;
+        bind.var       = pattern::nodeText( nameNode, src );
+        bind.spanStart = ts_node_is_null( body ) ? ts_node_end_byte( statements[ i ] ) : ts_node_start_byte( body );
+        bind.spanEnd   = ts_node_is_null( body ) ? next : ts_node_end_byte( body );
+        binds.push_back( bind );
+    }
+}
+
 // JS-CAPTURE-COLD: the node kinds the per-file JS/TS walks below test, as a small integer per grammar SYMBOL instead of a
 // ts_node_type → strcmp per test. A symbol has exactly one name, so it maps to at most one JsK; the table is built from
 // ts_language_symbol_name over every symbol id, so `jsKind( n ) == K` is `strcmp( ts_node_type( n ), name( K ) ) == 0` by
