@@ -30,6 +30,8 @@
 #        --qsubject=report the --qsubject=report answer byte for byte. A spelled flag rides its answer's next= (S1, I6) and the
 #        tiny shape's est_tokens= prices it, so a spelled-vs-unspelled comparison takes both out
 #   (G)  LEGEND + XML: every routed where-defined / find-literal answer defines its kind= value in its own legend and parses as XML
+#   (C)  NO complete= ON AN S2 ROUTE: a routed where-defined / find-literal <route> carries no complete= (a call-edge statement; the
+#        root of such an answer may say stop="complete: …"). The call-graph kinds keep complete="not-proven" (forverbroutecheck (1))
 #   (D)  deterministic: two default runs are byte-identical
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -105,7 +107,7 @@ LEGEND = {"where-defined": "route kind=where-defined:", "find-literal": "route k
 fails = []
 # every --for run exits 0: a refusal would leave an empty answer that an N arm (routes as before) could not tell apart
 if os.path.exists(os.path.join(work, "rc.bad")): fails += ["exit status: " + l for l in open(os.path.join(work, "rc.bad")).read().split("\n") if l]
-seen = dict(W=0, L=0, X=0, R=0, E=0, N=0, Odiff=0, B=0, F=0, G=0, D=0)
+seen = dict(W=0, L=0, X=0, R=0, E=0, N=0, Odiff=0, B=0, F=0, G=0, C=0, D=0)
 cases = [l.rstrip("\n").split("\t") for l in open(os.path.join(work, "cases.tsv"))]
 for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
     # S1 (I6): a SPELLED --qsubject rides every next= of its answer; the comparisons below take that carried flag out
@@ -123,6 +125,9 @@ for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
     if arm == "R" and not re.search(r'<reexports(?: set="[a-z]+")?><def n="createStore" p="web/store.ts"', on): fails.append(f"R {q[:50]}: the ON answer's <reexports> does not start at createStore's definition")
     if norm(on) != norm(rep, "report"): seen["Odiff"] += 1
     if attr(ro, "kind") in LEGEND:
+        # (C) complete= is a call-edge statement: a where-defined / find-literal route carries none (its root may say stop="complete: …")
+        seen["C"] += 1
+        if attr(ro, "complete") is not None: fails.append(f"C {q[:50]}: the {attr(ro, 'kind')} route carries complete={attr(ro, 'complete')!r}")
         seen["G"] += 1
         if LEGEND[attr(ro, "kind")] not in on: fails.append(f"G {q[:50]}: kind= {attr(ro, 'kind')} not defined in the answer's legend")
         try: xml.dom.minidom.parseString(on)
@@ -145,7 +150,7 @@ print(f"  (O) switch: ON = default, OFF arm = --qsubject=report (and RIPWIRE_QSU
 print(f"  (B) {'SKIP (BASE_BIN unset)' if not base else str(seen['B']) + ' --qsubject=off answers vs BASE_BIN'}")
 print("  counts: " + " ".join(f"{k}={v}" for k, v in seen.items()))
 if seen["Odiff"] < 5: fails.append(f"premise: ON and report differ on {seen['Odiff']} questions (< 5)")
-for k in ("W", "L", "X", "R", "E", "N", "F", "G", "D"):
+for k in ("W", "L", "X", "R", "E", "N", "F", "G", "C", "D"):
     if seen[k] == 0: fails.append(f"premise: arm {k} saw 0 cases")
 for f in fails: print("FAIL " + f)
 print("subjectroutecheck: " + ("FAIL" if fails else "PASS") + f" ({len(cases)} questions, {len(fails)} failures)")

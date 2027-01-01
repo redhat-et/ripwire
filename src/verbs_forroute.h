@@ -16,8 +16,8 @@
 // ONE element added as the root's FIRST child, ahead of V1's <def> rows:
 //   <route from="for" kind= verb= task= complete="not-proven" [warn="1" why=] [page1="1"] next="--for='…' --no-verb-route"/>
 // and, when F1 found evidence the verb may be partial (warn="1"), the FIRST PAGE of the --for answer as the root's LAST child
-// (<ctx …>, its own legend inside, its own next= the second page). complete= is "not-proven" on every routed answer: nothing in
-// a verb's bytes can prove completeness, and an absent warn= means no evidence was found, not that there is none.
+// (<ctx …>, its own legend inside, its own next= the second page). complete= is "not-proven" on every call-graph route (the S2 where-defined /
+// find-literal kinds carry none; routeElementXml): nothing in a verb's bytes can prove completeness, and an absent warn= means no evidence was found, not that there is none.
 //
 // WHY THIS SHAPE (results/P1_VERBROUTE_1118 Addendum, results/W1_PARTIALWARN_1118). A replace-route lost a gold group on 11 of
 // 21 routed cells; route + fallback lost none, and the verb alone was enough on the cells F1 does not warn on (6 of 6 losses
@@ -257,9 +257,11 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
     x += rw::escapeXml( rw::nextFlag( rw::forroute::verbFlag( kind ), spelling ), esc );
     x += "\" task=\"";
     x += rw::escapeXml( rw::taskinput::echoSpelling( cfg.forTask ), esc );
-    x += "\" complete=\"not-proven\"";
-    // S2: a definitions page or a literal scan reads no call-edge evidence and claims none: neither warn= nor why=
+    // S2: a definitions page or a literal scan reads no call-edge evidence and claims none: neither warn= nor why=, and no
+    // complete= either — complete="not-proven" is a call-edge statement (a verb's bytes cannot prove a caller list whole), and
+    // beside a where-defined / find-literal root that may itself say stop="complete: …" (lookupstop.h) it read as a contradiction.
     const bool callGraph = rw::forroute::isCallGraphKind( kind );
+    x += callGraph ? "\" complete=\"not-proven\"" : "\"";
     if( callGraph && !w )   // F1 could not run: P1's hybrid — who-calls is served alone, the other kinds warn by kind
     {
         x += kind == rw::forroute::RouteKind::WhoCalls ? " why=\"unchecked\"" : " warn=\"1\" why=\"kind\"";

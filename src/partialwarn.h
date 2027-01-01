@@ -13,8 +13,8 @@
 //   impact:  warn iff an encloser of a whole-word non-test grep hit is floored, OR text-gap >= 1
 //                                                                         why=value-hop:N:NAME, text-gap:N:FILE
 //   text-gap = corpus files with a whole-word LAST hit, minus every p= file of the answer and of --defs' non-test rows.
-// An ABSENT warning means no evidence of a miss was found, never that the answer is complete (W1 READOUT; every routed answer
-// says complete="not-proven").
+// An ABSENT warning means no evidence of a miss was found, never that the answer is complete (W1 READOUT; every call-graph
+// route says complete="not-proven" — the where-defined / find-literal routes carry no complete=, verbs_forroute.h).
 //
 // TRANSCRIPTION NOTES (each a reading of non-ASCII text or of an order; none changes the warn bit on W1's 21 cells):
 //   * rg -w's Unicode word boundary is read as: a non-ASCII byte is a word character (W1 post-filters with [A-Za-z0-9_$]).
