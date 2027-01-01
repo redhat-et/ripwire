@@ -1662,18 +1662,6 @@ inline constexpr bool apiGatingSetIsTheNamedOne() noexcept
 }
 static_assert( apiGatingSetIsTheNamedOne(), "kQdApiReportOnlyLegend and --help name the languages whose api-surface rows gate" );
 
-// The macro FAMILIES, and why a member of one cannot be judged dead — printed only when the run actually
-// excluded something, because on a repo with no such macro the roster explains an empty set.
-inline constexpr const char* kQdRegisterMacroLegend =
-    "The registered families are doctest/Catch2 TEST_CASE, GoogleTest TEST/TEST_F/TEST_P, Google Benchmark "
-    "BENCHMARK, plus any name a .ripwire_config register_macros= line adds; each registers itself through a "
-    "static initializer the call graph cannot see, so zero in-edges on one is not evidence of anything. ";
-
-// issue #499 — present-only: printed only when register-macro-excluded= is non-zero AND the tree holds a Rust test-harness
-// function (DeltaBasis::rustTestExcluded), so a tree with no Rust test pays no byte for it.
-inline constexpr const char* kQdRustTestLegend =
-    "Rust #[test] and #[tokio::test] functions count too: the test harness calls them, and no call in the tree names them. ";
-
 // F-13 (audit 2026-09-02) — printed only when .ripwire_config itself has something wrong with it, which
 // used to be a silent no-op: a typo'd key was skipped with no trace, and a register_macros= name that
 // matched nothing in the corpus looked exactly like one that was quietly doing its job. config-warnings=
@@ -2312,11 +2300,11 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.anyRegisterMacro )
     {
-        std::fputs( kQdRegisterMacroLegend, out );
+        std::fputs( rw::quality::deadcode_kind::kRegisterMacroLegend, out );
     }
     if( p.anyRustTestExcluded )
     {
-        std::fputs( kQdRustTestLegend, out );
+        std::fputs( rw::quality::deadcode_kind::kRustTestLegend, out );
     }
     if( p.anyRegisterMacroWarning )
     {
@@ -2324,15 +2312,11 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.anyDeclinedCallExcluded )
     {
-        std::fputs( "declined-call-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a call "
-                    "the resolver declined to bind (the map's declined=) could have meant them. Never gates; absent at zero. ", out );
+        std::fputs( rw::quality::deadcode_kind::kDeclinedCallLegend, out );
     }
     if( p.anyValueRefExcluded )
     {
-        rw::emitRaw( out, "value-ref-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a table, "
-                             "field, argument or registering decorator holds them as a VALUE (matched by name; it is not a proven call; the callers "
-                             "verb lists the sites; @classmethod-style wrappers do not count), "
-                             "the dead-code verb's own rule. Never gates; absent at zero. " );
+        rw::emitRaw( out, rw::quality::deadcode_kind::kValueRefLegend );
     }
 
     // (3) the two identity re-filings, each keyed to the attribute family it defines. The second is
@@ -3399,7 +3383,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     using namespace rw;
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
-    const bool          deadRan = quality::kindSelected( c.refs.kinds, "dead-code" );   // dead-code's side counts exist only when it ran
+    const bool          deadRan = quality::kindSelected( c.refs.kinds, quality::deadcode_kind::kName );   // dead-code's side counts exist only when it ran
     const auto          fromPair = []( std::pair<std::string, std::string> p ) { return QdRootField{ std::move( p.first ), std::move( p.second ) }; };
     std::vector<char>   esc;
     QdRootFields        f;
@@ -3550,7 +3534,7 @@ QdRowModel qdRowModel( const rw::quality::Regression& r, bool gatingAllowed, std
     using namespace rw;
     QdRowModel m;
     m.shape     = r.kind == "duplication" ? QdRowModel::RowShape::Members
-                : ( r.kind == "dead-code" || ( r.kind == "api-surface" && r.was == r.now ) ) ? QdRowModel::RowShape::SymOnly
+                : ( r.kind == rw::quality::deadcode_kind::kName || ( r.kind == "api-surface" && r.was == r.now ) ) ? QdRowModel::RowShape::SymOnly
                                                                                                : QdRowModel::RowShape::WasNow;
     m.sym       = quality::displaySym( r.sym, deltaRoot );
     m.gating    = gatingAllowed && quality::rowGates( r );
