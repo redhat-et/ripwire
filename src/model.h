@@ -860,11 +860,15 @@ inline constexpr char kValueRefSlotBodyRel = '{';
 // `Cls`), the SITE (the named namespaces and classes enclosing the pointer, plus the scope an out-of-line definition's declarator
 // writes) and the `using namespace` DIRECTIVES in the file (',' joined), the three joined by kVrMemberScopeSep.
 inline constexpr char kVrMemberScopeSep = '\x1f';
+// CR-1224: a fourth field kVrUnaddressed marks a chain written WITHOUT `&` (`Cls::f`: a static member or a namespace function, never
+// a member pointer), so the join adds no derived class's same-named function (valuerefindex.h memberOf).
+inline constexpr char kVrUnaddressed = 'v';
 struct VrMemberScope
 {
     std::string_view qualifier;
     std::string_view site;
     std::string_view directives;
+    bool             unaddressed = false;
 };
 // CU-1 (fix round 1): the memberVia of a C++ Value row read off a lone TYPE-form template argument (`launch<kernFn>( … )`, no
 // memberRoot). The grammar cannot tell that name from a type, so the join binds no function when the tree declares a type of that
@@ -880,9 +884,11 @@ inline VrMemberScope vrMemberScopeOf( std::string_view via ) noexcept
         return out;
     }
     const std::size_t b = via.find( kVrMemberScopeSep, a + 1 );
+    const std::size_t c = b == std::string_view::npos ? std::string_view::npos : via.find( kVrMemberScopeSep, b + 1 );
     out.qualifier       = via.substr( 0, a );
     out.site            = via.substr( a + 1, b == std::string_view::npos ? std::string_view::npos : b - a - 1 );
-    out.directives      = b == std::string_view::npos ? std::string_view() : via.substr( b + 1 );
+    out.directives      = b == std::string_view::npos ? std::string_view() : via.substr( b + 1, c == std::string_view::npos ? std::string_view::npos : c - b - 1 );
+    out.unaddressed     = c != std::string_view::npos && via.substr( c + 1 ) == std::string_view( &kVrUnaddressed, 1 );
     return out;
 }
 

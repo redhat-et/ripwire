@@ -2435,7 +2435,7 @@ private:
         {
             return;
         }
-        landValue( i, j, text( w.name ), s, false, w.segs.back(), memberScopeOf( w.segs, w.anchored ) );
+        landValue( i, j, text( w.name ), s, false, w.segs.back(), memberScopeOf( w.segs, w.anchored, !addressOfAt( i ) ) );
     }
 
     // The written chain `[::]a::b::Cls::m` of qualified_identifier `q`: every scope segment (the class last) and the name node,
@@ -2504,8 +2504,9 @@ private:
         return !w.segs.empty();
     }
 
-    // model.h VrMemberScope of a `&[::]a::Cls::m` written in segs (the class last): the qualifier, the enclosing scope, the directives.
-    std::string memberScopeOf( const std::vector<std::string_view>& segs, bool anchored ) const
+    // model.h VrMemberScope of a `&[::]a::Cls::m` written in segs (the class last): the qualifier, the enclosing scope, the directives,
+    // and (CR-1224) the kVrUnaddressed mark of a chain written without `&`.
+    std::string memberScopeOf( const std::vector<std::string_view>& segs, bool anchored, bool unaddressed ) const
     {
         std::string qualifier = anchored ? "::" : "";
         for( std::size_t k = 0; k + 1 < segs.size(); ++k )
@@ -2517,7 +2518,13 @@ private:
         {
             qualifier = std::string( m_usings.qualifierOf( segs.back() ) );   // `using ns::Cls;` then a bare `&Cls::m`
         }
-        return qualifier + kVrMemberScopeSep + vrEnclosingScopePath( m_anc, m_anc.size() - 1, m_src ) + kVrMemberScopeSep + m_usings.directivesJoined();
+        std::string via = qualifier + kVrMemberScopeSep + vrEnclosingScopePath( m_anc, m_anc.size() - 1, m_src ) + kVrMemberScopeSep + m_usings.directivesJoined();
+        if( unaddressed )
+        {
+            via += kVrMemberScopeSep;
+            via += kVrUnaddressed;
+        }
+        return via;
     }
 
     // IX1-V2: a PARAMETER (`impl`, position k of the function `fnName` declared at scope d) stored into a field slot
