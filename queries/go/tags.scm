@@ -21,7 +21,7 @@
 
 ;; honesty-small-068: a named type's KIND comes from its `type:` field — the form the grammar parsed — never a blanket
 ;; "struct". `type TestName string`, `type L[T any] []T`, `type W Other` are defined types (t="type"); `type F func(...)`
-;; is a func type (t="functype"); struct_type / interface_type keep the two type_declaration patterns below (their
+;; is a func type (t="functype"); struct_type / interface_type keep their own patterns below (their
 ;; higher dedup specificity wins over this generic one on the same name byte). `type A = B` parses as `type_alias`, a
 ;; different node, which the generic pattern never matched — so aliases were not indexed at all before; they are t="alias".
 (type_spec
@@ -34,9 +34,19 @@
 (type_alias
   name: (type_identifier) @name) @definition.alias
 
-(type_declaration (type_spec name: (type_identifier) @name type: (interface_type))) @definition.interface
+;; A struct or interface type's role node is its type_spec. With the declaration there, every type of a `type ( … )` group took
+;; the whole group as its span: --at inside the first one named the last, and the lexical rows grew with the square of the
+;; group (test/gogroupextentcheck.sh). A type alone in its declaration keeps the whole `type T struct { … }` through the
+;; second pattern, or the third when one comment follows the keyword, and the wider span wins the dedup (ingest_model.h). `_` is
+;; what keeps those off a group: with "." after it, it is the node right before the next one, so a "(" is seen. A literal "type"
+;; or a (comment) there would not do, because "." after either skips an unnamed "(".
+(type_spec name: (type_identifier) @name type: (interface_type)) @definition.interface
+(type_declaration _ @_head . (type_spec name: (type_identifier) @name type: (interface_type)) (#eq? @_head "type")) @definition.interface
+(type_declaration _ @_head . _ @_note . (type_spec name: (type_identifier) @name type: (interface_type)) (#eq? @_head "type") (#not-eq? @_note "(")) @definition.interface
 
-(type_declaration (type_spec name: (type_identifier) @name type: (struct_type))) @definition.struct
+(type_spec name: (type_identifier) @name type: (struct_type)) @definition.struct
+(type_declaration _ @_head . (type_spec name: (type_identifier) @name type: (struct_type)) (#eq? @_head "type")) @definition.struct
+(type_declaration _ @_head . _ @_note . (type_spec name: (type_identifier) @name type: (struct_type)) (#eq? @_head "type") (#not-eq? @_note "(")) @definition.struct
 
 ;; go-local-var (train 30): a var/const is a SYMBOL only at package scope. Anchored to source_file, so a
 ;; function-local `var x T = f()`, `var ( … )` group or `const k = 3` inside a func body or a func literal is not
@@ -51,7 +61,10 @@
 
 (source_file (var_declaration (var_spec_list (var_spec name: (identifier) @name) @definition.var)))
 
-(source_file (const_declaration (const_spec name: (identifier) @name)) @definition.constant)
+;; A `const ( … )` group likewise: the role node is the const_spec, and a lone const keeps its whole declaration.
+(source_file (const_declaration (const_spec name: (identifier) @name) @definition.constant))
+(source_file (const_declaration _ @_head . (const_spec name: (identifier) @name) (#eq? @_head "const")) @definition.constant)
+(source_file (const_declaration _ @_head . _ @_note . (const_spec name: (identifier) @name) (#eq? @_head "const") (#not-eq? @_note "(")) @definition.constant)
 
 ; ---- references (calls) ----
 

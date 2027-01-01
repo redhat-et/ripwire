@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2027-01-01, go-group-extent: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 498 -> 506
+#   (placeholder above main's 498; 500-504 are held by open PRs; rich 507) with their history comments: a constant, struct or interface in a
+#   Go group spans its own spec. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash f49533e671…da745da185.
 # 2026-12-31, #552 PHP `use .. as`: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror
 #   496 -> 498 (placeholder above main's 496, whose rich tag is 497; rich 499) with their history comments: a PHP file now records its aliased
 #   class imports, its namespaces and the class a static call names. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 5ea4d8caa1…cd405e8f73.
