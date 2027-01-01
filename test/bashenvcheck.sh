@@ -593,4 +593,15 @@ for n in CR_SRC_SHADOW CR_CMDNAME CR_BUILTIN CR_BUILTIN_DOT CR_COMMAND_SOURCE CR
 done
 row CR_LOOKUP '<read p="lookupsrc.sh" l="8" form="plain"/><write p="lookupsrc.sh" l="6"/>'
 
+# ── 20. THE #1163 SIGN-OFF'S WRAPPED `eval` (#1082): `builtin eval` / `command eval` hide an eval ──────────────────────
+# joyful's sign-off (comment 8223759128): `foo(){ Q=1; }; builtin eval 'fo''o'; echo "$Q"` reports Q though Bash sets it
+# first, while the plain spelling stays silent. A wrapped eval runs text the scan never reads, and that text may call any
+# function here, so its site is the #1082 rule's evidence exactly as a `source` site is — recorded beside dynamicCalls,
+# never in it (#1015's spans are keyed on dynamicCalls alone). Red on ff10656bc: both wrapped spellings report, the read
+# being a false positive; the plain control is silent on the tip and after, and CR_LOOKUP keeps a `-v`/`-V` lookup a
+# non-site.
+if has CR_WE_BUILTIN; then no "wrapped eval: CR_WE_BUILTIN should be absent (the eval may run the function before the read): $( gate CR_WE_BUILTIN )"; else ok "wrapped eval: CR_WE_BUILTIN absent"; fi
+if has CR_WE_COMMAND; then no "wrapped eval: CR_WE_COMMAND should be absent (the eval may run the function before the read): $( gate CR_WE_COMMAND )"; else ok "wrapped eval: CR_WE_COMMAND absent"; fi
+if has CR_WE_PLAIN; then no "wrapped eval control: CR_WE_PLAIN should be absent (the plain spelling was already a dynamic call): $( gate CR_WE_PLAIN )"; else ok "wrapped eval control: CR_WE_PLAIN absent"; fi
+
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "SOME CHECKS FAILED"; exit 1; }

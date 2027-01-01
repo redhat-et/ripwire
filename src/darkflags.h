@@ -1348,9 +1348,9 @@ struct ShellCallGraph
     std::string_view         headName;             // the head just seen: the name its `{` defines
     std::vector<Call>        calls;                // command words that look like a function name, in scan order
     std::vector<Call>        dynamicCalls;         // command words the scan cannot name (`"$1"`, `$cmd`, `eval`): any function
-    std::vector<Call>        sources;              // `source FILE` / `. FILE`: a file the scan does not read may call any
-                                                   // function here (#1082). Beside dynamicCalls, never in it: #1015's spans
-                                                   // are certified against dynamicCalls alone
+    std::vector<Call>        sources;              // `source FILE` / `. FILE` / a wrapped `eval`: text the scan does not
+                                                   // read may call any function here (#1082). Beside dynamicCalls, never in
+                                                   // it: #1015's spans are certified against dynamicCalls alone
     std::vector<Call>        computedNames;        // a command-position `$( … )`: the command NAME is computed, so any
                                                    // function may run here (#1082). New-rule-only, like `sources`: entry
                                                    // evidence for the call-aware shadow rule, never dynamicCalls — that
@@ -1695,8 +1695,10 @@ inline void shellNoteWrapper( const ShellWord& w, ShellScan::Frame& f )
 }
 
 // A word offered to an armed `builtin` / `command` wrapper (#1163 review): skip its option words, upper-case the state
-// on a -v / -V (a lookup runs nothing, so it is never a site), and record a wrapped `source` / `.` at the word's OWN
-// position and enclosing function. No call record: both wrappers run the builtin, so no user function shadows it here.
+// on a -v / -V (a lookup runs nothing, so it is never a site), and record a wrapped `source` / `.` / `eval` at the word's
+// OWN position and enclosing function. A wrapped eval runs text the scan never reads, exactly as a sourced file does, so
+// it takes the same #1082 channel (`sources`), never `dynamicCalls`. No call record: both wrappers run the builtin, so
+// no user function shadows it here.
 inline void shellWrapperWord( const ShellWord& w, std::size_t at, std::uint32_t lineNo, ShellScan& st )
 {
     ShellScan::Frame& f = st.frames.back();
@@ -1716,7 +1718,7 @@ inline void shellWrapperWord( const ShellWord& w, std::size_t at, std::uint32_t 
         }
         return;   // an option word: the command word is still to come
     }
-    if( !std::isupper( static_cast<unsigned char>( f.wrapper ) ) && ( w.word == "source" || w.word == "." ) )
+    if( !std::isupper( static_cast<unsigned char>( f.wrapper ) ) && ( w.word == "source" || w.word == "." || w.word == "eval" ) )
     {
         st.callGraph.sources.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
     }
