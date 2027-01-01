@@ -26,6 +26,12 @@
 #           force where a using-directive names its namespace (P16: vLLM's `namespace ar = vllm::mnnvl;` in vllm::beam, used
 #           after `using namespace vllm::beam;`), and not at a global site that no directive reaches (Q6: the real namespace Pq).
 #   S arm   a std-rooted value without `&` records no row even when the tree defines that name in namespace std (S1).
+#   R arms  (CR-1224, the CodeRabbit round on #1224) lookup order: the nearest enclosing namespace's alias wins over a later
+#           file-scope one (R1), a static member named without `&` is that class's function only, never a derived class's
+#           same-named static (R2), an alias of `::g` names the global g even inside a namespace with its own g (R3), a block
+#           alias wrapped in `#if` ends with its block (R4), a class of another namespace sharing the qualifier's name does not
+#           hide the namespace function (R5), and a qualifier binds at the nearest enclosing scope that has that name, never
+#           an outer namespace's function behind it (R6: the nearer member a variable; R7: both functions).
 #
 # Usage:  test/tmplvaluecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/tmplvaluecheck.sh
 set -u
@@ -143,6 +149,41 @@ void regF(void (*)(float*));
 void regT(void (*)());
 void nbUse() { using namespace nb::front; regF(ar::nbKern); }
 void pqUse() { regT(Pq::tock); }'
+mk r1.cpp 'namespace ka7 { void f7() {} }
+namespace kb7 { void f7() {} }
+namespace o7 { namespace k7 = ka7; }
+namespace k7 = kb7;
+void reg7(void (*)());
+namespace o7 { void use7() { reg7(k7::f7); } }'
+mk r2.cpp 'struct SB8 { static void scb8() {} };
+struct SD8 : SB8 { static void scb8() {} };
+void reg8(void (*)());
+void use8() { reg8(SB8::scb8); }'
+mk r3g.cpp 'namespace ga9 { void gf9() {} }'
+mk r3.cpp 'namespace o9 { namespace ga9 { void gf9() {} } }
+namespace al9 = ::ga9;
+void reg9(void (*)());
+namespace o9 { void use9() { reg9(al9::gf9); } }'
+mk r4.cpp 'namespace al4 { void tk4() {} }
+namespace P4 { void tk4() {} }
+void reg4(void (*)());
+void g1() {
+#if 1
+    namespace P4 = al4;
+#endif
+    reg4(P4::tk4);
+}
+void g2() { reg4(P4::tk4); }'
+mk r5.cpp 'namespace api17 { void run17() {} }
+namespace oth17 { struct api17 { int x; }; }
+void reg17(void (*)());
+void use17() { reg17(::api17::run17); reg17(api17::run17); }'
+mk r6g.cpp 'namespace g10 { void f10() {} }
+namespace h10 { void f10b() {} }'
+mk r6.cpp 'namespace o10 { namespace g10 { int f10 = 0; } namespace h10 { void f10b() {} } }
+void sink10(int);
+void reg10(void (*)());
+namespace o10 { void use10() { sink10(g10::f10); reg10(h10::f10b); } }'
 mk t2.cpp 'struct Cfg2 { int g; };
 template <int W> void cppTmplA(float* p) { p[0] = W; }
 void launchAllCpp(Cfg2* c, float* p)
@@ -243,6 +284,19 @@ vrcount  Q5a alpha::tick      "f1's block-local Pn = alpha names alpha::tick onc
 vrcount  Q5b Pn::tick         "f2's Pn::tick is namespace Pn's, the alias ended with f1" 'regV(Pn::tick)' 1
 vrcount  Q6a alpha2::tock    "nc's alias Pq = alpha2 is not in force at a global site" 'regT(Pq::tock)' 0
 vrcount  Q6b Pq::tock        "the global site's Pq::tock is namespace Pq's"     'regT(Pq::tock)' 1
+echo "-- R: C++ lookup order (CR-1224)"
+vrcount  R1a ka7::f7          "o7's alias k7 = ka7 is nearer than the later global k7 = kb7" 'reg7(k7::f7)' 1
+vrcount  R1b kb7::f7          "the global k7 = kb7 is hidden inside o7"          'reg7(k7::f7)' 0
+vrcount  R2a SB8::scb8        "SB8::scb8 without & names SB8's static"           'reg8(SB8::scb8)' 1
+vrcount  R2b SD8::scb8        "SB8::scb8 never names the derived SD8::scb8"      'reg8(SB8::scb8)' 0
+vrcount  R3a r3g.cpp:gf9      "al9 = ::ga9 names the global ga9 inside o9"       'reg9(al9::gf9)' 1
+vrcount  R3b o9::ga9::gf9     "al9 = ::ga9 never names o9::ga9"                 'reg9(al9::gf9)' 0
+vrcount  R4a al4::tk4         "g1's #if-wrapped block alias P4 = al4 names al4::tk4 once" 'reg4(P4::tk4)' 1
+vrcount  R4b P4::tk4          "g2's P4::tk4 is namespace P4's, the alias ended with g1" 'reg4(P4::tk4)' 1
+vrcount  R5  api17::run17     "oth17::api17 (a class) hides neither ::api17::run17 nor api17::run17" 'reg17(api17::run17)' 2
+vrcount  R6  r6g.cpp:f10      "o10::g10::f10 (a variable) is nearer than the global g10::f10()" 'sink10(g10::f10)' 0
+vrcount  R7a o10::h10::f10b   "h10::f10b inside o10 names o10::h10::f10b"        'reg10(h10::f10b)' 1
+vrcount  R7b r6g.cpp:f10b     "the global h10::f10b is hidden inside o10"        'reg10(h10::f10b)' 0
 echo "-- S: a std-rooted value without &"
 vrcount  S1  clampv           "std::clampv without & records nothing"            'regC(std::clampv)' 0
 
