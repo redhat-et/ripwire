@@ -618,10 +618,20 @@ inline constexpr std::string_view kAsciiSpace = " \t\n\r\f\v";   // Python's \s 
     return afterLast( afterLast( afterLast( sym, "::" ), "." ), "#" );
 }
 
+// A type and its member, as rule M's two spans name them; both "" when the question names no such pair.
+struct TypeMember
+{
+    std::string type;
+    std::string name;
+    [[nodiscard]] std::string selector() const { return type + "." + name; }
+    bool operator==( const TypeMember& ) const = default;
+};
+
 struct RouteDecision
 {
     RouteKind   kind = RouteKind::None;
-    std::string sym;   // rule E's symbol; empty with kind None
+    std::string sym;         // rule E's symbol; empty with kind None
+    TypeMember  member{};    // rule M moved sym to this pair's `T.m` (the key bodies read it: forkeybody.h KeySubject)
 };
 
 // Both rules: a route only when E names a symbol AND R reads a kind.
@@ -649,15 +659,6 @@ struct RouteDecision
     }
     return d;
 }
-
-// A type and its member, as rule M's two spans name them; both "" when the question names no such pair.
-struct TypeMember
-{
-    std::string type;
-    std::string name;
-    [[nodiscard]] std::string selector() const { return type + "." + name; }
-    bool operator==( const TypeMember& ) const = default;
-};
 
 // ── S2 SUBJECT-ROUTE (card S2, TERMINAL-P1 stage 0 §1.6): the route reads the question's SUBJECT (questionsubject.h), not rule E ──
 // WHY. On 105 lookup questions (stage 0 §1.1, MEASURED on main 2fd57ecfb) rule E bound 36; 32 named a symbol E did not take (a keyword
@@ -995,7 +996,8 @@ namespace detail
 {
     if( isCallGraphKind( d.kind ) && d.kind != RouteKind::WhereUsed && !m.name.empty() && ( d.sym == m.type || d.sym == m.name ) )
     {
-        d.sym = m.selector();
+        d.sym    = m.selector();
+        d.member = m;
     }
     return d;
 }

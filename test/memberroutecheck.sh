@@ -8,7 +8,9 @@
 #        questions keep their verb
 #   (A)  ANSWER: the issue's question defines the member at router.ts:1, a.ts:2 and b.ts:2, names the caller at b.ts:4 and does not
 #        hold Other.match (b.ts:3); its premise is that --uses=match does list b.ts:3 and that --uses=Router.match counts 0 (else the
-#        arm proves nothing)
+#        arm proves nothing). Its key bodies are what a call of Router.match runs, a.ts:2 and b.ts:2, and those of Store's size are
+#        store.ts:1 alone; no body of a namesake (Other.match, Shelf.size) is anywhere on either answer, and the premise is that
+#        --qsubject=report, which keys the bare spans, serves it
 #   (C)  CONTROL: one span, two spans in any other words, a first name that is no indexed type, a member the type does not have, two
 #        different pairs, an excluded type or member and a where-used question route on the one span they routed on before the rule
 #   (K)  KILL SWITCH: --qsubject=report routes every pair question on rule E's span
@@ -100,6 +102,17 @@ for n, (arm, q, kind, verb, reported) in enumerate(cases, 1):
         same = on == rd(f"base.{n}.xml")
         if same == (arm == "C") and plain == rd(f"baseplain.{n}.xml"): seen["B"] += 1
         else: fails.append(f"B {q}: " + ("a control answer or its plain page differs from BASE_BIN" if arm == "C" else "a pair answer is BASE_BIN's, or its plain page is not"))
+def bodies(doc):   # every served body, as file:line of its definition
+    return [attr(b, "p") + ":" + attr(b, "l") for b in re.findall(r"<b [^>]*>", body(doc))]
+def keyed(doc):    # the bodies of the key group alone
+    m = re.search(r'<bodies of="key".*?</bodies>', body(doc), flags=re.S); return bodies(m.group(0)) if m else []
+SIZE = next(n for n, c in enumerate(cases, 1) if c[3] == "--uses=Store.size")
+for n, want, namesake in ((1, ["a.ts:2", "b.ts:2"], "b.ts:3"), (SIZE, ["store.ts:1"], "store.ts:2")):
+    on, rep = rd(f"on.{n}.xml"), rd(f"rep.{n}.xml")
+    if sorted(keyed(on)) == want: seen["A"] += 1
+    else: fails.append(f"A key bodies of question {n} are {keyed(on)}, want {want}")
+    if namesake in bodies(on): fails.append(f"A question {n} serves the body of a namesake at {namesake}")
+    if namesake not in keyed(rep): fails.append(f"A premise: --qsubject=report does not key the namesake at {namesake}")
 answer, bare = body(rd("on.1.xml")), body(rd("usesbare.xml"))
 OTHER = 'p="b.ts:3"'   # Other.match
 for at in ("router.ts:1", "a.ts:2", "b.ts:2", "b.ts:4"):

@@ -11,7 +11,8 @@
 // dropped — forroute.h's own span reader), rule E2's symbol first (the routed verb's spelling when a route answered), then the
 // others in question order, each once. A span is KEYED when it places 1..kSubjectMaxDefs bodied SOURCE definitions (subjectanchor.h
 // placeCandidates / sourceClassDef: never a test, tool, vendored or non-source file, never a bodyless declaration or a module scope);
-// a span that places none, or a namesake flood, has no body here. At most kKeyBodyMax bodies ride: round robin over the key spans (each
+// a span that places none, or a namesake flood, has no body here. Rule M (#933): when the route answers for a type's member `T.m` named in two
+// spans, `T.m` is keyed in their place, by the bodies a call of it runs (KeySubject). At most kKeyBodyMax bodies ride: round robin over the key spans (each
 // symbol's first body before any symbol's second), within a span a multi-line body before a one-line one (an @overload stub), then NodeId.
 //
 // THE BLOCK. ONE <bodies of="key" shown= total= capped= [next=]> through the ONE route-body printer (hopbody.h routeBodiesXml: each
@@ -53,6 +54,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -108,7 +110,19 @@ inline std::vector<std::string> keySpans( std::string_view task, std::string_vie
     return out;
 }
 
-// The bodied source definitions one span places, NodeId order; empty when it places none or a namesake flood (> kSubjectMaxDefs).
+// The bodied source definitions among `ids`, in their order; empty when there is none or a flood (> kSubjectMaxDefs).
+inline std::vector<NodeId> bodiedSources( const IngestResult& ing, const std::vector<NodeId>& ids )
+{
+    std::vector<NodeId> out;
+    std::ranges::copy_if( ids, std::back_inserter( out ), [ & ]( NodeId id )
+    {
+        const Symbol& s = ing.symbols[ id ];
+        return s.kind != SymKind::ModuleScope && s.endByte > s.sigEndByte && subject_detail::sourceClassDef( ing, id );
+    } );
+    return out.size() <= kSubjectMaxDefs ? out : std::vector<NodeId>{};
+}
+
+// The bodied source definitions one span places, NodeId order; empty when it places none or a namesake flood.
 inline std::vector<NodeId> keyDefs( const IngestResult& ing, std::string_view span )
 {
     std::string spelled( span );
@@ -118,17 +132,7 @@ inline std::vector<NodeId> keyDefs( const IngestResult& ing, std::string_view sp
     {
         return {};
     }
-    std::vector<NodeId>                    out;
-    const std::vector<std::vector<NodeId>> placed = subject_detail::placeCandidates( ing, { sp } );   // named: a range-for over a temporary's element dangles on GCC 13/14
-    for( const NodeId id : placed.front() )
-    {
-        const Symbol& s = ing.symbols[ id ];
-        if( s.kind != SymKind::ModuleScope && s.endByte > s.sigEndByte && subject_detail::sourceClassDef( ing, id ) )
-        {
-            out.push_back( id );
-        }
-    }
-    return out.size() <= kSubjectMaxDefs ? out : std::vector<NodeId>{};
+    return bodiedSources( ing, subject_detail::placeCandidates( ing, { sp } ).front() );
 }
 
 // OWNER RULING 87 (2026-11-20) removed `bodyServed( served, path, line )` and the `served` argument that fed it from here.
@@ -141,6 +145,16 @@ inline std::vector<NodeId> keyDefs( const IngestResult& ing, std::string_view sp
 // that a later call site could re-arm by accident; it is gone instead, which makes the contract structural.
 // What this costs is a deliberate duplicate on one page, measured in results/K87_CONTRACT_1120/READOUT.md §5.
 
+// What the route hands over. `first`: the routed spelling ("" on an unrouted answer). When rule M (forroute.h) routed on the `T.m` of
+// `member`, `memberRuns` holds what a call of it runs (its own body, or its implementors' when it is a contract) and the pair's two
+// spans key nothing: a bare `m` is every namesake of the tree, and they took the slots of the bodies the question is about.
+struct KeySubject
+{
+    std::string_view     first;
+    forroute::TypeMember member{};
+    std::vector<NodeId>  memberRuns{};
+};
+
 struct KeyBodies
 {
     std::string xml;            // <bodies of="key" …>…</bodies>; empty when no key span is keyed or none rendered
@@ -152,12 +166,18 @@ struct KeyBodies
 // the body that does the work.
 // `rootArg` went with `served`: the root-relative path was built here only to ask bodyServed about it. The printer still needs it
 // and keyBodies still passes it there.
-inline std::vector<std::vector<NodeId>> keyCandidates( const IngestResult& ing, std::string_view task, std::string_view first )
+inline std::vector<std::vector<NodeId>> keyCandidates( const IngestResult& ing, std::string_view task, const KeySubject& subject )
 {
+    const bool                       paired = !subject.member.name.empty();
     std::vector<std::vector<NodeId>> perSpan;
-    for( const std::string& span : keySpans( task, first ) )
+    for( const std::string& span : keySpans( task, subject.first ) )
     {
-        std::vector<NodeId> defs = keyDefs( ing, span );
+        const bool isMember = paired && span == subject.first;
+        if( paired && !isMember && ( span == subject.member.type || span == subject.member.name ) )
+        {
+            continue;
+        }
+        std::vector<NodeId> defs = isMember ? bodiedSources( ing, subject.memberRuns ) : keyDefs( ing, span );
         std::ranges::stable_partition( defs, [ & ]( NodeId id ) { return ing.symbols[ id ].loc > 1; } );
         perSpan.push_back( std::move( defs ) );
     }
@@ -186,16 +206,16 @@ inline std::vector<RouteBody> roundRobin( const std::vector<std::vector<NodeId>>
     return want;
 }
 
-// The key-body element for `task`. `first`: the routed spelling ("" on an unrouted answer). `rootArg`: the single root the answer's
+// The key-body element for `task`. `subject`: what the route named ({} on an unrouted answer). `rootArg`: the single root the answer's
 // paths are relative to ("" otherwise), as every --for body. What the rest of the page serves is not an input (ruling 87).
 // `redact`: the run's redaction tally (nullptr: --no-redact), as every served body takes it (hopbody.h REDACT-TOUCH). The key group
 // was written on a line that predates that rule and passed none, so its bodies would have been the one unredacted body path left.
 // The 0.7.0 / main merge (2026-11-21) threads it. UNTESTED at the merge: both callers insert the group into a FINISHED document,
 // so whether a redaction made here is inside the run's reportRedactions tally depends on where that report ran — the body is
 // redacted either way, the count may be short.
-inline KeyBodies keyBodies( const IngestResult& ing, std::string_view task, std::string_view first, std::string_view rootArg, RedactCounts* redact )
+inline KeyBodies keyBodies( const IngestResult& ing, std::string_view task, const KeySubject& subject, std::string_view rootArg, RedactCounts* redact )
 {
-    const std::vector<RouteBody> want = roundRobin( keyCandidates( ing, task, first ) );
+    const std::vector<RouteBody> want = roundRobin( keyCandidates( ing, task, subject ) );
     if( want.empty() )
     {
         return {};
