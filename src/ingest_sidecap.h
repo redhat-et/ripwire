@@ -3531,11 +3531,13 @@ inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks,
     // (never a call edge — graph.h admits Call+Macro only), and the grammar KEYWORD forms
     // (`using namespace ns;` / `using enum E;`) are dropped here at capture time, where the
     // query predicate a tags pattern cannot express IS enforceable (see the helper's note).
+    // #375: `obj["tasks:canDelete"]()` names no method, its key is no identifier (isLiteralKeyNoName).
     // PY-RAISE-CTOR: a bare `raise X` whose X the file does not bind at module scope (isUnboundRaiseCapture) may raise an
     // instance; the rest go on to the plain reference arm below as the call `X()`.
     if( ( lang == Lang::Cpp && isCppCastKeyword( m.name.text ) )
         || ( ( lang == Lang::TypeScript || lang == Lang::JavaScript ) && isJsxIntrinsicTagIdentifier( m.roleNode, m.name.node, m.name.text ) )
         || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) || isUnboundRaiseCapture( file, m )
+        || isLiteralKeyNoName( m.name.node, m.name.text )
         || ( m.refCap == "reference.call" && instantiationIsBindDirective( m.roleNode ) ) )
     {
         return CaptureFate::Drop;
