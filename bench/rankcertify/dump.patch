@@ -1,0 +1,181 @@
+diff --git a/src/pagerank.cpp b/src/pagerank.cpp
+index eb395ce92..bd4438777 100644
+--- a/src/pagerank.cpp
++++ b/src/pagerank.cpp
+@@ -2,6 +2,9 @@
+ 
+ #include "infra/csrverify.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <string>
+ #include <algorithm>
+ #include <cmath>
+ #include <cstddef>
+@@ -92,6 +95,142 @@ double probabilityMass( std::span<const double> values ) noexcept
+ 
+ }
+ 
++// SCRATCH MEASUREMENT (bench/rankcertify), never built into the product. With RIPWIRE_PR_DUMP=PREFIX every power iteration writes
++// PREFIX.0, PREFIX.1, ...: one RankDump header and three double arrays of nodeCount, the returned iterate x, the fixed point x*, and
++// the row bound. bench/rankcertify/prefix.py reads them, and bench/rankcertify/README.md derives each field.
++struct RankDump
++{
++    std::uint64_t nodeCount, edgeCount, iterationCount, fixedPointIterations, rowBoundIterations;
++    double        alpha, tolerance, residual, columnSumMax, columnSumMin, priorMass, iterationRoundoff, residualRoundoff,
++                  fixedPointResidual, rowBoundTail;
++};
++
++static void dumpRank( const sparseCsr<float>& inEdges, std::span<const double> weightedOutDegree, std::span<const double> teleport,
++                      const std::vector<double>& last, const std::vector<double>& before, PageRankConfig config,
++                      std::uint32_t iterationCount, double residual )
++{
++    const char* prefix = std::getenv( "RIPWIRE_PR_DUMP" );
++    if( prefix == nullptr )
++    {
++        return;
++    }
++    const std::size_t    n           = last.size();
++    const std::uint32_t* rowOffsets  = inEdges.rowOffsets();
++    const std::uint32_t* columns     = inEdges.colIndices();
++    const float*         edgeValues  = inEdges.values();
++    RankDump             dump{};
++    dump.nodeCount      = n;
++    dump.edgeCount      = rowOffsets[n];
++    dump.iterationCount = iterationCount;
++    dump.alpha          = config.alpha;
++    dump.tolerance      = config.tolerance;
++    dump.residual       = residual;
++
++    // Column sums of the stored float edges over the double out-degree they are divided by, in long double.
++    std::vector<long double> columnSum( n, 0.0L );
++    for( std::uint32_t edge = 0; edge < rowOffsets[n]; ++edge )
++    {
++        columnSum[columns[edge]] += static_cast<long double>( edgeValues[edge] );
++    }
++    long double sumMax = 0.0L, sumMin = 2.0L;
++    for( std::size_t node = 0; node < n; ++node )
++    {
++        if( weightedOutDegree[node] > 0.0 )
++        {
++            const long double sum = columnSum[node] / static_cast<long double>( weightedOutDegree[node] );
++            sumMax = std::max( sumMax, sum );
++            sumMin = std::min( sumMin, sum );
++        }
++    }
++    dump.columnSumMax = static_cast<double>( sumMax );
++    dump.columnSumMin = static_cast<double>( sumMin );
++    for( double mass : teleport )
++    {
++        dump.priorMass += mass;
++    }
++
++    // out = alpha * M * in + constant * teleport, M with the dangling columns sent to the teleport vector
++    std::vector<double> scaled( n );
++    const auto apply = [ & ]( const std::vector<double>& in, std::vector<double>& out, double constant )
++    {
++        double dangling = 0.0;
++        for( std::size_t node = 0; node < n; ++node )
++        {
++            const bool hasOut = weightedOutDegree[node] > 0.0;
++            scaled[node]      = hasOut ? in[node] / weightedOutDegree[node] : 0.0;
++            dangling         += hasOut ? 0.0 : in[node];
++        }
++        const double teleportScale = config.alpha * dangling + constant;
++        for( std::size_t target = 0; target < n; ++target )
++        {
++            double incoming = 0.0;
++            for( std::uint32_t edge = rowOffsets[target]; edge < rowOffsets[target + 1]; ++edge )
++            {
++                incoming += static_cast<double>( edgeValues[edge] ) * scaled[columns[edge]];
++            }
++            out[target] = config.alpha * incoming + teleportScale * teleport[target];
++        }
++    };
++
++    // Round-off of one step, in L1. A target with d in-edges takes d + 5 roundings on its own sum; its teleport share also carries the
++    // dangling fold, at most one block of additions and one addition per block. 1.01 covers the second-order terms.
++    const double unitRoundoff = 0x1p-53;
++    const double foldDepth    = static_cast<double>( kReductionBlockSize ) + static_cast<double>( n ) / static_cast<double>( kReductionBlockSize ) + 2.0;
++    for( std::size_t node = 0; node < n; ++node )
++    {
++        dump.iterationRoundoff += ( static_cast<double>( rowOffsets[node + 1] - rowOffsets[node] ) + 5.0 ) * last[node] + foldDepth * teleport[node];
++    }
++    dump.iterationRoundoff *= unitRoundoff * 1.01;
++    dump.residualRoundoff   = residual * foldDepth * unitRoundoff * 1.01;
++
++    // The fixed point, as near as double gets: the oracle the bounds are checked against.
++    std::vector<double> fixedPoint = last, next( n );
++    dump.fixedPointResidual        = 1.0;
++    for( ; dump.fixedPointIterations < 600 && dump.fixedPointResidual > 1e-16; ++dump.fixedPointIterations )
++    {
++        apply( fixedPoint, next, 1.0 - config.alpha );
++        dump.fixedPointResidual = 0.0;
++        for( std::size_t node = 0; node < n; ++node )
++        {
++            dump.fixedPointResidual += std::fabs( next[node] - fixedPoint[node] );
++        }
++        fixedPoint.swap( next );
++    }
++
++    // The row bound: sum over m >= 1 of ( alpha * M )^m | last - before |.
++    std::vector<double> step( n ), rowBound( n, 0.0 );
++    for( std::size_t node = 0; node < n; ++node )
++    {
++        step[node] = std::fabs( last[node] - before[node] );
++    }
++    double tail = 1.0;
++    for( ; dump.rowBoundIterations < 400 && tail > 1e-14; ++dump.rowBoundIterations )
++    {
++        apply( step, next, 0.0 );
++        tail = 0.0;
++        for( std::size_t node = 0; node < n; ++node )
++        {
++            rowBound[node] += next[node];
++            tail           += next[node];
++        }
++        step.swap( next );
++    }
++    dump.rowBoundTail = tail * config.alpha / ( 1.0 - config.alpha );
++
++    static int        runIndex = 0;
++    const std::string path     = std::string( prefix ) + "." + std::to_string( runIndex++ );
++    if( std::FILE* file = std::fopen( path.c_str(), "wb" ) )
++    {
++        std::fwrite( &dump, sizeof dump, 1, file );
++        const std::vector<double>* const written[] = { &last, &fixedPoint, &rowBound };
++        for( const std::vector<double>* column : written )
++        {
++            std::fwrite( column->data(), sizeof( double ), n, file );
++        }
++        std::fclose( file );
++    }
++}
++
+ // The PageRank power iteration itself — the numeric kernel every ranked document's order comes from.
+ // Each round: gather rank along in-edges (rank / weighted out-degree), spread dangling mass back through
+ // the teleport vector, damp by alpha, and measure the L1 residual; stop when it drops below tolerance or
+@@ -136,6 +275,7 @@ PageRankRun pageRankDouble( const sparseCsr<float>& inEdges, std::span<const dou
+     const std::uint32_t* columnIndices = inEdges.colIndices();
+     const float* edgeValues = inEdges.values();
+     bool hasConverged = false;
++    double lastResidual = 0.0;
+     std::uint32_t iterationCount = 0;
+ 
+     for( ; iterationCount < maxIterationCount; ++iterationCount )
+@@ -183,6 +323,7 @@ PageRankRun pageRankDouble( const sparseCsr<float>& inEdges, std::span<const dou
+             residual += partial;
+         }
+ 
++        lastResidual = residual;
+         currentRank.swap( nextRank );
+         if( residual < config.tolerance )
+         {
+@@ -201,6 +342,7 @@ PageRankRun pageRankDouble( const sparseCsr<float>& inEdges, std::span<const dou
+     {
+         DISCLOSE( run, PageRankRun::DisclosureWhy::MaxIterationsReached, "PageRank reached max iterations before L1 convergence" );
+     }
++    dumpRank( inEdges, weightedOutDegree, teleport, currentRank, nextRank, config, iterationCount, lastResidual );
+     std::copy( currentRank.begin(), currentRank.end(), rank.begin() );
+     return run;
+ }
