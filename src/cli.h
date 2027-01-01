@@ -3640,6 +3640,65 @@ inline bool printUsageTier( std::FILE* out, HelpTier tier, std::string_view want
 /// Print the authoritative CLI usage and flag catalog to the caller-provided output stream.
 inline void printUsage( std::FILE* out ) noexcept { printUsageTier( out, HelpTier::Full, {} ); }
 
+// Does this help line name `want` as a whole flag token — `--around-depth` in `[--around-depth=N, default 1]`, but never
+// inside `--around-depth-max`? The token is `--` + helpBareName( want ), closed by anything that cannot continue a name.
+inline bool helpLineNamesFlag( std::string_view line, std::string_view want ) noexcept
+{
+    const std::string_view target = helpBareName( want );
+    const auto continuesName = []( char c ) noexcept { return strkern::isAsciiAlnum( static_cast<unsigned char>( c ) ) || c == '-' || c == '_'; };
+    for( std::size_t at = line.find( "--" ); !target.empty() && at != std::string_view::npos; at = line.find( "--", at + 1 ) )
+    {
+        const std::size_t end = at + 2 + target.size();
+        const bool opens  = at == 0 || !continuesName( line[at - 1] );
+        const bool closes = end == line.size() || ( end < line.size() && !continuesName( line[end] ) );
+        if( opens && closes && line.substr( at + 2, target.size() ) == target ) { return true; }
+    }
+    return false;
+}
+
+// `--help=--around-depth`: a flag with no row of its own (the Pick pass matched nothing) is documented inside the rows that
+// name it — the --around row carries `[--around-depth=N, default 1]`. The entries (a line and its continuations) that name
+// the flag as a whole token on their FIRST line are the ones that define it, and only they print; when none does, every
+// entry that names it anywhere prints. Catalog order either way; false, printing nothing, when no entry names it. Without
+// the first-line rule `--pack-budget-bytes` printed 12.8 KB — the --expand and --page-bytes entries mention it in passing —
+// where its defining `--pack-top-n` entry is 215 B. An error path only: the three blocks are joined once, because an entry
+// may straddle a block boundary.
+inline bool printHelpCarriers( std::FILE* out, std::string_view want )
+{
+    const std::string text = std::string( kHelpHead ) + kHelpPlanLanes + kHelpTail;
+    std::string_view  rest = text;
+    std::string       entry, defining, naming;
+    bool              firstNames = false, carries = false;
+    const auto flush = [&]()
+    {
+        if( carries ) { naming += entry; }
+        if( carries && firstNames ) { defining += entry; }
+        entry.clear();
+        carries = firstNames = false;
+    };
+    while( !rest.empty() )
+    {
+        const std::size_t      nl   = rest.find( '\n' );
+        const std::size_t      take = nl == std::string_view::npos ? rest.size() : nl + 1;
+        const std::string_view raw  = rest.substr( 0, take );
+        rest.remove_prefix( take );
+        const HelpLine kind = classifyHelpLine( raw.substr( 0, nl == std::string_view::npos ? raw.size() : raw.size() - 1 ) );
+        const bool     continues = !entry.empty() && ( kind == HelpLine::Cont || kind == HelpLine::Subhead );
+        if( !continues ) { flush(); }
+        if( kind == HelpLine::Entry || continues )
+        {
+            const bool names = helpLineNamesFlag( raw, want );
+            firstNames = firstNames || ( entry.empty() && names );
+            carries    = carries || names;
+            entry += raw;
+        }
+    }
+    flush();
+    const std::string& shown = defining.empty() ? naming : defining;
+    std::fwrite( shown.data(), 1, shown.size(), out );
+    return !shown.empty();
+}
+
 // `--help=X` — tier 2. Its own function rather than an arm inside parseArgs, which is already the
 // most complex function in this file and does not need eleven more branches to serve a help selector.
 [[noreturn]] inline void serveHelpSelector( std::string_view want ) noexcept
@@ -3650,7 +3709,7 @@ inline void printUsage( std::FILE* out ) noexcept { printUsageTier( out, HelpTie
         rw::emitRaw( stderr, "ripwire: --help= needs a flag, a section name, or 'all' (e.g. --help=--for, --help=quality, --help=all)\n" );
         std::exit( 2 );
     }
-    if( printUsageTier( stdout, HelpTier::Pick, want ) ) { std::exit( 0 ); }
+    if( printUsageTier( stdout, HelpTier::Pick, want ) || printHelpCarriers( stdout, want ) ) { std::exit( 0 ); }
     // An honest miss names the tier that WOULD have the answer rather than printing it unasked.
     rw::emitTo( stderr, "ripwire: --help={} matched no flag or section — `ripwire --help` lists every row, `--help=all` is the whole catalog\n", std::string_view( want.data(), want.size() ) );
     std::exit( 2 );

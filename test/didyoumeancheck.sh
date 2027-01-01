@@ -11,6 +11,8 @@
 #       (F2); nothing close gives the plain refusal (F3); a hint names only a flag src/cli.h lists in kSafeFlags, never one in
 #       kActingFlags (writes, runs a command, fetches, listens, drops a safety check): F4 the named near misses, F5 every 1-char
 #       deletion of every flag, bare and `=x`; a bare typo of a valued flag names its `--X=` (F6); `--callers target` (F7).
+#   (H) `--help=FLAG` for a flag no row defines prints the rows that name it on their first line, else every row that names
+#       it (H1, with byte bounds); a miss still misses (H2).
 #
 # Reuses test/queryfix (functions d1..d4, hot/caller_a/caller_b/rec, struct Gadget — already hand-verified
 # by querycheck.sh) so no new fixture is needed. Near-miss typos below are single/double-character edits
@@ -476,6 +478,48 @@ runflag "$TMP/f7" --callers parseArgs; rc=$?
 [ "$rc" = 1 ] && [ ! -s "$TMP/f7.out" ] && [ "$( cat "$TMP/f7.err" )" = "ripwire: --callers= is empty — it needs a symbol name, e.g. --callers=parseArgs" ] \
     && ok "(F7) --callers parseArgs (value as its own token): the --callers= empty-value refusal, exit 1" \
     || no "(F7) --callers parseArgs (rc=$rc): $( head -c 300 "$TMP/f7.err" )"
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo
+echo "=== --help=FLAG for a flag documented inside another row ==="
+# ═══════════════════════════════════════════════════════════════════════════
+# (H1) `--around-depth` has no row of its own: the --around row carries it as `[--around-depth=N, default 1]`. --help= on
+# it prints that row — every row that names the flag as a whole token, in catalog order — exit 0, nothing on stderr.
+help_ok=0
+check_help_carrier(){ # $1 = the sub-flag, $2 = the entry the output must start with
+    "$BIN" --help="$1" >"$TMP/h.out" 2>"$TMP/h.err"; local rc=$?
+    if [ "$rc" = 0 ] && [ ! -s "$TMP/h.err" ] && head -1 "$TMP/h.out" | grep -qE "^    $2" && grep -qF -- "[$1=" "$TMP/h.out"; then
+        help_ok=$(( help_ok + 1 )); ok "(H1) --help=$1 prints the row that carries it ($( head -1 "$TMP/h.out" | cut -c1-60 )…)"
+    else
+        no "(H1) --help=$1 (rc=$rc): $( head -c 200 "$TMP/h.err" ) / $( head -1 "$TMP/h.out" | cut -c1-80 )"
+    fi
+}
+check_help_carrier --around-depth   '--around='
+check_help_carrier --around-fanout  '--around='
+check_help_carrier --connect-radius '--connect='
+[ "$help_ok" -ge 3 ] || no "(H1) only $help_ok carrier rows served"
+# several rows name --pack-budget-bytes and none is its own row: only the entry naming it on its FIRST line prints (the
+# --pack-top-n entry that defines it), not --expand or --page-bytes, which mention it in passing (12,798 B before the rule)
+"$BIN" --help=--pack-budget-bytes >"$TMP/h4.out" 2>"$TMP/h4.err"; rc=$?
+n="$( grep -cE '^    [^ ]' "$TMP/h4.out" )"; b="$( wc -c <"$TMP/h4.out" | tr -d ' ' )"
+[ "$rc" = 0 ] && [ "$n" = 1 ] && [ "$b" -gt 0 ] && [ "$b" -le 400 ] && grep -qE '^    --pack-top-n=N ' "$TMP/h4.out" && [ ! -s "$TMP/h4.err" ] \
+    && ok "(H1) --help=--pack-budget-bytes prints its defining entry only ($n entry, $b B <= 400)" \
+    || no "(H1) --help=--pack-budget-bytes (rc=$rc) printed $n entries, $b B (want 1 entry, <= 400 B)"
+"$BIN" --help=--ignore-tests >"$TMP/h5.out" 2>"$TMP/h5.err"; rc=$?
+n="$( grep -cE '^    [^ ]' "$TMP/h5.out" )"; b="$( wc -c <"$TMP/h5.out" | tr -d ' ' )"
+[ "$rc" = 0 ] && [ "$n" = 1 ] && [ "$b" -gt 0 ] && [ "$b" -le 200 ] && grep -qE '^    --exclude' "$TMP/h5.out" && [ ! -s "$TMP/h5.err" ] \
+    && ok "(H1) --help=--ignore-tests prints its defining --exclude entry only ($n entry, $b B <= 200)" \
+    || no "(H1) --help=--ignore-tests (rc=$rc) printed $n entries, $b B (want 1 entry, <= 200 B)"
+# (H2) the negatives: a flag no row carries still misses (exit 2, the same sentence); a flag with its own row prints only that.
+"$BIN" --help=--nosuchflagzz >"$TMP/h2.out" 2>"$TMP/h2.err"; rc=$?
+[ "$rc" = 2 ] && [ ! -s "$TMP/h2.out" ] && grep -qF 'ripwire: --help=--nosuchflagzz matched no flag or section' "$TMP/h2.err" \
+    && ok "(H2) --help=--nosuchflagzz still misses (exit 2)" \
+    || no "(H2) --help=--nosuchflagzz (rc=$rc): $( head -c 200 "$TMP/h2.err" )"
+"$BIN" --help=--around >"$TMP/h3.out" 2>/dev/null; rc=$?
+n="$( grep -cE '^    -' "$TMP/h3.out" )"
+[ "$rc" = 0 ] && [ "$n" = 1 ] && head -1 "$TMP/h3.out" | grep -qE '^    --around=' \
+    && ok "(H2) --help=--around prints its own row only ($n entry)" \
+    || no "(H2) --help=--around (rc=$rc) printed $n entries"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
