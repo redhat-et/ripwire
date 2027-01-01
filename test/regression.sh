@@ -1233,6 +1233,7 @@ for _g in \
     runhintcheck \
     runtracecheck \
     rustanccheck \
+    rustcratenamecheck \
     rustglobscalecheck \
     rustimportprecisecheck \
     rustmacrocallcheck \

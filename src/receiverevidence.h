@@ -284,8 +284,8 @@ struct CallResultTypes
         return cut == path.size() ? std::string_view{} : path.substr( 0, cut );
     }
     // Rust crate/module layout, built on the first Rust resolution: a file's crate (its nearest `lib.rs` / `main.rs`
-    // directory) and module path (`a::b` for src/a/b.rs or src/a/b/mod.rs), the crates by name (`mdbook_core` for
-    // crates/mdbook-core/src), and each module's files
+    // directory) and module path (`a::b` for src/a/b.rs or src/a/b/mod.rs), the crates by name (the library's own, from its
+    // Cargo.toml; else its folder's, `mdbook_core` for crates/mdbook-core/src), and each module's files
     struct RustLayout
     {
         bool                                              built = false;
@@ -294,7 +294,7 @@ struct CallResultTypes
         HashMap<std::string, std::uint32_t>               crateByName;
         HashMap<std::string, std::vector<std::uint32_t>>  filesOf;    // "<crate>#<module>" → its files
         HashMap<std::string, NodeId>                      inlineMods; // fix round 3: "<crate>#<module>" → an inline `mod` symbol
-        HashMap<std::string, char>                        packageNames;   // RULE3-MEMBER-GUARD: every package directory's name (`-` as `_`), lib.rs or not
+        HashMap<std::string, char>                        packageNames;   // RULE3-MEMBER-GUARD: every library's own name, and the folder's (`-` as `_`) of a package no manifest names, lib.rs or not
     };
     static constexpr std::uint32_t                        kNoCrate = 0xFFFFFFFFu;
     mutable RustLayout                                    rust;
@@ -1155,57 +1155,103 @@ struct CallResultTypes
     // Rust: the crate layout (RustLayout above), then a path's module seen from a file — `crate::`, `self::`, `super::`, an
     // in-tree crate's name, a `use`d module, or a child module of the file's own; any other root (`std`, an outside crate)
     // leaves the tree.
+    // the name a package directory gives its crate (`crates/mdbook-core` → mdbook_core), `-` read as `_`; valuerefindex.h's crates too
+    static std::string rustFolderName( std::string_view pkg )
+    {
+        std::string name( rw::namesplit::afterLast( pkg, "/" ) );
+        std::replace( name.begin(), name.end(), '-', '_' );
+        return name;
+    }
+    static void nameRustCrate( HashMap<std::string, std::uint32_t>& names, std::string name, std::uint32_t crate )
+    {
+        if( name.empty() )
+        {
+            return;
+        }
+        const auto [ it, fresh ] = names.try_emplace( std::move( name ), crate );
+        if( !fresh )
+        {
+            it->second = kNoCrate;   // two crates of one name: the name decides nothing
+        }
+    }
+    // the crate roots by directory, and each crate's name: the one its Cargo.toml gives the library, else its package directory's
+    HashMap<std::string, std::uint32_t> nameRustCrates( const RustCrateRoots& manifests ) const
+    {
+        HashMap<std::string, std::uint32_t> rootIndex;     // crate root directory → crate index
+        HashMap<std::string, std::uint32_t> folderNamed;   // the crates no manifest names, by their folder
+        for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+        {
+            const std::string_view path = rootRelPath( ing, f );
+            const std::string_view base = rw::namesplit::afterLast( path, "/" );
+            if( base != "lib.rs" && base != "main.rs" )
+            {
+                continue;
+            }
+            const std::string_view dir = includerDir( path );
+            const auto [ root, fresh ] = rootIndex.try_emplace( std::string( dir ), std::uint32_t( rootIndex.size() ) );
+            if( !fresh )
+            {
+                continue;
+            }
+            if( const std::string_view named = manifests.libNameIn( dir, f ); !named.empty() )
+            {
+                nameRustCrate( rust.crateByName, std::string( named ), root->second );
+                continue;
+            }
+            const std::string_view pkg = dir == "src" || dir.ends_with( "/src" ) ? includerDir( dir ) : dir;
+            nameRustCrate( folderNamed, rustFolderName( pkg ), root->second );
+        }
+        for( const auto& [ name, crate ] : folderNamed )
+        {
+            rust.crateByName.try_emplace( name, crate );   // a name some Cargo.toml gives is that crate's
+        }
+        return rootIndex;
+    }
+    // the names a path may start with for a package of the tree: every library's own, and the folder's of a package no manifest names
+    void nameRustPackages( const RustCrateRoots& manifests ) const
+    {
+        HashMap<std::string, char> manifestNamed;   // the package directories whose Cargo.toml names their library
+        for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+        {
+            const std::string_view path = rootRelPath( ing, f );
+            if( const std::string_view own = includerDir( path ); !manifests.libNameIn( own, f ).empty() )
+            {
+                const std::string_view pkg = rustPackageDirOf( path );
+                manifestNamed.try_emplace( std::string( pkg.empty() ? own : pkg ), '\1' );   // no `src/`: the library sits in the package directory itself
+            }
+        }
+        for( const std::string& name : manifests.libNames )
+        {
+            if( !name.empty() )
+            {
+                rust.packageNames.try_emplace( name, '\1' );
+            }
+        }
+        for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+        {
+            const std::string_view path = rootRelPath( ing, f );
+            const std::string_view pkg  = path.ends_with( ".rs" ) ? rustPackageDirOf( path ) : std::string_view{};
+            if( !pkg.empty() && !manifestNamed.contains( std::string( pkg ) ) )
+            {
+                rust.packageNames.try_emplace( rustFolderName( pkg ), '\1' );
+            }
+        }
+    }
     void buildRustLayout() const
     {
         rust.built = true;
         const std::size_t files = ing.files.size();
         rust.crateOf.assign( files, kNoCrate );
         rust.moduleOf.assign( files, {} );
-        HashMap<std::string, std::uint32_t> rootIndex;   // crate root directory → crate index
-        for( std::uint32_t f = 0; f < files; ++f )
-        {
-            const std::string_view path = rootRelPath( ing, f );
-            if( path.ends_with( "lib.rs" ) || path.ends_with( "main.rs" ) )
-            {
-                const std::string_view base = path.substr( includerDir( path ).empty() ? 0 : includerDir( path ).size() + 1 );
-                if( base != "lib.rs" && base != "main.rs" )
-                {
-                    continue;
-                }
-                const std::string dir( includerDir( path ) );
-                if( rootIndex.try_emplace( dir, std::uint32_t( rootIndex.size() ) ).second )
-                {
-                    // the crate's name: its package directory (`crates/mdbook-core/src` → mdbook_core), `-` read as `_`
-                    std::string_view pkg = dir;
-                    if( pkg == "src" || pkg.ends_with( "/src" ) )
-                    {
-                        pkg = includerDir( pkg );
-                    }
-                    std::string name( pkg.substr( includerDir( pkg ).empty() ? 0 : includerDir( pkg ).size() + 1 ) );
-                    std::replace( name.begin(), name.end(), '-', '_' );
-                    if( !name.empty() )
-                    {
-                        const auto [ it, fresh ] = rust.crateByName.try_emplace( name, rootIndex[ dir ] );
-                        if( !fresh )
-                        {
-                            it->second = kNoCrate;   // two crates of one name: the name decides nothing
-                        }
-                    }
-                }
-            }
-        }
+        const RustCrateRoots&                     manifests = rustManifestRoots();
+        const HashMap<std::string, std::uint32_t> rootIndex = nameRustCrates( manifests );
+        nameRustPackages( manifests );
         for( std::uint32_t f = 0; f < files; ++f )
         {
             const std::string_view path = rootRelPath( ing, f );
             if( !path.ends_with( ".rs" ) )
             {
                 continue;
-            }
-            if( const std::string_view pkg = rustPackageDirOf( path ); !pkg.empty() )
-            {
-                std::string name( rw::namesplit::afterLast( pkg, "/" ) );
-                std::replace( name.begin(), name.end(), '-', '_' );
-                rust.packageNames.try_emplace( std::move( name ), '\1' );
             }
             for( std::string_view dir = includerDir( path );; dir = includerDir( dir ) )
             {

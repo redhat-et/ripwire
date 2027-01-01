@@ -1517,8 +1517,16 @@ struct RustCrateRoots
     std::vector<std::uint32_t>          dirOf;     // file -> index into dirs; kNoFile = no crate root (crate:: degrades)
     std::vector<char>                   isRoot;    // file -> 1 when the file is itself a crate root (it owns its directory)
     std::vector<std::vector<InlineMod>> inlineOf;  // file -> its inline `mod { }` bodies, outermost first; empty when the tree has none
+    std::vector<std::string>            libNames;  // dirs[ i ] -> the name a path spells the library crate rooted there by; "" = no library there, or no name read
 
     [[nodiscard]] bool empty() const noexcept { return dirOf.empty(); }
+
+    // The name of the library crate rooted in `dir`, file `f`'s own directory; "" when `f`'s target is rooted elsewhere (a `lib.rs` that is a plain module).
+    std::string_view libNameIn( std::string_view dir, std::uint32_t f ) const
+    {
+        const std::uint32_t d = f < dirOf.size() ? dirOf[ f ] : kNoFile;
+        return d < dirs.size() && dirs[ d ] == dir ? std::string_view( libNames[ d ] ) : std::string_view();
+    }
 
     // The names of the inline modules whose body holds `byte` of file `f`, outermost first, appended to `out` (the module a
     // directive sits in: `mod tests { use super::*; }`, `mod outer { mod inner; }`).
@@ -1604,18 +1612,70 @@ inline bool tomlHasSection( std::string_view text, std::string_view header )
     return false;
 }
 
+// What a path calls the library of the package this Cargo.toml describes: `[lib] name`, else `[package] name`, `-` read as `_`; "" when it gives neither.
+inline std::string rustLibraryName( std::string_view manifest )
+{
+    std::vector<std::string> names;
+    tomlSectionNames( manifest, { "[lib]" }, names );
+    tomlSectionNames( manifest, { "[package]" }, names );
+    std::string name = names.empty() ? std::string() : std::move( names.front() );
+    std::ranges::replace( name, '-', '_' );
+    return name;
+}
+
+// One Cargo.toml as the crate roots read it.
+struct RustManifest
+{
+    std::string              dir;              // the manifest's directory with its trailing '/' ("" = the tree root)
+    std::vector<std::string> roots;            // explicit root files: [lib] path, src/main.rs, [[bin]] path, build.rs
+    std::string              libRoot;          // the library's root file among them; "" when there is none
+    std::string              libName;          // what a path calls it: `[lib] name`, else `[package] name`, `-` as `_`
+    bool                     unreadable = false;
+};
+
+inline RustManifest readRustManifest( const std::string& mdir, const std::string& text, const HashMap<std::string, std::uint32_t>& fileIndex )
+{
+    RustManifest m;
+    m.dir        = mdir;
+    // an unreadable (or empty) manifest names no target we can trust: its files degrade. So does a VIRTUAL workspace (a
+    // `[workspace]` with no `[package]`): it is a boundary, but it builds nothing itself, so an incidental src/lib.rs beside it is no
+    // target and its `crate::` paths have no root.
+    m.unreadable = text.empty() || ( tomlHasSection( text, "[workspace]" ) && !tomlHasSection( text, "[package]" ) );
+    if( !m.unreadable )
+    {
+        std::vector<std::string> lib, bins, build;
+        tomlSectionNames( text, { "[lib]" }, lib, "path" );
+        tomlSectionNames( text, { "[[bin]]" }, bins, "path" );
+        tomlSectionNames( text, { "[package]" }, build, "build" );
+        const auto add = [ & ]( std::string_view written )
+        {
+            if( std::string p = lexicalNormalize( mdir + std::string( written ) ); !p.empty() && fileIndex.contains( p ) )
+            {
+                m.roots.push_back( std::move( p ) );
+            }
+        };
+        add( lib.empty() ? std::string_view( "src/lib.rs" ) : std::string_view( lib.front() ) );
+        if( !m.roots.empty() )
+        {
+            m.libRoot = m.roots.front();
+            m.libName = rustLibraryName( text );
+        }
+        add( "src/main.rs" );
+        for( const std::string& b : bins )
+        {
+            add( b );
+        }
+        add( build.empty() ? std::string_view( "build.rs" ) : std::string_view( build.front() ) );
+    }
+    return m;
+}
+
 inline RustCrateRoots buildRustCrateRoots( const IngestResult& ing, const HashMap<std::string, std::uint32_t>& fileIndex )
 {
     RustCrateRoots rr;
     const auto     F = std::uint32_t( ing.files.size() );
-    struct Manifest
-    {
-        std::string              dir;              // the manifest's directory with its trailing '/' ("" = the tree root)
-        std::vector<std::string> roots;            // explicit root files: [lib] path, src/main.rs, [[bin]] path, build.rs
-        bool                     unreadable = false;
-    };
     HashMap<std::string, std::uint32_t> manifestAt;   // directory with its trailing '/' ("" = the tree root) -> manifests index
-    std::vector<Manifest>               manifests;
+    std::vector<RustManifest>           manifests;
     bool                                anyRs = false;
     const auto has = [ & ]( const std::string& p ) { return fileIndex.contains( p ); };
     for( std::uint32_t f = 0; f < F; ++f )
@@ -1627,36 +1687,8 @@ inline RustCrateRoots buildRustCrateRoots( const IngestResult& ing, const HashMa
             continue;
         }
         const std::string mdir = std::string( rel.substr( 0, rel.size() - 10 ) );
-        const std::string text = readConfigBytes( diskPath( ing, f ) );
-        Manifest          m;
-        m.dir        = mdir;
-        // an unreadable (or empty) manifest names no target we can trust: its files degrade. So does a VIRTUAL workspace (a
-        // `[workspace]` with no `[package]`): it is a boundary, but it builds nothing itself, so an incidental src/lib.rs beside it is no
-        // target and its `crate::` paths have no root.
-        m.unreadable = text.empty() || ( tomlHasSection( text, "[workspace]" ) && !tomlHasSection( text, "[package]" ) );
-        if( !m.unreadable )
-        {
-            std::vector<std::string> lib, bins, build;
-            tomlSectionNames( text, { "[lib]" }, lib, "path" );
-            tomlSectionNames( text, { "[[bin]]" }, bins, "path" );
-            tomlSectionNames( text, { "[package]" }, build, "build" );
-            const auto add = [ & ]( std::string_view written )
-            {
-                if( std::string p = lexicalNormalize( mdir + std::string( written ) ); !p.empty() && has( p ) )
-                {
-                    m.roots.push_back( std::move( p ) );
-                }
-            };
-            add( lib.empty() ? std::string_view( "src/lib.rs" ) : std::string_view( lib.front() ) );
-            add( "src/main.rs" );
-            for( const std::string& b : bins )
-            {
-                add( b );
-            }
-            add( build.empty() ? std::string_view( "build.rs" ) : std::string_view( build.front() ) );
-        }
         manifestAt.try_emplace( mdir, std::uint32_t( manifests.size() ) );
-        manifests.push_back( std::move( m ) );
+        manifests.push_back( readRustManifest( mdir, readConfigBytes( diskPath( ing, f ) ), fileIndex ) );
     }
     if( !anyRs )
     {
@@ -1669,6 +1701,7 @@ inline RustCrateRoots buildRustCrateRoots( const IngestResult& ing, const HashMa
         if( fresh )
         {
             rr.dirs.emplace_back( d );
+            rr.libNames.emplace_back();
         }
         return it->second;
     };
@@ -1686,7 +1719,7 @@ inline RustCrateRoots buildRustCrateRoots( const IngestResult& ing, const HashMa
         }
         // the nearest manifest above the file
         const std::uint32_t mi   = nearestManifest( rel.substr( 0, rel.rfind( '/' ) == std::string_view::npos ? 0 : rel.rfind( '/' ) + 1 ) );
-        const Manifest*     m    = mi == kNoFile ? nullptr : &manifests[ mi ];
+        const RustManifest* m    = mi == kNoFile ? nullptr : &manifests[ mi ];
         const std::string_view mdir = m == nullptr ? std::string_view() : std::string_view( m->dir );
         if( m == nullptr )   // no manifest: the nearest ancestor directory holding lib.rs / main.rs
         {
@@ -1714,6 +1747,10 @@ inline RustCrateRoots buildRustCrateRoots( const IngestResult& ing, const HashMa
         {
             rr.dirOf[ f ]  = internDir( includerDir( rel ) );
             rr.isRoot[ f ] = 1;
+            if( rel == m->libRoot )
+            {
+                rr.libNames[ rr.dirOf[ f ] ] = m->libName;
+            }
             continue;
         }
         const std::string_view rest = rel.substr( mdir.size() );
