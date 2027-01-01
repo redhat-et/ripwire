@@ -151,9 +151,12 @@ void launchAllCpp(Cfg2* c, float* p)
 }'
 
 # risk= and uses= of --safe-delete, and the role="value" / role="call" row counts of --uses, for one symbol
+# (qrc: "" when both queries exit 0, else which one failed and its status — an arm reads no count from a failed query)
 probe(){
-    "$BIN" "$FIX" --no-cache --legend=compact --safe-delete="$1" >"$TMP/sd" 2>/dev/null
-    "$BIN" "$FIX" --no-cache --legend=compact --uses="$1" >"$TMP/u" 2>/dev/null
+    local rs ru
+    "$BIN" "$FIX" --no-cache --legend=compact --safe-delete="$1" >"$TMP/sd" 2>/dev/null; rs=$?
+    "$BIN" "$FIX" --no-cache --legend=compact --uses="$1" >"$TMP/u" 2>/dev/null; ru=$?
+    qrc=""; [ "$rs" -eq 0 ] || qrc="--safe-delete exit $rs"; [ "$ru" -eq 0 ] || qrc="$qrc --uses exit $ru"
     defs="$( grep -o '<safe-delete [^>]*' "$TMP/sd" | grep -o ' defs="[0-9]*"' | grep -o '[0-9]*' )"
     risk="$( grep -o '<safe-delete [^>]*' "$TMP/sd" | grep -o ' risk="[a-z-]*"' | sed 's/.*="//; s/"//' )"
     vals="$( grep -o 'role="value"' "$TMP/u" | wc -l | tr -d ' ' )"
@@ -161,6 +164,7 @@ probe(){
 }
 positive(){   # ARM SYM WHAT
     probe "$2"
+    if [ -n "$qrc" ]; then no "$1 query failed for $2: $qrc"; return; fi
     if [ "${defs:-0}" -eq 0 ]; then no "$1 premise: $2 not found (defs=${defs:-none}) — the fixture did not index"; return; fi
     if [ "$risk" != "none-found" ] && [ "$vals" -ge 1 ]; then ok "$1 $3: $2 risk=$risk value_rows=$vals"
     else no "$1 $3: $2 risk=${risk:-none} value_rows=$vals (want a value row and no none-found)"; fi
@@ -171,6 +175,7 @@ negative(){   # ARM SYM WHAT SITE [CALLS_WANTED]
     local n; n="$( sites "$4" )"
     if [ "$n" -eq 0 ]; then no "$1 premise: the fixture spells \`$4\` 0 times — the arm has no site to refuse"; return; fi
     probe "$2"
+    if [ -n "$qrc" ]; then no "$1 query failed for $2: $qrc"; return; fi
     if [ "${defs:-0}" -eq 0 ]; then no "$1 premise: $2 not found (defs=${defs:-none}) — the fixture did not index"; return; fi
     if [ -n "${5:-}" ] && [ "$calls" -lt "$5" ]; then no "$1 premise: $2 call_rows=$calls < $5 — the arm saw nothing to refuse"; return; fi
     if [ "$vals" -eq 0 ] && { [ -n "${5:-}" ] || [ "$risk" = "none-found" ]; }; then ok "$1 $3: $2 sites=$n risk=$risk value_rows=0 call_rows=$calls"
@@ -178,9 +183,11 @@ negative(){   # ARM SYM WHAT SITE [CALLS_WANTED]
 }
 # --safe-delete=SEL's value_refs= (the <vr> rows) against the count the arm wants, after counting the site in the fixture
 vrcount(){   # ARM SEL WHAT SITE WANT_ROWS
-    local n out defs vr risk; n="$( sites "$4" )"
+    local n out defs vr risk rc; n="$( sites "$4" )"
     if [ "$n" -eq 0 ]; then no "$1 premise: the fixture spells \`$4\` 0 times — the arm has no site to judge"; return; fi
-    out="$( "$BIN" "$FIX" --no-cache --legend=compact --safe-delete="$2" 2>/dev/null | grep -o '<safe-delete [^>]*' | head -1 )"
+    "$BIN" "$FIX" --no-cache --legend=compact --safe-delete="$2" >"$TMP/vr" 2>/dev/null; rc=$?
+    if [ "$rc" -ne 0 ]; then no "$1 query failed for $2: --safe-delete exit $rc"; return; fi
+    out="$( grep -o '<safe-delete [^>]*' "$TMP/vr" | head -1 )"
     defs="$( printf '%s' "$out" | grep -o ' defs="[0-9]*"' | grep -o '[0-9]*' )"
     vr="$( printf '%s' "$out" | grep -o ' value_refs="[0-9]*"' | grep -o '[0-9]*' )"; vr="${vr:-0}"
     risk="$( printf '%s' "$out" | grep -o ' risk="[a-z-]*"' | sed 's/.*="//; s/"//' )"
@@ -224,8 +231,11 @@ echo "-- Q: the written qualifier names the function's whole namespace path"
 vrcount  Q1  onEvent          "extlib::detail::onEvent is not mine::detail's"    'extlib::detail::onEvent' 0
 vrcount  Q2  onSignal         "extlib::detail::onSignal stored in a called table" 'extlib::detail::onSignal' 0
 n="$( sites 'extlib::detail::onSignal' )"
+"$BIN" "$FIX" --no-cache --legend=compact --callers=onSignal >"$TMP/cq" 2>/dev/null; rc=$?
 if [ "$n" -eq 0 ]; then no "Q2b premise: the fixture spells extlib::detail::onSignal 0 times"
-elif "$BIN" "$FIX" --no-cache --legend=compact --callers=onSignal 2>/dev/null | grep -q 'called_by='; then no "Q2b --callers=onSignal claims a slot caller for the foreign extlib::detail::onSignal"
+elif [ "$rc" -ne 0 ]; then no "Q2b query failed: --callers=onSignal exit $rc"
+elif ! grep -q '<callers ' "$TMP/cq"; then no "Q2b premise: --callers=onSignal printed no <callers> answer"
+elif grep -q 'called_by=' "$TMP/cq"; then no "Q2b --callers=onSignal claims a slot caller for the foreign extlib::detail::onSignal"
 else ok "Q2b --callers=onSignal: sites=$n, no slot caller (called_by=) for the foreign extlib::detail::onSignal"; fi
 vrcount  Q3  verbose          "config::verbose (a variable) is not logx::config::verbose()" 'takeB(config::verbose)' 0
 vrcount  Q4  now              "chq::now through namespace chq = std::chrono"     'regL(chq::now)' 0
