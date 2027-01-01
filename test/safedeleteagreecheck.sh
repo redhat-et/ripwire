@@ -101,6 +101,7 @@ int gsize() { return sizeof(gemm_t); }'
 RCLOG="$TMP/rc.log"; : > "$RCLOG"
 rb(){   # ARGS... -> the binary's stdout; its exit status is logged to RCLOG (read by the E arm), since a pipeline reports head's
     local out rc; out="$( "$BIN" "$@" 2>/dev/null )"; rc=$?
+    [ "$rc" -eq 0 ] || printf 'rb: exit %s: %s\n' "$rc" "$*" >&2
     printf '%s %s\n' "$rc" "$*" >> "$RCLOG"; printf '%s\n' "$out"
 }
 sd(){ rb "$FIX" --no-cache --legend=compact --safe-delete="$1" | grep -o '<safe-delete [^>]*' | head -1; }
