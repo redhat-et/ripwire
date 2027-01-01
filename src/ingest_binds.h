@@ -2164,6 +2164,37 @@ inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::u
     return r;
 }
 
+// ── Channel operation on a struct field (RefRole::Channel; queries/go/tags.scm @reference.send / @reference.receive) ──────────
+// #547: `p.queue <- w` puts a value on a channel that another function takes it from. The record names the two things the pairing
+// reads (channelsites.h ChannelOwners, backhops.h QueueHops): the receiver VARIABLE, whose stated type is the struct, and the FIELD.
+// argCount says which end it is: 1 a send, 0 a receive. No record: a receiver that is no plain variable (`p.inner.queue`,
+// `pool().queue`, `ps[ i ].queue`: no binding types it) and `for i, v := range x.f`, which cannot run over a channel.
+inline std::optional<RawRef> channelFieldRef( TSNode site, TSNode field, std::uint32_t fileId, Lang lang, std::string_view src )
+{
+    const TSNode left = fieldChild( site, NodeField::Left );   // a range clause's variables; no field of the other two shapes
+    if( !ts_node_is_null( left ) && ts_node_named_child_count( left ) > 1 )
+    {
+        return std::nullopt;
+    }
+    const TSNode operand = fieldChild( parentOf( field ), NodeField::Operand );
+    if( ts_node_is_null( operand ) )
+    {
+        return std::nullopt;   // a selector under error recovery
+    }
+    RecvShape rs = classifyReceiver( operand, lang, src, /*allowChain=*/ true );
+    if( rs.kind != RecvKind::NamedVar )
+    {
+        return std::nullopt;
+    }
+    RawRef r        = rawRefAt( site, fileId, lang, RefRole::Channel, "<-" );
+    r.recv          = rs.kind;
+    r.recvVar       = std::move( rs.var );
+    r.argCount      = kindIs( ts_node_type( site ), "send_statement" ) ? 1 : 0;
+    r.argCountKnown = true;
+    r.setFieldName( nodeTextOf( field, src ) );
+    return r;
+}
+
 // PY-PROPERTY-READ (propertyReadRef above): a Python attribute read can run only a property getter, so a read whose
 // name no `@property` / `@cached_property` def in the tree carries can never become an edge — erase it here, before the graph
 // holds it. The getter names come from the decorator value references (lean and rich both capture them). A corpus-wide

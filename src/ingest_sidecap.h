@@ -3501,20 +3501,31 @@ inline void emitCapturedBase( const TagsFile& file, TagsSinks& sinks, const Tags
     emitBaseRef( m.name.node, file.fileId, file.le.lang, file.src, sinks.refs, parentOf( m.roleNode ) );
 }
 
-// The reference captures that are not a plain use-site, each ending the match: an element access names its receiver class's
-// subscript operator, a Ruby mixin and a base-clause type are base edges (Emitted); a C++ cast keyword, an intrinsic JSX tag and a
+// The captures whose site names an OPERATOR, never a call by itself. An element access or a Python attribute read: @name is its
+// RECEIVER, and the site names the receiver class's subscript operator method (ingest_binds.h subscriptOperatorRef) or the property
+// getter the read may run (propertyReadRef), both RefRole::Subscript. A Go send or receive on a struct field (#547): @name is the
+// FIELD (channelFieldRef, RefRole::Channel). Only the queries write these captures, so the capture IS the language gate.
+inline constexpr std::array<std::string_view, 4> kOperatorSiteCaptures = { "reference.subscript", "reference.property", "reference.send", "reference.receive" };
+inline std::optional<RawRef> operatorSiteRef( const TagsFile& file, const TagsMatch& m )
+{
+    const Lang lang = file.le.lang;
+    if( m.refCap == "reference.subscript" )
+    {
+        return subscriptOperatorRef( m.roleNode, m.name.node, file.fileId, lang, file.src );
+    }
+    return m.refCap == "reference.property" ? propertyReadRef( m.roleNode, m.name.node, file.fileId, lang, file.src )
+                                            : channelFieldRef( m.roleNode, m.name.node, file.fileId, lang, file.src );
+}
+
+// The reference captures that are not a plain use-site, each ending the match: an operator site (above) is a record of its own,
+// a Ruby mixin and a base-clause type are base edges (Emitted); a C++ cast keyword, an intrinsic JSX tag and a
 // using-DIRECTIVE are no reference at all (Drop). Keep: a plain use-site.
 inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
 {
     const Lang lang = file.le.lang;
-    // An element access, or a Python attribute read: @name is its RECEIVER, and the site names the receiver class's subscript
-    // operator method (ingest_binds.h subscriptOperatorRef) or the property getter the read may run (propertyReadRef) — never
-    // a call by itself (RefRole::Subscript).
-    const bool subscript = m.refCap == "reference.subscript";
-    if( subscript || m.refCap == "reference.property" )
+    if( std::ranges::contains( kOperatorSiteCaptures, m.refCap ) )
     {
-        std::optional<RawRef> site = subscript ? subscriptOperatorRef( m.roleNode, m.name.node, file.fileId, lang, file.src )
-                                               : propertyReadRef( m.roleNode, m.name.node, file.fileId, lang, file.src );
+        std::optional<RawRef> site = operatorSiteRef( file, m );
         if( !site )
         {
             return CaptureFate::Drop;

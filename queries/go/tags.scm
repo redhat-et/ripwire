@@ -63,6 +63,31 @@
     (parenthesized_expression (selector_expression field: (field_identifier) @name))
   ]) @reference.call
 
+; ---- channel operations on a struct field (#547) ----
+; `p.queue <- w` (also a select case) is a @reference.send, `<-p.queue` in any position and `for w := range p.queue` a
+; @reference.receive; @name is the FIELD. ingest_binds.h channelFieldRef keeps the ones whose receiver is a plain variable and turns
+; them into RefRole::Channel records: no call, no use-site. A send or a receive on a bare identifier (a local or a parameter) is
+; not captured: a channel under a local name says nothing about who holds the other end. The grammar gives `range` no operand type,
+; so `range p.items` over a slice is captured too; it pairs with nothing, since nothing can send on a slice (src/channelsites.h).
+(send_statement
+  channel: [
+    (selector_expression field: (field_identifier) @name)
+    (parenthesized_expression (selector_expression field: (field_identifier) @name))
+  ]) @reference.send
+
+(unary_expression
+  operator: "<-"
+  operand: [
+    (selector_expression field: (field_identifier) @name)
+    (parenthesized_expression (selector_expression field: (field_identifier) @name))
+  ]) @reference.receive
+
+(range_clause
+  right: [
+    (selector_expression field: (field_identifier) @name)
+    (parenthesized_expression (selector_expression field: (field_identifier) @name))
+  ]) @reference.receive
+
 ; H4 (2026-07-31): explicit generic instantiation `Generic[int](1)` was investigated for widening
 ; and REJECTED — not shipped. It does NOT parse as call_expression; it parses as
 ; `type_conversion_expression(type: generic_type(type: (type_identifier), type_arguments:

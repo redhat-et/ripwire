@@ -1544,7 +1544,7 @@ struct LiteralClosure
                 gr.add( "mention", 1 );
                 return;
             default:
-                ++valueUses;   // read, write, value, through, subscript, pattern
+                ++valueUses;   // read, write, value, through, subscript, pattern, channel
                 return;
         }
     }

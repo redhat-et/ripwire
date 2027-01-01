@@ -410,6 +410,7 @@ for _g in \
     chainguardcheck \
     chainidcheck \
     changelogfragcheck \
+    channelhopcheck \
     childwalkscalecheck \
     churndecaycheck \
     churnjoincheck \

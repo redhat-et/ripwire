@@ -591,16 +591,20 @@ inline bool isJsTsBuiltinMember( std::string_view ctor, std::string_view name ) 
 //             recvVar = the receiver as written, qualifier = "" (a literal side of >= 3 identifier characters) or "w"
 //             (too wide: no row, a count). A MAY-dispatch clue joined to methods by name (valuerefindex.h patternSitesTo);
 //             never a call, never a use site, never in the CSR or the dead set.
-enum class RefRole : std::uint8_t { Call, Read, Write, Import, Extends, Macro, Type, Value, Through, Subscript, Inert, Pattern };
+//   Channel — a Go channel operation on a struct FIELD (#547; ingest_binds.h channelFieldRef): `p.queue <- w` (argCount 1), `<-p.queue`
+//             or `range p.queue` (argCount 0). name = the operator "<-" (never an identifier), recvVar = the variable written before
+//             the dot, fieldName = the field. The two ends of a hand-off, paired by struct and field (channelsites.h, backhops.h
+//             QueueHops); never a call, never a use site, never in the CSR or the dead set.
+enum class RefRole : std::uint8_t { Call, Read, Write, Import, Extends, Macro, Type, Value, Through, Subscript, Inert, Pattern, Channel };
 // The number of RefRole enumerators — the bound readRef validates a cached role byte against (see kSymKindCount).
-inline constexpr std::size_t kRefRoleCount = static_cast<std::size_t>( RefRole::Pattern ) + 1;
+inline constexpr std::size_t kRefRoleCount = static_cast<std::size_t>( RefRole::Channel ) + 1;
 static_assert( enumCountIsExact<RefRole, kRefRoleCount>(), "kRefRoleCount must name the LAST RefRole enumerator — move it with the append" );
 static_assert( sizeof( RefRole ) == 1, "RefRole must be a single byte (SoA-friendly, smallest int that fits)" );
 
 // the terse `role=` attribute string for the use-site index — a declarative table indexed by the enum, in enum
 // order. The static_assert is the guard a switch's -Werror=switch used to be: a NEW role without a spelling is a
 // build error, never a silent fallback.
-inline constexpr const char* kRefRoleTagTable[] = { "call", "read", "write", "import", "extends", "macro", "type", "value", "through", "subscript", "inert", "pattern" };
+inline constexpr const char* kRefRoleTagTable[] = { "call", "read", "write", "import", "extends", "macro", "type", "value", "through", "subscript", "inert", "pattern", "channel" };
 static_assert( std::size( kRefRoleTagTable ) == kRefRoleCount, "kRefRoleTagTable: one spelling per RefRole, in enum order" );
 inline const char* refRoleTag( RefRole r ) noexcept
 {
