@@ -65,8 +65,10 @@ printf 'use solo_tool::Engine;\n#[test]\nfn it_starts() { Engine::start(); }\n' 
 
 # callees TREE CALLER WANT PROSE: WANT is the whole callee list as `path:line`, "" for none
 callees(){
-    local out got
-    out="$( "$BIN" "$1" --no-cache "--callees=$2" 2>/dev/null | perl -0pe 's/<!--.*?-->//gs' )"
+    local raw out got rc
+    raw="$( "$BIN" "$1" --no-cache "--callees=$2" 2>/dev/null )"; rc=$?
+    if [ "$rc" != 0 ]; then no "$2: --callees exits $rc"; return 0; fi
+    out="$( printf '%s' "$raw" | perl -0pe 's/<!--.*?-->//gs' )"
     case "$out" in
         *'<callees '*' of="'"$2"'"'*) ;;
         *) no "$2: --callees does not know the caller: $( printf '%s' "$out" | head -c 160 )"; return 0 ;;
