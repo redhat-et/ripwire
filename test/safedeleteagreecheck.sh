@@ -10,6 +10,12 @@
 #           a C-style cast argument (R1), the CUDA launch-API cast (R2), a discarded `(void)f;` read (R3).
 #   A arm   agreement over every function of the fixture: --safe-delete uses= equals --uses count=, and risk reads
 #           none-found exactly when callers= and uses= are both 0. The arm counts the selectors it compared and fails on zero.
+#   D arms  (fix round 1) uses= is --uses' count= less the definition's own rows (its initialising write; a class's read of its
+#           own name on its `class` line), and risk= never reads uses-exist off those rows alone. Each arm counts the own-line rows
+#           --uses lists at the definition's p= and fails on zero: a variable read once (V1) and read nowhere (V2), a class
+#           instantiated (K1) and never named (K2).
+#   S arms  (fix round 1) uses= counts what --uses' count= counts beyond the direct scan: the sites through a function-like macro
+#           that calls the function (M1, ninja's METRIC_RECORD shape) and a read through a type alias (L1, `sizeof( gemm_t )`).
 #   N arms  a definition nothing names stays none-found on both verbs (N1), the --doctor roster names safe-delete among the
 #           rich verbs, so the disclosure says which ingest it reads (N2), and a class named only in a type alias
 #           (`using GemmF = mg::Gemm<float>;`, which the read scan does not see) keeps its floor, never none-found (N3: vLLM's
@@ -56,6 +62,28 @@ void hostLaunchAll(float* p)
     chevronLaunched<<<1, 1>>>(p);
 }'
 
+mk v.py 'LIMIT = 3
+UNUSED = 4
+
+
+class Used:
+    pass
+
+
+class Lonely:
+    pass
+
+
+def reader():
+    return LIMIT + len([Used()])'
+mk m.cpp 'int noteMetric(const char* n) { return n[0]; }
+#define NOTE(n) noteMetric(n)
+void mA() { NOTE("x"); }
+void mB() { NOTE("y"); }'
+mk al.cpp 'namespace gk { template <class T> struct MicroK { T v; }; }
+using gemm_t = gk::MicroK<int>;
+int gsize() { return sizeof(gemm_t); }'
+
 sd(){ "$BIN" "$FIX" --no-cache --legend=compact --safe-delete="$1" 2>/dev/null | grep -o '<safe-delete [^>]*' | head -1; }
 uses(){ "$BIN" "$FIX" --no-cache --legend=compact --uses="$1" 2>/dev/null | grep -o '<uses [^>]*' | head -1; }
 at(){ printf '%s' "$1" | grep -o " $2=\"[^\"]*\"" | head -1 | sed 's/.*="//; s/"$//'; }
@@ -88,6 +116,30 @@ done
 if [ "$seen" -eq 0 ]; then no "A premise: no selector resolved — the fixture did not index"
 elif [ -z "$bad" ]; then ok "A $seen selectors: --safe-delete uses= equals --uses count=, none-found exactly when nothing is found"
 else no "A disagreement on:$bad"; fi
+
+echo "-- D: a definition's own rows are no use"
+own_arm(){   # ARM SYM OWN_P WANT(used|unused) WHAT
+    local s u ur defs sdu cnt own risk cl
+    s="$( sd "$2" )"; ur="$( "$BIN" "$FIX" --no-cache --legend=compact --uses="$2" 2>/dev/null )"; u="$( printf '%s' "$ur" | grep -o '<uses [^>]*' | head -1 )"
+    defs="$( at "$s" defs )"; sdu="$( at "$s" uses )"; cnt="$( at "$u" count )"; risk="$( at "$s" risk )"; cl="$( at "$s" callers )"
+    own="$( printf '%s' "$ur" | grep -oE '<u role="(write|read)" p="'"$3"'"' | wc -l | tr -d ' ' )"
+    if [ "${defs:-0}" -eq 0 ]; then no "$1 premise: $2 not found"; return; fi
+    if [ "$own" -eq 0 ]; then no "$1 premise: --uses=$2 lists no own-line row at $3 — the arm has no site to judge"; return; fi
+    if [ "${sdu:-x}" != "$(( cnt - own ))" ]; then no "$1 $5: --uses count=$cnt own=$own but --safe-delete uses=${sdu:-none} (want $(( cnt - own )))"; return; fi
+    case "$4:$risk" in
+        used:none-found|used:unmodelled|used:) no "$1 $5: used, yet risk=${risk:-none}" ;;
+        unused:uses-exist|unused:untested-radius|unused:tests-only|unused:) no "$1 $5: only its own rows, yet risk=${risk:-none} (callers=$cl uses=$sdu)" ;;
+        *) ok "$1 $5: --uses count=$cnt own=$own, --safe-delete uses=$sdu risk=$risk" ;;
+    esac
+}
+own_arm V1 LIMIT   v.py:1 used   "a variable read once"
+own_arm V2 UNUSED  v.py:2 unused "a variable read nowhere"
+own_arm K1 Used    v.py:5 used   "a class instantiated"
+own_arm K2 Lonely  v.py:9 unused "a class never named"
+
+echo "-- S: the sites --uses counts beyond the direct scan"
+read_arm M1 noteMetric "called only through the function-like macro NOTE"
+read_arm L1 MicroK     "read only through the alias gemm_t (sizeof)"
 
 echo "-- N: no use, and the disclosure"
 d="$( sd neverNamed )"; u="$( uses neverNamed )"
