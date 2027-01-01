@@ -307,6 +307,16 @@ struct LangFacts
     /// binds Base::m instead of reading the base as out of tree.
     bool typeDeclarationAliases = false;
 
+    /// SystemVerilog: a class's `extends` base written as one of the class's own type parameters (`class C #(type T = B) extends T`)
+    /// names no class, so the base capture records nothing (ingest_relations.h svBaseNamesTypeParameter) and `super.m()` there binds
+    /// nothing, never an unrelated class that happens to be called T.
+    bool typeParameterBaseDropped = false;
+
+    /// SystemVerilog: a class extends at most one class (IEEE 1800 §8.13), and classes are keyed without their package, so a class
+    /// name with two declared bases is two namesake classes (`pa::C extends A`, `pb::C extends B`). `super.m()` there unions the
+    /// bases that define m (a split) instead of taking the first declared one, Python's MRO shortcut (resolve.h rule1BaseWalk).
+    bool singleBaseClass = false;
+
     /// Ruby: an element access `recv[ k ]` whose receiver the shape rules cannot classify (a call result, a richer expression) is
     /// still recorded as a site on that receiver, because the typing walk may type it later (`Report.new[ :x ]`). Python and the
     /// rest record nothing for such a receiver (ingest_binds.h subscriptOperatorRef).
@@ -1072,7 +1082,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     // Optional grammar. `pkg::f` and `Cls::m` are the language's own member spelling. Package imports and `include are not
     // read as file edges (DepDialect::None), so fileEdges stays Unmeasured and coupling verbs disclose no_file_edges=.
     // A class's `extends` base is a tags.scm @reference.base capture. The function LOC bar judges functions and tasks only.
-    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .typeDeclarationAliases = true, .itemsAfterHeader = true, .controlViaKeywordFacts = true, .locBarCallablesOnly = true, .memberSeparator = "::" },
+    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .typeDeclarationAliases = true, .typeParameterBaseDropped = true, .singleBaseClass = true, .itemsAfterHeader = true, .controlViaKeywordFacts = true, .locBarCallablesOnly = true, .memberSeparator = "::" },
 #endif
 } };
 

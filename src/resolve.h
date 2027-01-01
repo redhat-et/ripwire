@@ -11273,7 +11273,10 @@ struct Narrower
         }
         if( isSuper )
         {
-            if( const auto dit = chaUpDeclared.find( callerScope ); dit != chaUpDeclared.end() )
+            // One `extends` base per class (LangFacts::singleBaseClass): two declared bases under one class name are two namesake
+            // classes pooled by name, not an MRO — the walk below unions the bases that define the callee (a split), never the first.
+            if( const auto dit = chaUpDeclared.find( callerScope );
+                dit != chaUpDeclared.end() && !( langFacts( r.lang ).singleBaseClass && dit->second.size() > 1 ) )
             {
                 for( const std::string& base : dit->second )
                 {
