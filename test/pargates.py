@@ -317,9 +317,14 @@ GATE_BUDGET_SEC = {
     "bodydialectcheck.sh":        900,   # T3 gave --for/--pack-task real body assembly (v0.3.5/6);
                                          # ~160 s CPU -- a plain -O0 CI runner overruns the flat cap
                                          # while a healthy local run takes ~17 s wall.
-    "binoverridecheck.sh":        900,   # meta-gate: re-runs a suite slice against a sentinel binary,
+    "binoverridecheck.sh":        2000,  # meta-gate: re-runs a suite slice against a sentinel binary,
                                          # so it pays the suite's cost while competing for the same -j.
                                          # ~54 s idle local; rc=124 at the flat cap on 5 of 6 CI legs.
+                                         # 2026-12-31: 900 -> 2000. da9bc5443 (12-10) cut its default pool from
+                                         # 6 workers to 2 (BINOVERRIDE_JOBS) after a 16 GB dev machine ran out of
+                                         # memory; the 900 predates that. Measured alone at 2 workers on an M-series
+                                         # Mac: 983 s wall, rc=0, so every local pargates run hit rc=124 at 900 s.
+                                         # CI passes BINOVERRIDE_JOBS=6 and is unaffected. 2000 is ~2x that run.
     "estchargecheck.sh":          900,   # ~26 s idle local; rc=124 at the flat cap on all ubuntu legs.
     "pagingsweepcheck.sh":        2400,  # ~34 s idle local; rc=124 at the flat cap on all ubuntu legs. 2026-10-09 (train 26c):
                                          # under CI's --budget-scale 4 the 900 here lost to the 1200 s scaled default, and the
