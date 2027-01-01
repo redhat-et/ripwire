@@ -949,7 +949,7 @@ struct CallResultTypes
             return kNoNode;
         }
         const bool modules = goPackages != nullptr && !goPackages->known.empty();
-        return find( [ & ]( std::uint32_t f ) { return modules ? goPackages->names( f, path ) : endsWithDir( path, dirOf( f ) ); } );
+        return find( [ & ]( std::uint32_t f ) { return modules ? goPackages->namesFor( fileId, f, path ) : endsWithDir( path, dirOf( f ) ); } );
     }
     NodeId goQualifiedClass( std::uint32_t fileId, std::string_view whole, std::string_view cls ) const
     {
@@ -5816,7 +5816,7 @@ struct ReceiverEvidence
             const std::uint32_t cf = ing.symbols[ c ].fileId;
             if( goPackages != nullptr && ( goPackages->hasPath( cf ) || goPackages->known.contains( key.assign( source ) ) ) )
             {
-                return goPackages->names( cf, source );
+                return goPackages->namesFor( r.fileId, cf, source );   // #999: less a copy the caller's go.work passes over
             }
             // no module facts name this path or the candidate (a tree with no go.mod): its directory must end the path,
             // segment-aligned
