@@ -107,7 +107,7 @@ callees_is "(G7)" use_job openset.py:Job.start
 echo "=== (H) which receivers dispatch ==="
 callees_is "(H1)" Frame.show "${DRAW_SET[@]}"
 callees_is "(H2)" lazy "${DRAW_SET[@]}"
-callees_is "(H3)" Echo.echo shapes.py:Drawable.draw
+callees_is "(H3)" Echo.replay shapes.py:Drawable.draw
 callees_is "(H4)" unbound shapes.py:Drawable.draw
 callees_is "(H5)" trace shapes.py:Drawable.draw
 

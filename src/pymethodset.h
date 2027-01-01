@@ -25,6 +25,7 @@
 #include "defectshape.h"   // detail::lexPython — the Python tokens; splitArgs / matchClose over them
 #include "docparse.h"      // detail::readWholeFile — a file's classes are read off its source
 #include "infra/namesplit.h"   // afterLast — a dotted name's own name
+#include "infra/sortutil.h"
 #include "model.h"
 #include "receiverevidence.h"
 
@@ -121,7 +122,7 @@ public:
     PyClass read( std::string_view name, std::uint32_t start, std::uint32_t end ) const
     {
         PyClass     out;
-        std::size_t k = std::size_t( std::ranges::lower_bound( toks_, start, {}, &Tok::begin ) - toks_.begin() );
+        std::size_t k = std::size_t( rw::sortutil::lowerBound( toks_, start, {}, &Tok::begin ) - toks_.begin() );
         while( k + 1 < toks_.size() && toks_[ k ].begin < end && !( is( k, "class" ) && is( k + 1, name ) ) )
         {
             ++k;
@@ -231,7 +232,11 @@ private:
     }
     void readImportedNames( std::size_t k, const std::string& prefix )
     {
-        for( k += is( k, "(" ) ? 1u : 0u; !nameAt( k ).empty(); k += is( k, "," ) ? 1u : 0u )
+        if( is( k, "(" ) )
+        {
+            ++k;
+        }
+        while( !nameAt( k ).empty() )
         {
             const std::string path  = dotted( k );
             std::string       local = path.substr( 0, path.find( '.' ) );   // `import a.b` binds a
@@ -242,6 +247,10 @@ private:
                 k += 2;
             }
             imported_.insert_or_assign( std::move( local ), std::move( whole ) );
+            if( is( k, "," ) )
+            {
+                ++k;
+            }
         }
     }
     // `t.Protocol` under `import typing as t` → "typing.Protocol"; a name the file does not import stays as written

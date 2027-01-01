@@ -40,7 +40,7 @@ class Frame:
 
 
 class Echo(Drawable):
-    def echo(self) -> str:
+    def replay(self) -> str:
         return super().draw()
 
 
