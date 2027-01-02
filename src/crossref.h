@@ -5083,9 +5083,10 @@ inline WhereisListing whereisListingOf( std::string_view v ) noexcept
 }
 
 // The <refs next=>: the same symbol, listing=refs — exactly the kind="ref" rows the default listing counted.
-inline std::string whereisRefsNext( const WhereResult& res )
+inline std::string whereisRefsNext( const WhereResult& res, std::string_view crawlScope = {} )
 {
-    return nextFlag( "--whereis=", res.sym ) + " --whereis-listing=refs";
+    // #1202: the continuation replays the crawl scope, so the page it names reads the same corpus.
+    return nextFlag( "--whereis=", res.sym ) + " --whereis-listing=refs" + std::string( crawlScope );
 }
 
 // The page a --whereis answer prints: the listed rows and the window over them (writeWhereisPage's own reading of its
@@ -5168,7 +5169,7 @@ inline void writeWhereisRoot( std::FILE* out, const WhereResult& res, const Wher
 // the t= preview). A ref filter (the MCP `kind`) is NOT carried, as <refs next=> does not
 // carry it: the CLI has no whereis ref filter (--stray-content= is another verb, and naming it would run that verb instead),
 // and the legend's UNPARSED clause says so.
-inline std::string whereisDetailNext( const WhereResult& res, WhereisListing asked )
+inline std::string whereisDetailNext( const WhereResult& res, WhereisListing asked, std::string_view crawlScope = {} )
 {
     std::string call = nextFlag( "--whereis=", res.sym );
     switch( asked )
@@ -5178,21 +5179,21 @@ inline std::string whereisDetailNext( const WhereResult& res, WhereisListing ask
         case WhereisListing::All:  call += " --whereis-listing=all"; break;
         case WhereisListing::ShorterOfDefsAll: break;
     }
-    return nextAttrXml( call + " --detail=1" );
+    return nextAttrXml( call + " --detail=1" + std::string( crawlScope ) );   // #1202
 }
 
 // <unparsed blobs= rows= next=>: the other refs' (blob, path) pairs that held a parse-worthy row and confirm
 // nothing — the runaway guard left them (WhereisParseBudget) or the parser could not finish — and the rows of theirs
 // that read kind="text". next= rides only when the guard left some: --detail=1 lifts it. Absent when every
 // parse-worthy blob was parsed (or mirrored HEAD's), so an answer the guard never touched is byte-identical.
-inline void writeWhereisUnparsed( std::FILE* out, const WhereResult& res, WhereisListing asked )
+inline void writeWhereisUnparsed( std::FILE* out, const WhereResult& res, WhereisListing asked, std::string_view crawlScope = {} )
 {
     const BranchLabelCensus& c = res.branchLabels;
     if( c.leftByGuard + c.failed == 0 )
     {
         return;
     }
-    const std::string next = c.leftByGuard > 0 ? whereisDetailNext( res, asked ) : std::string();
+    const std::string next = c.leftByGuard > 0 ? whereisDetailNext( res, asked, crawlScope ) : std::string();
     rw::emitTo( out, "<unparsed blobs=\"{}\" rows=\"{}\"{}/>", c.leftByGuard + c.failed, c.textRows, next.c_str() );
 }
 
@@ -5228,7 +5229,7 @@ inline std::size_t whereisPageCutRows( const WhereResult& res, const ListedHits&
 // --detail=1 is NOT this call: it lifts the guard as well, which relabels a kind="text" call site kind="ref" (it leaves the
 // defs page), and it unpages a refs or all listing (25 MB for a hot name). The MCP `kind` filter is not carried
 // (whereisDetailNext says why).
-inline std::string whereisFullTextNext( const WhereResult& res, const WhereisPageView& v )
+inline std::string whereisFullTextNext( const WhereResult& res, const WhereisPageView& v, std::string_view crawlScope = {} )
 {
     std::string call = nextFlag( "--whereis=", res.sym ) + " --whereis-listing=";
     call += v.listed.attr.empty() ? std::string_view( "all" ) : v.listed.attr;
@@ -5244,7 +5245,7 @@ inline std::string whereisFullTextNext( const WhereResult& res, const WhereisPag
     {
         call += " --with-history";
     }
-    return nextAttrXml( call + " --whereis-full-text" );
+    return nextAttrXml( call + " --whereis-full-text" + std::string( crawlScope ) );   // #1202
 }
 
 // <t_cut rows= next= uncarried=>: rows= rows of this page print a t= preview (each carries t_bytes=, the whole line's bytes),
@@ -5253,18 +5254,18 @@ inline std::string whereisFullTextNext( const WhereResult& res, const WhereisPag
 // uncarried= names the dropped filter and the PREVIEW clause names the recovery (MCP whereis with full_text:true), review
 // D1, rule 5 (test/crossrefcheck.sh 5h, the D1 arm). An unfiltered page carries no uncarried= and is byte-identical.
 inline void writeWhereisTextCut( std::FILE* out, const WhereResult& res, const WhereisPageView& v, std::size_t cutRows,
-                                 const XmlEscaper& ex )
+                                 const XmlEscaper& ex, std::string_view crawlScope = {} )
 {
     if( cutRows > 0 )
     {
         const std::string uncarried = res.filter.empty() ? std::string() : ( " uncarried=\"" + ex( res.filter ) + "\"" );
-        rw::emitTo( out, "<t_cut rows=\"{}\"{}{}/>", cutRows, whereisFullTextNext( res, v ).c_str(), uncarried.c_str() );
+        rw::emitTo( out, "<t_cut rows=\"{}\"{}{}/>", cutRows, whereisFullTextNext( res, v, crawlScope ).c_str(), uncarried.c_str() );
     }
 }
 
 // The rows of the page, its <more hits=> remainder and the <refs count= next=> element (writeWhereisPage).
 inline void writeWhereisRows( std::FILE* out, const WhereResult& res, const ListedHits& listed, const PageWindow& hitPage,
-                              const std::string& headDate, const XmlEscaper& ex )
+                              const std::string& headDate, const XmlEscaper& ex, std::string_view crawlScope = {} )
 {
     const std::size_t listedCount = listed.rows.size();
     // The <more/> contract, restated because it was false here: shown + dropped == the listed rows, ALWAYS. The
@@ -5319,7 +5320,7 @@ inline void writeWhereisRows( std::FILE* out, const WhereResult& res, const List
     // page remainder, and a reader (or a gate) that reads "<more" as "this page was cut" must not see one here.
     if( listed.refsElided > 0 )
     {
-        rw::emitTo( out, "<refs count=\"{}\"{}/>", listed.refsElided, nextAttrXml( whereisRefsNext( res ) ) );
+        rw::emitTo( out, "<refs count=\"{}\"{}/>", listed.refsElided, nextAttrXml( whereisRefsNext( res, crawlScope ) ) );
     }
 }
 
@@ -5344,7 +5345,7 @@ inline PageWindow whereisHitWindow( std::size_t listedCount, std::size_t maxHits
 // Paging lives in its own entry point rather than as two defaulted parameters on writeWhereis() so the
 // un-paginated contract — the one the MCP `whereis` verb calls — keeps its exact three-argument shape.
 inline void writeWhereisListedPage( std::FILE* out, const WhereResult& res, std::size_t maxHits, int pageLimit, int pageOffset,
-                                    const ListedHits& listed )
+                                    const ListedHits& listed, std::string_view crawlScope = {} )
 {
     std::vector<char> esc;
     const XmlEscaper  ex = [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); };
@@ -5486,10 +5487,10 @@ inline void writeWhereisListedPage( std::FILE* out, const WhereResult& res, std:
     // text hit), which is a claim strong enough to override the line-removal oracle outright. So the fate
     // row is printed unless the index itself already proved the symbol is defined on HEAD.
     writeWhereisFate( out, res, ex );
-    writeWhereisUnparsed( out, res, listed.asked );
-    writeWhereisTextCut( out, res, WhereisPageView{ listed, hitPage, pageLimit, pageOffset }, cutRows, ex );
+    writeWhereisUnparsed( out, res, listed.asked, crawlScope );
+    writeWhereisTextCut( out, res, WhereisPageView{ listed, hitPage, pageLimit, pageOffset }, cutRows, ex, crawlScope );
 
-    writeWhereisRows( out, res, listed, hitPage, headDate, ex );
+    writeWhereisRows( out, res, listed, hitPage, headDate, ex, crawlScope );
     rw::emitRaw( out, "</whereis>" );
 }
 
@@ -5503,7 +5504,7 @@ inline void writeWhereisListedPage( std::FILE* out, const WhereResult& res, std:
 // the page that carries their attribute, so a reading the All page's ref rows trigger can tip either way). A tie serves All: equal
 // bytes, more rows. Both pages are rendered UNPAGED over the same row cap, so the choice is a fact of the answer, not
 // of --limit/--offset: every page of one answer lists the same rows. A render that fails serves All (the whole answer).
-inline ListedHits whereisServedListing( const WhereResult& res, std::size_t maxHits, WhereisListing listing )
+inline ListedHits whereisServedListing( const WhereResult& res, std::size_t maxHits, WhereisListing listing, std::string_view crawlScope = {} )
 {
     if( listing != WhereisListing::ShorterOfDefsAll )
     {
@@ -5546,8 +5547,8 @@ inline ListedHits whereisServedListing( const WhereResult& res, std::size_t maxH
     {
         return defs;
     }
-    const Rendered defsPage = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, 0, 0, defs ); } );
-    const Rendered allPage  = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, 0, 0, all ); } );
+    const Rendered defsPage = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, 0, 0, defs, crawlScope ); } );
+    const Rendered allPage  = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, 0, 0, all, crawlScope ); } );
     const bool     defsShorter = defsPage.ok && allPage.ok && defsPage.text.size() < allPage.text.size()
                               && compactDeliveredBytesOrWritten( defsPage.text, "whereis" )
                                      < compactDeliveredBytesOrWritten( allPage.text, "whereis" );
@@ -5563,20 +5564,20 @@ inline ListedHits whereisServedListing( const WhereResult& res, std::size_t maxH
 // saved 92 B and its disclosure cost 250). So a served page is byte-identical to the same page whole, or strictly shorter
 // in both postures. A tie, or a render that fails, serves the page whole (the whole answer).
 inline void writeWhereisServedPage( std::FILE* out, const WhereResult& res, std::size_t maxHits, int pageLimit, int pageOffset,
-                                    WhereisListing listing )
+                                    WhereisListing listing, std::string_view crawlScope = {} )
 {
     // The LISTED rows (WhereisListing): indices into res.hits, in the hit list's own order, so a listing is a
     // subsequence of the whole list and its rows print byte-identically to the same rows of listing=all.
-    const ListedHits listed = whereisServedListing( res, maxHits, listing );
+    const ListedHits listed = whereisServedListing( res, maxHits, listing, crawlScope );
     ListedHits       previewed = listed;
     previewed.textPreview      = !res.textWhole;
     if( whereisPageCutRows( res, previewed, whereisHitWindow( listed.rows.size(), maxHits, pageLimit, pageOffset ) ) == 0 )
     {
-        writeWhereisListedPage( out, res, maxHits, pageLimit, pageOffset, listed );
+        writeWhereisListedPage( out, res, maxHits, pageLimit, pageOffset, listed, crawlScope );
         return;
     }
-    const Rendered cutPage   = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, pageLimit, pageOffset, previewed ); } );
-    const Rendered wholePage = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, pageLimit, pageOffset, listed ); } );
+    const Rendered cutPage   = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, pageLimit, pageOffset, previewed, crawlScope ); } );
+    const Rendered wholePage = renderToString( [ & ]( std::FILE* f ) { writeWhereisListedPage( f, res, maxHits, pageLimit, pageOffset, listed, crawlScope ); } );
     const bool     cutShorter = cutPage.ok && wholePage.ok && cutPage.text.size() < wholePage.text.size()
                              && compactDeliveredBytesOrWritten( cutPage.text, "whereis" )
                                     < compactDeliveredBytesOrWritten( wholePage.text, "whereis" );
@@ -5585,7 +5586,7 @@ inline void writeWhereisServedPage( std::FILE* out, const WhereResult& res, std:
         rw::emitRaw( out, ( cutShorter ? cutPage.text : wholePage.text ).c_str() );
         return;
     }
-    writeWhereisListedPage( out, res, maxHits, pageLimit, pageOffset, listed );
+    writeWhereisListedPage( out, res, maxHits, pageLimit, pageOffset, listed, crawlScope );
 }
 
 // REDACT-TOUCH: a hit's t= is a source line, so every hit's line is redacted BEFORE the listing is chosen and a long line is
@@ -5617,15 +5618,15 @@ inline std::optional<WhereResult> whereisRedacted( const WhereResult& res, Redac
 // One --whereis answer page (writeWhereisServedPage) over the redacted lines. `redact`: the run's tally, counting the
 // secrets of the rows this page prints (nullptr: --no-redact, every line verbatim).
 inline void writeWhereisPage( std::FILE* out, const WhereResult& raw, std::size_t maxHits, int pageLimit, int pageOffset,
-                              WhereisListing listing, RedactCounts* redact )
+                              WhereisListing listing, RedactCounts* redact, std::string_view crawlScope = {} )
 {
     const std::optional<WhereResult> redacted = whereisRedacted( raw, redact );
-    writeWhereisServedPage( out, redacted ? *redacted : raw, maxHits, pageLimit, pageOffset, listing );
+    writeWhereisServedPage( out, redacted ? *redacted : raw, maxHits, pageLimit, pageOffset, listing, crawlScope );
     if( !redacted )
     {
         return;   // no line held a credential shape (or redaction is off): nothing to count
     }
-    const ListedHits  listed = whereisServedListing( *redacted, maxHits, listing );   // the listing the page above served
+    const ListedHits  listed = whereisServedListing( *redacted, maxHits, listing, crawlScope );   // the listing the page above served
     const PageWindow  window = whereisHitWindow( listed.rows.size(), maxHits, pageLimit, pageOffset );
     std::string       scratch;
     for( std::size_t k = window.begin; k < window.end; ++k )

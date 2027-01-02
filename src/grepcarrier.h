@@ -307,14 +307,14 @@ inline std::vector<GrepCarrier> grepCarriers( const IngestResult& ing, const Val
 // on the hit's own line cannot give. "" otherwise: the at verb on the top hit stays the follow-up. The CLI grep root
 // and the MCP grep twin both call it; each caller keeps its cut-answer rule (the next page) ahead of this one.
 inline std::string grepCarrierNext( const IngestResult& ing, std::span<const GrepHit> hits, std::span<const GrepEncRow> rows,
-                                    std::span<const GrepCarrier> carriers )
+                                    std::span<const GrepCarrier> carriers, std::string_view crawlScope = {} )
 {
     const std::size_t top = grepTopHitRow( hits, rows );
     if( top >= rows.size() || top >= carriers.size() || !carriers[top].readsKnown || carriers[top].reads == 0 )
     {
         return {};
     }
-    return nextFlag( "--uses=", ing.symbols[ hits[0].enclosingId ].name );
+    return nextFlag( "--uses=", ing.symbols[ hits[0].enclosingId ].name ) + std::string( crawlScope );   // #1202: the reads page reads the same corpus
 }
 
 // The two list attributes as plain text items (the emitters escape them for their own dialect): reads_at= as

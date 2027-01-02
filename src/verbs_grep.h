@@ -375,7 +375,7 @@ GrepPageCarriers grepPageCarriers( const MainDispatch& d, std::span<const rw::Gr
     if( !rich )
     {
         ASSUME( source.stop.has_value(), "grepReadsIngest returns nothing only after a DISCLOSE named the stop" );
-        const std::string next = rw::nextFlag( "--uses=", ing.symbols[ hits[0].enclosingId ].name );
+        const std::string next = rw::nextFlag( "--uses=", ing.symbols[ hits[0].enclosingId ].name ) + crawlScopeFlags( d.cfg );   // #1202: reads_next= replays the corpus
         return { rw::grepCarriers( ing, vri, rows, nullptr ),
                  std::string( " reads_skipped=\"" ) + std::string( kGrepReadsSkippedName[ static_cast<std::size_t>( *source.stop ) ] ) + "\"" + rw::nextAttrXml( next, "reads_next" ) };
     }
@@ -385,7 +385,8 @@ GrepPageCarriers grepPageCarriers( const MainDispatch& d, std::span<const rw::Gr
 // count-floor: callers= beside evidence of a miss for THAT row is a floor (countfloor.h). Computed once per page, before
 // the legend, so the full dialect defines callers_floor= exactly when a row carries it; the MCP twin calls the same
 // function over the same rows (mcpverbs.h grepEnclosingJson), so the two surfaces cannot disagree.
-std::vector<rw::CallerFloor> grepEncFloors( const rw::IngestResult& ing, const rw::Graph& g, std::span<const rw::GrepEncRow> rows )
+std::vector<rw::CallerFloor> grepEncFloors( const rw::IngestResult& ing, const rw::Graph& g, std::span<const rw::GrepEncRow> rows,
+                                             std::string_view crawlScope = {} )
 {
     std::vector<std::vector<rw::NodeId>> rowIds;
     rowIds.reserve( rows.size() );
@@ -393,7 +394,7 @@ std::vector<rw::CallerFloor> grepEncFloors( const rw::IngestResult& ing, const r
     {
         rowIds.push_back( row.ids );
     }
-    return rw::callerFloors( ing, g, rowIds );
+    return rw::callerFloors( ing, g, rowIds, nullptr, crawlScope );
 }
 
 // count-floor (countfloor.h): the full dialect's reading of a row's own floor marker — no attribute=value literal (this
@@ -432,7 +433,8 @@ inline constexpr const char* kGrepEncFloorClause =
 
 // R1a <suggest> emission, lifted out of emitGrepReport for the same reason. What to suggest is
 // search.h's grepZeroHitSuggestions (shared with the MCP twin); this is pure serialization.
-void emitGrepSuggest( const rw::IngestResult& ing, const std::string& pat, bool regex, std::vector<char>& esc )
+void emitGrepSuggest( const rw::IngestResult& ing, const std::string& pat, bool regex, std::vector<char>& esc,
+                      std::string_view crawlScope = {} )
 {
     using namespace rw;
     const GrepZeroHitSuggestions sug = grepZeroHitSuggestions( ing, pat, regex );
@@ -453,7 +455,7 @@ void emitGrepSuggest( const rw::IngestResult& ing, const std::string& pat, bool 
         // backgrounds the command); a raw `'` is legal XML here, so `--for='total area'` is both well-formed and the call
         // a shell runs, and a one-word pattern needs no quotes at all (`--for=perimeterr`). As before, the value is a shell
         // line (it needs a shell or shlex to split), like every other next=. One next= escaper: nextverb.h.
-        rw::emitTo( stdout, "{}", rw::nextAttrXml( rw::nextFlag( "--for=", pat ) ) );
+        rw::emitTo( stdout, "{}", rw::nextAttrXml( rw::nextFlag( "--for=", pat ) + std::string( crawlScope ) ) );   // #1202
     }
     rw::emitTo( stdout, "/>" );
 }
@@ -605,12 +607,14 @@ std::string grepRootNext( const rw::Config& cfg, const std::string& pat, bool is
 {
     if( const std::string metaRegex = cfg.grepRegex || rw::grepPatternMeta( pat ).empty() ? std::string() : rw::grepMetaRegex( pat ); !metaRegex.empty() )
     {
-        return rw::nextFlag( "--regex=", metaRegex );
+        // #1202: this branch is checked BEFORE the page branch, so it wins on exactly the answers whose
+        // continuation names a re-run — it replays the crawl scope too.
+        return rw::nextFlag( "--regex=", metaRegex ) + crawlScopeFlags( cfg );
     }
     if( isCut )
     {
         return rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --offset=" + std::to_string( pageEnd ) + " --legend=compact"
-               + reportSwitchNext( cfg );   // I6: a spelled --answer-grade= continues
+               + reportSwitchNext( cfg ) + crawlScopeFlags( cfg );   // I6: a spelled --answer-grade= continues; #1202: the page replays the corpus
     }
     if( std::string carrier = carrierNext(); !carrier.empty() )
     {
@@ -618,9 +622,9 @@ std::string grepRootNext( const rw::Config& cfg, const std::string& pat, bool is
     }
     if( const std::string at = topHitAt(); !at.empty() )
     {
-        return rw::nextFlag( "--at=", at );
+        return rw::nextFlag( "--at=", at ) + crawlScopeFlags( cfg );
     }
-    return rw::nextFlag( "--for=", pat );
+    return rw::nextFlag( "--for=", pat ) + crawlScopeFlags( cfg );
 }
 
 // §R-J <unindexed> emission, lifted out of emitGrepReport for the same reason emitGrepEncRows/
@@ -741,9 +745,9 @@ std::string grepHeldAttrs( const rw::GrepTierReport& tier, const rw::Config& cfg
     {
         held += ( held.empty() ? "" : "," ) + std::string( pathFor( f ) );
     }
-    const std::string next = rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --grep-in=any";
-    return " held_files=\"" + std::to_string( tier.heldFiles ) + "\" held=\"" + std::string( rw::escapeXml( held, esc ) ) + "\" held_next=\""
-         + std::string( rw::escapeXml( next, esc ) ) + "\"";
+    const std::string next = rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --grep-in=any" + crawlScopeFlags( cfg );
+    return " held_files=\"" + std::to_string( tier.heldFiles ) + "\" held=\"" + std::string( rw::escapeXml( held, esc ) ) + "\""
+           + rw::nextAttrXml( next, "held_next" );   // #1202: the one next= escaper keeps ' raw
 }
 inline constexpr std::string_view kGrepHeldLegend =
     "held_files=N: N files whose EVERY hit was held back (no row names them); held= the first 5 paths; held_next= serves every tier. ";
@@ -1227,7 +1231,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     const PageWindow           grepPage = pageWindow( hitCount, rowCap, cfg.pageOffset );
     const std::vector<GrepHit> hits     = grepEnrichPage( ing, found, grepPage.begin, grepPage.end - grepPage.begin, cfg.grepBefore, cfg.grepAfter );
     const std::vector<GrepEncRow>  encRows   = grepEnclosingRows( ing, g, std::span<const GrepHit>( hits ) );   // R1b, before the legend
-    const std::vector<CallerFloor> encFloors = grepEncFloors( ing, g, encRows );
+    const std::vector<CallerFloor> encFloors = grepEncFloors( ing, g, encRows, crawlScopeFlags( cfg ) );   // #1202: floor_next= replays the corpus
     const GrepPageCarriers         pageCarriers = grepPageCarriers( d, hits, encRows );   // L4, before the legend
     const std::vector<GrepCarrier>& encCarriers = pageCarriers.carriers;
     const bool anyCarrierAttr = std::ranges::any_of( encCarriers, []( const GrepCarrier& c ) { return ( c.readsKnown && c.reads > 0 ) || !c.vals.empty(); } );
@@ -1507,7 +1511,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
         *d.pageRowsOut = std::max( grepPage.end - grepPage.begin, auxPage.end - auxPage.begin );
     }
     const std::string grepNext = grepRootNext( cfg, pat, grepPage.end < hitCount || auxPage.end < aux.hits.size() || ( hitsCapped != 0 && grepPage.end > grepPage.begin ), pageEnd,
-                                               [ & ] { return rw::grepCarrierNext( ing, hits, encRows, encCarriers ); },
+                                               [ & ] { return rw::grepCarrierNext( ing, hits, encRows, encCarriers, crawlScopeFlags( cfg ) ); },
                                                [ & ] { return hits.empty() ? std::string() : std::string( pathFor( hits[ 0 ].fileId ) ) + ":" + std::to_string( hits[ 0 ].line ); } );
     if( !grepGrade.empty() )
     {
@@ -1618,7 +1622,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     // would misdescribe an answer that already found what it was looking for.
     if( hitCount == 0 && aux.hits.empty() )
     {
-        emitGrepSuggest( ing, pat, cfg.grepRegex, esc );
+        emitGrepSuggest( ing, pat, cfg.grepRegex, esc, crawlScopeFlags( cfg ) );
     }
     else if( reading == GrepZeroReading::Respelled )
     {

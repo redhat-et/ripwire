@@ -567,6 +567,7 @@ std::string lintFindingsNext( const rw::Config& cfg, const std::vector<RuleCap>&
     {
         inv += " --sarif";   // the SARIF run's findingsNext re-runs in the dialect it was read from (rv-knob-honesty-068 N4)
     }
+    inv += crawlScopeFlags( cfg );   // #1202: the floor-lifting re-run reads the same corpus this one did
     ENSURES( !inv.empty() && inv.front() == '-', "a findings_next= is a pasteable flag list (--lint or --lint-rules leads)" );
     return inv;
 }
@@ -1416,7 +1417,7 @@ inline constexpr std::string_view kPatternQualifiedLegend =
 // is the first of `$O`, `$RECV`, `$RW_RECEIVER`, `$RW_RECEIVER2`, ... the pattern does not already spell, so it never
 // binds to one of the pattern's own metavariables (CR #624). `op` is the member operator every counted call shares
 // (`->` or `?.`), else `.`.
-inline std::string memberPatternNext( std::string_view pattern, std::string_view op )
+inline std::string memberPatternNext( std::string_view pattern, std::string_view op, std::string_view crawlScope = {} )
 {
     std::size_t start = 0;
     while( start < pattern.size() && ( pattern[start] == ' ' || pattern[start] == '\t' ) )
@@ -1458,11 +1459,11 @@ inline std::string memberPatternNext( std::string_view pattern, std::string_view
     {
         return {};
     }
-    return rw::nextFlag( "--pattern=", next );
+    return rw::nextFlag( "--pattern=", next ) + std::string( crawlScope );   // #1202: the re-run scans the same corpus
 }
 
 // The member near-miss attributes, in reading order: the count, its floor and arrow facts, then the pasteable next=.
-inline std::string memberNearMissAttrs( const PatternSearchOutcome& ps, std::string_view pattern )
+inline std::string memberNearMissAttrs( const PatternSearchOutcome& ps, std::string_view pattern, std::string_view crawlScope = {} )
 {
     // the operator next= spells is one the counted calls use (CodeRabbit 4570578110): `.` while any dot call is among them, else
     // `->`, else `?.` (a fixed priority: C++ `p->f(1)` beside JS `o?.f(1)` with no dot call took `.`, which matched neither)
@@ -1472,7 +1473,7 @@ inline std::string memberNearMissAttrs( const PatternSearchOutcome& ps, std::str
          + ( ps.memberArrow > 0 ? " unmatched_member_arrow=\"" + std::to_string( ps.memberArrow ) + "\"" : std::string() )
          + ( ps.memberOptChain > 0 ? " unmatched_member_optchain=\"" + std::to_string( ps.memberOptChain ) + "\"" : std::string() )
          + ( ps.memberCapped > 0 ? std::string( " unmatched_member_capped=\"1\"" ) : std::string() )
-         + rw::nextAttrXml( memberPatternNext( pattern, op ) );
+         + rw::nextAttrXml( memberPatternNext( pattern, op, crawlScope ) );
 }
 
 // Compile the pattern for every served grammar, decide refusal-or-proceed, run the walk, and assemble the
@@ -1769,7 +1770,7 @@ int runPatternVerb( const rw::Config& cfg, const LintAnswerView& view )
     // identical per-file skip). Absent when nothing was refused.
     const std::string patNestRefusedAttr = nestRefusedAttr( ing )
         + ( ps.qualifiedUnmatched > 0 ? " unmatched_qualified=\"" + std::to_string( ps.qualifiedUnmatched ) + "\"" : std::string() )
-        + ( memberNearMiss ? memberNearMissAttrs( ps, cfg.pattern ) : std::string() );
+        + ( memberNearMiss ? memberNearMissAttrs( ps, cfg.pattern, crawlScopeFlags( cfg ) ) : std::string() );
     lintPrintOut( "<pattern hits=\"{}\"{} hits_capped=\"{}\" q=\"{}\" grammars=\"{}\" shapes=\"{}\" unsupported=\"{}\"{}{} eligible_files=\"{}\" skipped_files=\"{}\" of_files=\"{}\"{}{}>",
                 ps.matches.size(),
                 rw::pageDisclosure( ppab, sizeof( ppab ), patShown, ps.matches.size(), patPage.end, cfg.pageLimit, cfg.pageOffset, true,
@@ -2207,6 +2208,7 @@ inline std::string lintPageNext( const rw::Config& cfg, std::size_t windowEnd, s
     if( cfg.lintMaxPerRule > 0 )    { add( "--lint-max-per-rule=" + std::to_string( cfg.lintMaxPerRule ) ); }
     if( cfg.namingLocals )          { add( "--naming-locals" ); }
     if( !cfg.withProfile.empty() )  { add( rw::nextFlag( "--with-profile=", cfg.withProfile ) ); }
+    inv += crawlScopeFlags( cfg );
     return rw::pagedNext( inv, cfg.pageLimit, windowEnd );
 }
 

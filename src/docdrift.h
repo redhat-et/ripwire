@@ -2842,7 +2842,7 @@ inline void writeWeakDisclosures( std::FILE* out, const DriftResult& res, std::s
 // Empty when NO listing was cut, which is what keeps an uncut root byte-identical to what it was. Its own
 // function rather than a prepass inside the emitter: two scans and a predicate are a fact about the
 // document, and folding them into writeDocDriftPage took that function from ccx 12 to 19, past the bar.
-inline std::string docDriftNextAttr( const DriftResult& res, const PageWindow& docPage, std::size_t anchorCap )
+inline std::string docDriftNextAttr( const DriftResult& res, const PageWindow& docPage, std::size_t anchorCap, std::string_view crawlScope = {} )
 {
     bool cut = false;
     for( std::size_t docIndex = docPage.begin; docIndex < docPage.end && !cut; ++docIndex )
@@ -2853,7 +2853,8 @@ inline std::string docDriftNextAttr( const DriftResult& res, const PageWindow& d
     {
         cut = res.weakGroups[ groupIndex ].rows.size() > anchorCap;
     }
-    return cut ? nextAttrXml( "--doc-drift --detail=1" ) : std::string();
+    // #1202: the follow-up replays the crawl scope, so the detail page reads the same corpus this one did.
+    return cut ? nextAttrXml( std::string( "--doc-drift --detail=1" ) + std::string( crawlScope ) ) : std::string();
 }
 
 // C1 F-06 (2026-09-10). The finding: --doc-drift sits in cli.h's honorsPaging set, but --limit reached
@@ -2888,7 +2889,7 @@ inline std::string docDriftNextAttr( const DriftResult& res, const PageWindow& d
 // Paging lives in its own entry point rather than as two more defaulted parameters, so writeDocDrift()'s
 // contract — the one the MCP `doc_drift` verb calls — keeps its exact shape.
 inline void writeDocDriftPage( std::FILE* out, const DriftResult& res, std::size_t maxPerDoc, bool gateability,
-                               int pageLimit, int pageOffset )
+                               int pageLimit, int pageOffset, std::string_view crawlScope = {} )
 {
     std::vector<char> esc;
     const XmlEscaper  ex = [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); };
@@ -2903,7 +2904,7 @@ inline void writeDocDriftPage( std::FILE* out, const DriftResult& res, std::size
 
     const std::size_t anchorCap = maxPerDoc;   // C1 F-06: --detail lifts it, --limit deliberately does not (see above)
 
-    const std::string docDriftNext = docDriftNextAttr( res, docPage, anchorCap );
+    const std::string docDriftNext = docDriftNextAttr( res, docPage, anchorCap, crawlScope );
 
     std::fputs( kDocDriftLegend, out );
     // §L10b: the <history> clause only when --with-history actually made that element reachable — an

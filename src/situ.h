@@ -2404,7 +2404,8 @@ inline constexpr std::string_view kTestGateRunLegend = rw::kRunHintLegendClause;
 // (quality.h is included after this header; the static_assert beside kCcxBar keeps the two in step).
 inline constexpr std::uint32_t kTestGateCcxBarMirror = 15;
 
-inline std::string testGateNextInvocation( const IngestResult& ing, const TestGateResult& r, const TestRunnerIndex& runners )
+inline std::string testGateNextInvocation( const IngestResult& ing, const TestGateResult& r, const TestRunnerIndex& runners,
+                                           std::string_view crawlScope = {} )
 {
     for( const std::uint32_t f : r.tests )
     {
@@ -2414,15 +2415,18 @@ inline std::string testGateNextInvocation( const IngestResult& ing, const TestGa
     {
         if( const std::string cmd = runners.commandForScript( gate.fileId ); !cmd.empty() ) { return cmd; }
     }
+    // #1202: the two ripwire follow-ups replay the crawl scope (the shell-command branches above are
+    // not ripwire invocations and must not carry a flag).
     if( !r.untested.empty() && r.untested[ 0 ] < ing.symbols.size() )
     {
-        return nextFlag( "--callers=", ing.symbols[ r.untested[ 0 ] ].name );
+        return nextFlag( "--callers=", ing.symbols[ r.untested[ 0 ] ].name ) + std::string( crawlScope );
     }
-    return "--situ";
+    return "--situ" + std::string( crawlScope );
 }
 
 inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const Graph& g, const TestGateResult& r,
-                                 const std::string& root = {}, int pageLimit = 0, int pageOffset = 0 )
+                                 const std::string& root = {}, int pageLimit = 0, int pageOffset = 0,
+                                 std::string_view crawlScope = {} )
 {
     std::vector<char> esc;
     const auto         ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
@@ -2501,7 +2505,7 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
                   r.unused.empty() ? std::string() : std::format( " unused=\"{}\"", r.unused.size() ),   // AF5: absent at zero
                   tgNameBound.c_str(),   // lane G6: the changed symbols no walk can reach; absent at zero
                   testGateGranularityAttrXml( r ).c_str(),   // the symbol-granular change set; absent without hunk evidence
-                  nextAttrXml( testGateNextInvocation( ing, r, gateRunners ) ).c_str()  );   // P3 (L7)
+                  nextAttrXml( testGateNextInvocation( ing, r, gateRunners, crawlScope ) ).c_str()  );   // P3 (L7)
     rw::emitRaw( out, tgRows.text.c_str() );   // E1: <g> where no runner is derivable; PATH-FOLD: pf= where the listing folds
     for( const ShellGateObligation& gate : r.shellGates.obligations )
     {
@@ -2532,7 +2536,8 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
 // (pagingDisclosure, kJsonPageSyntax). The legend a JSON caller cannot see is why the KEYS have to be
 // self-describing: `shown` next to two arrays was ambiguous in a way `shown_untested` cannot be.
 inline void writeTestGateReportJson( std::FILE* out, const IngestResult& ing, const Graph& g, const TestGateResult& r,
-                                     const std::string& root = {}, int pageLimit = 0, int pageOffset = 0 )
+                                     const std::string& root = {}, int pageLimit = 0, int pageOffset = 0,
+                                     std::string_view crawlScope = {} )
 {
     // r26-stamp Task A: the JSON sibling of the XML at= anchor — "at":null (never a fake sha) on a non-git root.
     const std::string atVal  = gitstamp::stampAt( root );
@@ -2574,7 +2579,7 @@ inline void writeTestGateReportJson( std::FILE* out, const IngestResult& ing, co
                  atJson.c_str(), tgJRootJson.c_str(),   // M12: root= rides only when the document has rows (same gate as the XML twin)
                  declinedCallsKeyJson( r.declinedCalls ).c_str(),                // the XML twin's declined_calls=
                  unusedItemsJsonField( r.unused, []( std::string_view v ) { return std::string( jsonStr( v ) ); } ).c_str(),   // AF5: the XML twin's <unused> rows
-                 nextFieldJson( testGateNextInvocation( ing, r, gateRunnersJ ) ).c_str()  );   // P3 (L7): the XML twin's next=
+                 nextFieldJson( testGateNextInvocation( ing, r, gateRunnersJ, crawlScope ) ).c_str()  );   // P3 (L7): the XML twin's next=
     const TestRunnerIndex gateRunners( ing, root );                       // §P11.4, the JSON sibling of the XML run=
     const auto            jesc = []( std::string_view s ) { return jsonStr( s ); };
     rw::emitRaw( out, testRowsJoined( gateRunners, evidenceRowsOut( r.testRows, EvDialect::Json, tgJPathRel ), TestRowShape{ RowDialect::Json, "p" }, jesc, "," ).c_str() );   // E1: the XML twin's <g>, "p" an array
