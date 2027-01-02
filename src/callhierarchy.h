@@ -206,7 +206,7 @@ struct ClosureBlocksOut
     std::string rows;
 };
 inline ClosureBlocksOut closureBlocks( const IngestResult& ing, const Graph& g, std::span<const NodeId> closures, bool singleRoot,
-                                       std::string_view rootPrefix, bool json )
+                                       std::string_view rootPrefix, bool json, std::string_view crawlScope = {} )
 {
     if( closures.empty() )
     {
@@ -237,7 +237,7 @@ inline ClosureBlocksOut closureBlocks( const IngestResult& ing, const Graph& g, 
         const std::vector<NodeId> rows  = closureCalleeRows( ing, g, inner );
         const std::size_t         shown = std::min( rows.size(), kClosureRows );
         const bool                cut   = shown < rows.size();
-        const std::string         next  = cut ? nextFlag( "--callees=", sel( is ) ) : std::string();
+        const std::string         next  = cut ? nextFlag( "--callees=", sel( is ) ) + std::string( crawlScope ) : std::string();   // #1202: the closure page reads the same corpus
         if( json )
         {
             out += std::string( b == 0 ? "" : "," ) + "{\"n\":\"" + jsonStr( is.name ) + "\",\"p\":\"" + jsonStr( rel( is ) ) + "\",\"via\":\"closure\",\"count\":"
@@ -554,21 +554,24 @@ MacroCeilingCut macroCeiling( std::span<const NodeId> via, FileOf&& fileOf, std:
     return cut;
 }
 // The root's disclosure of a cut, in each dialect: ` via_macro_capped="N" via_macro_next="--VERB=MACRO"`; "" when nothing was cut.
-inline std::string viaMacroCappedAttrXml( const IngestResult& ing, const MacroCeilingCut& cut, std::string_view verbFlag )
+// `scope` (#1202): crawlScopeFlags( cfg ) — the continuation replays the corpus, "" at the defaults.
+inline std::string viaMacroCappedAttrXml( const IngestResult& ing, const MacroCeilingCut& cut, std::string_view verbFlag,
+                                          std::string_view scope = {} )
 {
     if( cut.withheld == 0 || cut.next >= ing.symbols.size() )
     {
         return {};
     }
-    std::vector<char> esc;
-    return " via_macro_capped=\"" + std::to_string( cut.withheld ) + "\" via_macro_next=\""
-         + std::string( escapeXml( nextFlag( verbFlag, ing.symbols[ cut.next ].name ), esc ) ) + "\"";
+    return " via_macro_capped=\"" + std::to_string( cut.withheld ) + "\""
+           + nextAttrXml( nextFlag( verbFlag, ing.symbols[ cut.next ].name ) + std::string( scope ), "via_macro_next" );   // #1202: the one next= escaper keeps ' raw
 }
-inline std::string viaMacroCappedKeyJson( const IngestResult& ing, const MacroCeilingCut& cut, std::string_view verbFlag )
+inline std::string viaMacroCappedKeyJson( const IngestResult& ing, const MacroCeilingCut& cut, std::string_view verbFlag,
+                                          std::string_view scope = {} )
 {
     return cut.withheld == 0 || cut.next >= ing.symbols.size()
          ? std::string()
-         : ",\"via_macro_capped\":" + std::to_string( cut.withheld ) + ",\"via_macro_next\":\"" + jsonStr( nextFlag( verbFlag, ing.symbols[ cut.next ].name ) ) + "\"";
+         : ",\"via_macro_capped\":" + std::to_string( cut.withheld ) + ",\"via_macro_next\":\""
+               + jsonStr( std::string( nextFlag( verbFlag, ing.symbols[ cut.next ].name ) ) + std::string( scope ) ) + "\"";
 }
 struct MacroSeeThrough
 {

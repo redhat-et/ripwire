@@ -17995,7 +17995,7 @@ inline std::string importTierRollupAttrXml( const ImportTier& t )
     return " importers_tests=\"" + std::to_string( t.testImporters ) + "\"" + rw::nextAttrXml( t.topDirs, "importers_dirs" );
 }
 
-inline void sizeImportTier( ImportTier& t, int pageLimit, std::string_view sym = {} )
+inline void sizeImportTier( ImportTier& t, int pageLimit, std::string_view sym = {}, std::string_view crawlScope = {} )
 {
     // idea #6: an UMBRELLA def file's importers are counted, not listed, unless --limit asks for rows — a list of every
     // file that includes tmux.h answers nothing about SYM (round-2 tmux-09: 40 such rows, the two gold files absent).
@@ -18005,7 +18005,7 @@ inline void sizeImportTier( ImportTier& t, int pageLimit, std::string_view sym =
     t.next.clear();
     if( t.capped && !sym.empty() )
     {
-        t.next = rw::nextFlag( "--impact=", sym ) + " --limit=" + std::to_string( t.files.size() );
+        t.next = rw::nextFlag( "--impact=", sym ) + " --limit=" + std::to_string( t.files.size() ) + std::string( crawlScope );   // #1202: importers_next= replays the corpus
     }
     // Emitted UNCONDITIONALLY, zero included: an absent importers= reads as "this build cannot measure it",
     // and a shown_ without its capped= is the missing-attribute ambiguity pageview.h rule 3 forbids.
@@ -18324,7 +18324,8 @@ inline std::size_t impactRollupCap( std::span<const ImpactFileRow> rows, int pag
 
 inline ImpactFileRollup impactFileRollup( const IngestResult& ing, std::span<const NodeId> reach, const std::vector<std::uint32_t>& depth,
                                           int pageLimit, std::string_view sym, bool windowCut,
-                                          const std::vector<char>& hedgeProven = kNoImpactHedge, const ImpactTypeFold* type = nullptr )
+                                          const std::vector<char>& hedgeProven = kNoImpactHedge, const ImpactTypeFold* type = nullptr,
+                                          std::string_view crawlScope = {} )
 {
     ImpactFileRollup          r;
     if( !impactRollupRides( windowCut, type ) )
@@ -18362,7 +18363,7 @@ inline ImpactFileRollup impactFileRollup( const IngestResult& ing, std::span<con
     r.capped = r.shown < r.rows.size();
     if( r.capped && !sym.empty() )
     {
-        r.next = rw::nextFlag( "--impact=", sym ) + " --limit=" + std::to_string( r.rows.size() );
+        r.next = rw::nextFlag( "--impact=", sym ) + " --limit=" + std::to_string( r.rows.size() ) + std::string( crawlScope );   // #1202: files_next= replays the corpus
     }
     ENSURES( r.shown <= r.rows.size(), "the rollup page is a prefix of the ranked files" );
     return r;

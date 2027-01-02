@@ -89,11 +89,12 @@ inline UseForm useFormOf( const Symbol& s ) noexcept
 //
 // A `.h` definition is the exception: the grammar reads it as C++, but its users are as often `.c` files, whose reads the
 // uses verb never sees — so a header's NotCalls symbol gets the literal scan too (`struct cell` in a.h used in a.c).
-inline std::string countFloorNext( const IngestResult& ing, const Symbol& s )
+inline std::string countFloorNext( const IngestResult& ing, const Symbol& s, std::string_view crawlScope = {} )
 {
     const std::string_view path    = s.fileId < ing.files.size() ? std::string_view( ing.files[ s.fileId ] ) : std::string_view();
     const bool             literal = useFormOf( s ) == UseForm::NotCalls && ( !langFacts( s.lang ).valueUsesArmed || path.ends_with( ".h" ) );
-    return nextFlag( literal ? "--grep=" : "--uses=", s.name );
+    // #1202: the follow-up that proves a floored count replays the crawl scope, so it counts the same corpus.
+    return nextFlag( literal ? "--grep=" : "--uses=", s.name ) + std::string( crawlScope );
 }
 
 // USES-UNARMED-DISCLOSE (B31). The uses verb's count= lists call, value, import and extends sites always, and read, write
@@ -341,7 +342,7 @@ inline bool hasValueUse( const IngestResult& ing, const ValueRefIndex& vri, std:
 // and only when a Calls row is still undecided after the cheaper evidence. Evidence, cheapest first: the use form, the
 // declined calls, the unbound same-name calls, the value uses.
 inline std::vector<CallerFloor> callerFloors( const IngestResult& ing, const Graph& g, std::span<const std::vector<NodeId>> sets,
-                                              const ValueRefIndex* vri = nullptr )
+                                              const ValueRefIndex* vri = nullptr, std::string_view crawlScope = {} )
 {
     std::vector<CallerFloor> out( sets.size() );
     countfloor::RowsOfName   rowsOfName;
@@ -398,7 +399,7 @@ inline std::vector<CallerFloor> callerFloors( const IngestResult& ing, const Gra
     {
         if( out[i].isFloor )
         {
-            out[i].next = countFloorNext( ing, ing.symbols[ sets[i][0] ] );
+            out[i].next = countFloorNext( ing, ing.symbols[ sets[i][0] ], crawlScope );
         }
     }
     return out;

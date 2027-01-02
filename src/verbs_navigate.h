@@ -227,9 +227,11 @@ inline int refuseNotFoundWithAnswer( const rw::IngestResult& ing, const rw::Conf
 
 // BAND DC (DC2, handoffwindow.h directRootAllNext): the complete call a windowing --callers root names; "" on a page that is the
 // whole answer. Callers only: the callees direction pages the same way but is in no measured population, so it makes no claim.
-inline std::string callersAllNext( bool wantCallers, std::string_view sym, bool windows, std::size_t rowTotal )
+inline std::string callersAllNext( bool wantCallers, std::string_view sym, bool windows, std::size_t rowTotal, std::string_view crawlScope = {} )
 {
-    return wantCallers ? rw::directRootAllNext( "--callers=", sym, windows, rowTotal ) : std::string();
+    // #1202: the complete call replays the crawl scope, so the listing it names reads the same corpus.
+    const std::string call = wantCallers ? rw::directRootAllNext( "--callers=", sym, windows, rowTotal ) : std::string();
+    return call.empty() ? call : call + std::string( crawlScope );
 }
 
 inline int emitCallHierarchyAlt( const rw::Config& cfg, const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& result,
@@ -247,7 +249,7 @@ inline int emitCallHierarchyAlt( const rw::Config& cfg, const rw::IngestResult& 
     const auto        ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
     const std::string chVrNext = "--uses=" + std::string( sym );
     // lane ix2-slice (IX-2 P2): the callees form's closure blocks — root closures= and the <in> blocks, absent with none
-    const rw::ClosureBlocksOut chIn = rw::closureBlocks( ing, g, chClosures, chSingleRoot, chRootPrefix, /*json=*/cfg.json && !cfg.columnar );
+    const rw::ClosureBlocksOut chIn = rw::closureBlocks( ing, g, chClosures, chSingleRoot, chRootPrefix, /*json=*/cfg.json && !cfg.columnar, crawlScopeFlags( cfg ) );
     if( cfg.columnar )
     {
         std::vector<NodeId> page( result.begin() + pw.begin, result.begin() + pw.end );
@@ -315,9 +317,9 @@ inline int emitCallHierarchyAlt( const rw::Config& cfg, const rw::IngestResult& 
     rw::emitTo( stdout, "{}{}{}", pageDisclosure( pab, kPageDisclosureCap, pw.end - pw.begin, result.size(), pw.end,
                                   cfg.pageLimit, cfg.pageOffset, chDiscloseCap, kJsonPageSyntax ),
                  rw::graphCountFloorAttrJson( g ).c_str(),
-                 chNextIsPage ? rw::nextFieldJson( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, false, true ) )
+                 chNextIsPage ? rw::nextFieldJson( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, false, true ) + crawlScopeFlags( cfg ) )   // #1202: the JSON twin replays the corpus
                                   + rw::nextFieldJson( chHintCall, rw::callHierarchyHintAttr( wantCallers ) )
-                                  + rw::nextFieldJson( callersAllNext( wantCallers, sym, chNextIsPage, result.size() ), "all_next" )   // BAND DC
+                                  + rw::nextFieldJson( callersAllNext( wantCallers, sym, chNextIsPage, result.size(), crawlScopeFlags( cfg ) ), "all_next" )   // BAND DC
                               : std::string() );
     rw::emitTo( stdout, ",\"{}\":[", tag );
     std::vector<char> chVia( result.size(), 0 );
@@ -482,13 +484,14 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // lane declined-sites (declinedsites.h): the <dc> rows — the declined call SITES declined_calls= counts, in callhierarchy.h's
         // served order, cut at the default cap (--limit raises it; dc_next= names that call) — computed once for every dialect below.
         const rw::DeclinedSiteCut chDcCut = rw::declinedSiteCut( chRows.declinedSites.size(), cfg.pageLimit, wantCallers ? "--callers=" : "--callees=", sym,
-                                                                 std::size_t( effectiveRowCap( cfg.pageLimit, rw::kCallHierarchyRowCap ) ), cfg.columnar );
+                                                                 std::size_t( effectiveRowCap( cfg.pageLimit, rw::kCallHierarchyRowCap ) ), cfg.columnar,
+                                                                 crawlScopeFlags( cfg ) );   // #1202: dc_next= replays the corpus
         const std::vector<rw::DeclinedSiteView> chDc =
             rw::declinedSiteViews( ing, g, std::span<const std::uint32_t>( chRows.declinedSites ).first( chDcCut.shown ), wantCallers, matches, chAttr.groups,
                                    rw::VrRender{ chSingleRoot, chRootPrefix }, cfg.legend == "full" );
         const std::string chDcRows = rw::declinedSitesXml( chDc, wantCallers );
         // BAND DC (DC2): the complete call a windowing callers root names (all_next=); "" on a page that is the whole answer
-        const std::string chAllNext = callersAllNext( wantCallers, sym, chNextIsPage, result.size() );
+        const std::string chAllNext = callersAllNext( wantCallers, sym, chNextIsPage, result.size(), crawlScopeFlags( cfg ) );
         // S3 GRADE-REACH (answergrade.h gradeCallerSet): the served callers answer's set= grade on its root, XML; none when the
         // selector is not one function (C1) or the grade is off / this render is a --for block's (MainDispatch::gradeSet)
         const std::string chGrade = chCallerSetGrade( d, matches, sym, pw.end - pw.begin, result.size() );
@@ -581,15 +584,18 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // P3 (L7, nextverb.h): ONE follow-up, shared with MCP. Callers preserve SELECTOR unless a narrowed
         // selector has declined calls: the shared derivation then names their wider bare-name site list.
         // Callees keep expand on the original selector; nextFlag retains quoting and the 120-byte contract.
-        const std::string chHintCall = rw::nextFlag( wantCallers ? "--uses=" : "--expand=", chNextSelector );
+        // #1202: every continuation this answer prints replays the crawl scope, so the page it names is a page
+        // of the same corpus (the scope is empty at the defaults, so a default run's bytes do not move).
+        const std::string chScope = crawlScopeFlags( cfg );
+        const std::string chHintCall = rw::nextFlag( wantCallers ? "--uses=" : "--expand=", chNextSelector ) + chScope;
         const std::string chNextAttr = ( chNextIsPage
             ? rw::nextAttrXml( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, cfg.columnar )
-                               + ( wantCallers ? reportSwitchNext( cfg ) : std::string() ) )   // I6: a spelled --answer-grade= continues
+                               + ( wantCallers ? reportSwitchNext( cfg ) : std::string() ) + chScope )   // I6: a spelled --answer-grade= continues
                 + rw::nextAttrXml( chHintCall, rw::callHierarchyHintAttr( wantCallers ) )
             : rw::nextAttrXml( chHintCall ) )
             + rw::nextAttrXml( chAllNext, "all_next" );   // BAND DC: a windowing root names the complete call
         // The tier-3 declines count= does not include (callhierarchy.h), on every dialect; absent at zero.
-        const std::string chDeclinedAttr = rw::viaMacroCappedAttrXml( ing, { chRows.viaMacroWithheld, chRows.viaMacroNext }, "--callers=" )   // lane bx2-fix2-ceiling
+        const std::string chDeclinedAttr = rw::viaMacroCappedAttrXml( ing, { chRows.viaMacroWithheld, chRows.viaMacroNext }, "--callers=", chScope )   // lane bx2-fix2-ceiling
                                          + rw::declinedCallsAttrXml( chRows.declinedCalls ) + rw::declinedSiteCutAttrXml( chDcCut )   // + the <dc> cut, beside the count it cuts
                                          + rw::declinedIfaceAttrXml( chRows.declinedIface );
         // Reference-as-value round: value_refs= beside count= (never in it), absent at zero; the <vrs> window after the rows.
@@ -605,7 +611,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                                           chSites, chRootPrefix, tag, chSingleRoot, chVr, chHintCall, chNextIsPage, chDcCut, chDc, chClosures );
         }
         // lane ix2-slice (IX-2 P2): the callees form's closure blocks — root closures= and the <in> blocks, absent with none
-        const rw::ClosureBlocksOut chIn         = rw::closureBlocks( ing, g, chClosures, chSingleRoot, chRootPrefix, /*json=*/false );
+        const rw::ClosureBlocksOut chIn         = rw::closureBlocks( ing, g, chClosures, chSingleRoot, chRootPrefix, /*json=*/false, crawlScopeFlags( cfg ) );
         const std::string&         chClosuresAttr = chIn.head;
         const std::string&         chInRows       = chIn.rows;
 
@@ -1494,7 +1500,7 @@ std::optional<int> runUses( const MainDispatch& d )
         const rw::GpuNameBound   usNameBound  = rw::gpuNameBound( ing, defs, sel.siteMatchName, /*wantStrings=*/true, !cfg.noCache );   // METAL-NAMEBOUND
         appendNameStringSites( ing, usNameBound, usRootForId, sites, cfg.columnar ? 0 : usAliasFacts.hedged );   // counted in count=, ahead of the hedged tail
         const std::string        usViaMacroAttr = ( usViaMacro > 0 ? " via_macro=\"" + std::to_string( usViaMacro ) + "\"" : std::string() )
-                                                + rw::viaMacroCappedAttrXml( ing, usMacroCut, "--uses=" );
+                                                + rw::viaMacroCappedAttrXml( ing, usMacroCut, "--uses=", crawlScopeFlags( cfg ) );
         const std::size_t        usHedged     = usAliasFacts.hedged;   // M1: listed last, never in count=
         const bool               usUnindexed  = rw::usesRolesUnindexed( ing, defs );   // B31: count= cannot see this kind's reads
         const bool               usDeclCapped = rw::memberDeclScanCapped( ing, sym, external );   // USES-DECL-SCAN-CAPPED
@@ -2102,7 +2108,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // count-floor (countfloor.h): callers= is a floor when the index holds evidence of a miss for THESE definitions;
     // uses= is a floor when a definition is read/named rather than called (below). Neither moves a count.
     const std::vector<std::vector<NodeId>> sdFloorSets{ defs };
-    const CallerFloor sdFloor   = callerFloors( ing, g, sdFloorSets, &sdVri ).front();
+    const CallerFloor sdFloor   = callerFloors( ing, g, sdFloorSets, &sdVri, crawlScopeFlags( d.cfg ) ).front();   // #1202: the floor's next= replays the corpus
     // CU-2: this verb reads the rich ingest now, yet its read scan misses type mentions (`using gemm_t = ns::MicroGemm<…>;` on vLLM),
     // so a read/named kind keeps the floor it had on the lean ingest: a class with no read found is unmodelled, never none-found
     const bool        usesFloor = safeDeleteUsesFloor( ing, defs, /*valueUsesCaptured=*/false );
@@ -2139,7 +2145,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // it here (the legend streams BEFORE the rows) cannot disagree with the window the rows below take.
     const PageWindow sdLw = pageWindow( callerIds.size(), effectiveRowCap( cfg.pageLimit, 40 ), cfg.pageOffset );
     const rw::DeclinedSiteCut sdDcCut = rw::declinedSiteCut( sdDeclinedSites.size(), cfg.pageLimit, "--safe-delete=", cfg.safeDeleteSym,
-                                                             std::size_t( effectiveRowCap( cfg.pageLimit, 40 ) ) );
+                                                             std::size_t( effectiveRowCap( cfg.pageLimit, 40 ) ), /*columnar=*/false,
+                                                             crawlScopeFlags( cfg ) );   // #1202: dc_next= replays the corpus
 
     // CALLSITE-AT: a <c> row's p= is where the CALLER is defined; the lines to open are its call sites, as pasteable
     // file:line tokens (editcheck.h rowCallSites: the uses verb's call-role filters, one scan of the reference table, the
@@ -2197,8 +2204,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // next= is the uses verb on the same selector (the floor's own next= is that call or the literal scan, both of which list it).
     // METAL-NAMEBOUND: beside an unread name check's unmodelled, the literal grep for the name (no caller, so no cut row either).
     const std::string sdNextAttr = rw::nextAttrXml( !sdFloor.next.empty() ? sdFloor.next
-                                                    : sdNameUnread        ? rw::nextFlag( "--grep=", sel.siteMatchName )
-                                                    : sdSites.anyCut      ? rw::nextFlag( "--uses=", cfg.safeDeleteSym ) : std::string() );
+                                                    : sdNameUnread        ? rw::nextFlag( "--grep=", sel.siteMatchName ) + crawlScopeFlags( cfg )
+                                                    : sdSites.anyCut      ? rw::nextFlag( "--uses=", cfg.safeDeleteSym ) + crawlScopeFlags( cfg ) : std::string() );   // #1202
     rw::emitTo( stdout, "<safe-delete sym=\"{}\" t=\"{}\" p=\"{}:{}\" defs=\"{}\" callers=\"{}\"{} ambiguous_callers=\"{}\" "
                 "impact_reaches=\"{}\" uses=\"{}\"{} tested_self=\"{}\" radius_tested=\"{}\" radius_untested=\"{}\"{} "
                 "dead_code_candidate=\"{}\" risk=\"{}\"{}{}{}{}{}{}{}{}>",
@@ -3182,7 +3189,7 @@ std::optional<int> runExternalSurface( const MainDispatch& d )
         // cut-fix E: the next page of the SAME listing — the caller's --limit, and the two flags that change its rows
         // or its window (--include-builtins, --pack-top-n) ride along (rw::pagedNext).
         const std::string extCall  = std::string( "--external-surface" ) + ( cfg.includeBuiltins ? " --include-builtins" : "" )
-                                   + ( cfg.packTopN > 0 ? " --pack-top-n=" + std::to_string( cfg.packTopN ) : std::string() );
+                                   + ( cfg.packTopN > 0 ? " --pack-top-n=" + std::to_string( cfg.packTopN ) : std::string() ) + crawlScopeFlags( cfg );
         const std::string extNext  = extCut ? rw::nextAttrXml( rw::pagedNext( extCall, cfg.pageLimit, extPw.end ) ) : std::string();
         const std::string extBuiltinsAttr = builtinsExcluded > 0 ? " builtins_excluded=\"" + std::to_string( builtinsExcluded ) + "\"" : std::string();
         char              extAb[ kPageDisclosureCap ];
@@ -3523,7 +3530,7 @@ std::optional<int> runDefs( const MainDispatch& d )
         if( L.matches.empty() && L.dataDefs == 0 )
         {
             anyMissing = true;
-            next       = nextFlag( "--defs=", L.spec );   // the single-name call answers with the shared refusal and its near=
+            next       = nextFlag( "--defs=", L.spec ) + crawlScopeFlags( cfg );   // the single-name call answers with the shared refusal and its near=; #1202
         }
         else if( end < L.defs() || begin > 0 )
         {
@@ -3533,7 +3540,8 @@ std::optional<int> runDefs( const MainDispatch& d )
             if( end < L.defs() )
             {
                 next = nextFlag( "--defs=", L.spec ) + " --offset=" + std::to_string( end ) + ( cfg.pageLimit > 0 ? " --limit=" + std::to_string( cfg.pageLimit ) : std::string() )
-                       + reportSwitchNext( cfg, /*sigs=*/true );   // I6: a spelled --answer-grade= / --def-sigs= continues
+                       + reportSwitchNext( cfg, /*sigs=*/true )   // I6: a spelled --answer-grade= / --def-sigs= continues
+                       + crawlScopeFlags( cfg );   // #1202: the next page reads the same corpus
             }
         }
         if( cfg.json )
@@ -3695,7 +3703,7 @@ std::optional<int> runPathServed( const MainDispatch& d, std::span<const rw::Nod
         rw::writePathAnswer( stdout, ing, g, pthEp,
                              rw::PathAnswerSurface{ .singleRoot = pthSingleRoot, .rootPrefix = pthRootPrefix, .rootAttr = pthRootAttr,
                                                     .bodyRoot = pthSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view(), .redact = d.redactPtr,
-                                                    .served = served, .inForBlock = inForBlock },
+                                                    .served = served, .inForBlock = inForBlock, .crawlScope = crawlScopeFlags( cfg ) },   // #1202
                              [ & ]() -> const rw::ValueRefIndex&
                              {
                                  if( !pthValueIdx )
@@ -3860,7 +3868,9 @@ struct ImpactView
 // whole answer. The window is the one this answer prints.
 inline std::string impactAllNext( const ImpactView& v )
 {
-    return rw::directRootAllNext( "--impact=", v.sym, v.page.end < v.show.size(), v.show.size() );
+    // #1202: the complete call replays the crawl scope, so the listing it names reads the same corpus.
+    const std::string call = rw::directRootAllNext( "--impact=", v.sym, v.page.end < v.show.size(), v.show.size() );
+    return call.empty() ? call : call + std::string( v.scopeFlags );
 }
 
 // attrib-multidef: the window's of_def JSON keys in row order (indexed like `show`), "" where none
@@ -3955,7 +3965,7 @@ int emitImpactColumnar( const ImpactView& v )
                                  + ( v.imports.next.empty() ? " lens=\"shown_importers,importers_capped\""
                                                             : " lens=\"shown_importers,importers_capped,importers_next\"" )
                                  + rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs )   // W2-F
-                                 + rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7); hub-fold: the XML root's next=, same rule
+                                 + rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ), v.scopeFlags ) )   // P3 (L7); hub-fold: the XML root's next=, same rule
                                  + rw::nextAttrXml( impactAllNext( v ), "all_next" );   // BAND DC: a windowing root names the complete call
     const std::vector<char> via    = impactJsonVia( v );
     const std::vector<char> rowVia( via.begin() + v.page.begin, via.begin() + v.page.end );   // FE-B: in `rows` order
@@ -4042,7 +4052,7 @@ int emitImpactJson( const ImpactView& v )
     rw::emitTo( stdout, "{}{}{}}}", rw::declinedSitesJson( v.dc.views, /*callersForm=*/true, /*mcp=*/false ),   // ix2-slice: the XML <dc> rows
                  rw::valueRefsJson( v.ing, v.valueRefs, true, rw::VrRender{ v.singleRoot, v.rootPrefix }, "vrs",
                                                      "--uses=" + std::string( v.sym ) )
-                   + rw::impactRingJson( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix } ), imLinkNote.c_str() );   // HOP1: the XML <ring>
+                   + rw::impactRingJson( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, v.scopeFlags ), imLinkNote.c_str() );   // HOP1: the XML <ring>
     return 0;
 }
 
@@ -4069,7 +4079,7 @@ int emitImpactXml( const ImpactView& v )
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
-                 rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
+                 rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ), v.scopeFlags ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
                    + rw::nextAttrXml( impactAllNext( v ), "all_next" )   // BAND DC: a windowing root names the complete call
                    + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end, v.scopeFlags ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too
@@ -4095,7 +4105,7 @@ int emitImpactXml( const ImpactView& v )
     rw::emitTo( stdout, "{}{}</impact>", rw::declinedSitesXml( v.dc.views, /*callersForm=*/true ),   // ix2-slice (IX-4): each declined call the count names
                  rw::valueRefsXml( v.ing, v.valueRefs, true, rw::VrRender{ v.singleRoot, v.rootPrefix },
                                    "--uses=" + std::string( v.sym ) )
-                   + rw::impactRingXml( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix } )   // HOP1: the d=2 slot ring, after the d=1 <vr> rows
+                   + rw::impactRingXml( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, v.scopeFlags )   // HOP1: the d=2 slot ring, after the d=1 <vr> rows
                    + rw::patternDispatchXml( v.ing, v.patternSites, rw::VrRender{ v.singleRoot, v.rootPrefix } ) );
     return 0;
 }
@@ -4229,7 +4239,7 @@ int emitImpactPathAnswer( const rw::Config& cfg, const rw::IngestResult& ing, co
     rw::FileAdjacency adj;
     ImportTier t = impactImportTierOfFiles( ing, std::vector<std::uint32_t>{ sel.file }, &adj );
     t.umbrella   = false;   // the importers ARE the answer to a path: listed, not folded to a count
-    sizeImportTier( t, cfg.pageLimit, cfg.impactSym );
+    sizeImportTier( t, cfg.pageLimit, cfg.impactSym, crawlScopeFlags( cfg ) );   // #1202: importers_next= replays the corpus
     const auto             page    = std::span<const std::uint32_t>( t.files ).first( t.shown );
     const auto             lazy    = std::span<const char>( t.lazy ).first( t.shown );
     const std::string      rp      = singleRoot ? rootPrefix : std::string();
@@ -4360,7 +4370,7 @@ std::optional<int> runImpact( const MainDispatch& d )
         // (importers=), a separate truncation pair (shown_importers=/importers_capped=, pageview.h rule 6)
         // and a separate row tag.
         rw::ImportTier       imports        = rw::impactImportTier( ing, seeds );
-        rw::sizeImportTier( imports, cfg.pageLimit, cfg.impactSym );   // cut-fix C: --limit sizes the tier too (offset= does not move it)
+        rw::sizeImportTier( imports, cfg.pageLimit, cfg.impactSym, crawlScopeFlags( cfg ) );   // cut-fix C: --limit sizes the tier too (offset= does not move it); #1202
 
         // The ONE page window this answer emits. It was spelled inline in the ImpactView initialiser below,
         // which left the legend predicate with nothing to read but the whole `show` set — CodeRabbit
@@ -4371,7 +4381,7 @@ std::optional<int> runImpact( const MainDispatch& d )
         rw::ImpactTypeFold   imTypeFold;
         rw::ImpactFileRollup imFiles = rw::impactFileRollup( ing, reach, imDepth, cfg.pageLimit, cfg.impactSym,
                                                              imPage.end - imPage.begin < show.size(), seeds.size() > 1 ? imProven : rw::kNoImpactHedge,
-                                                             rw::impactTypeFold( imType, imWalk, imTypeFold ) );   // L7: a type impact always rolls up
+                                                             rw::impactTypeFold( imType, imWalk, imTypeFold ), crawlScopeFlags( cfg ) );   // L7: a type impact always rolls up; #1202: files_next=
         // attrib-multidef (defattrib.h): which definition each reached row (and rollup file) is a dependant of, and the table
         // this page lists — the groups its rows and rollup rows name, all of them up to the cap.
         const rw::ReachAttribution imAttr = rw::attributeReachAnswer( ing, g, seeds, reach );
@@ -4389,7 +4399,7 @@ std::optional<int> runImpact( const MainDispatch& d )
         // HOP1 (src/backhops.h): the hedged slot ring — one or two slot hops back from SYM, beside reaches=, never in it
         const rw::BackwardHops  imBackHops( ing, g, imVri );
         rw::ImpactRing          imRing      = rw::impactSlotRing( ing, imBackHops, seeds, reach, rw::ImpactRingLens{ &imTestReach, rank } );
-        rw::sizeImpactRing( imRing, cfg.pageLimit, imPage.end - imPage.begin, show.size(), cfg.impactSym );   // hub-fold (c): proven rows keep the --limit page
+        rw::sizeImpactRing( imRing, cfg.pageLimit, imPage.end - imPage.begin, show.size(), cfg.impactSym, crawlScopeFlags( cfg ) );   // hub-fold (c): proven rows keep the --limit page; #1202
         const std::vector<std::uint32_t>& imPatterns = imValueRefs.patternSites;   // IX-3: beside the radius, never in it
         // VALUE-REF-STOP (#1027): the radius stops at of= or a reached function used as a value; the first, nearest (d=, then rank)
         std::vector<NodeId> imCutOrder( seeds.begin(), seeds.end() );
@@ -4400,7 +4410,8 @@ std::optional<int> runImpact( const MainDispatch& d )
         // no cand= under any legend (as the MCP twin): --help promises the rows byte-identical across postures (legendcostcheck C)
         const rw::ImpactDeclinedRows imDc = rw::impactDeclinedRows( ing, g, imDeclineTargets, imDeclinedCalls, cfg.pageLimit, cfg.impactSym,
                                                                     std::size_t( effectiveRowCap( cfg.pageLimit, rw::kCallHierarchyRowCap ) ),
-                                                                    rw::VrRender{ imSingleRoot, imRootPrefix }, /*candidates=*/false, cfg.columnar );
+                                                                    rw::VrRender{ imSingleRoot, imRootPrefix }, /*candidates=*/false, cfg.columnar,
+                                                                    crawlScopeFlags( cfg ) );   // #1202: dc_next= replays the corpus
         // IM1 (declinedsites.h): within a path tier, the importers this answer has other evidence for go first — then the page
         rw::orderImportersByEvidence( ing, imports, rw::impactEvidenceFiles( ing, g, reach, imDc, imValueRefs ) );
         const auto           importPage     = std::span<const std::uint32_t>( imports.files ).first( imports.shown );
