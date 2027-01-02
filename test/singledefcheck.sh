@@ -278,6 +278,25 @@ check_refuse java tmpl     2
 [ "$fold_ok" = 4 ] && [ "$refuse_ok" = 4 ] && ok "fold scope: 4 of 4 same-symbol folds, 4 of 4 cross-symbol refusals" \
     || no "fold scope: $fold_ok of 4 folds, $refuse_ok of 4 refusals held"
 
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════
+echo
+echo "=== an unparsed parameter list folds only when it is the body's own: a function-pointer overload still refuses ==="
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════
+# CodeRabbit #1238: the identity rule leaves a function-pointer parameter list Unproven WITHOUT comparing it, and an untied
+# declaration is set aside — so `int target(int (*cb)(int));` beside `int target(int x) { … }` (two overloads) sliced the int
+# body. RED on b2c329caf: fpover sliced a.cpp:2. The negative controls are the same function's own prototype, once spelled
+# as the body spells it and once with the declarator name dropped: both still fold into the body.
+mkdir -p "$F/fpover" "$F/fpsame" "$F/fpanon" || exit 2
+printf 'int target(int (*cb)(int));\nint target(int x) { return x; }\nint use() { return target(1); }\n' > "$F/fpover/a.cpp"
+printf 'int target(int (*cb)(int));\nint target(int (*cb)(int)) { return cb(1); }\nint use() { return target(nullptr); }\n' > "$F/fpsame/a.cpp"
+printf 'int target(int (*)(int));\nint target(int (*fn)(int)) { return fn(1); }\nint use() { return target(nullptr); }\n' > "$F/fpanon/a.cpp"
+fold_ok=0; refuse_ok=0
+check_refuse fpover target 2
+check_fold   fpsame target a.cpp:2
+check_fold   fpanon target a.cpp:2
+[ "$refuse_ok" = 1 ] && [ "$fold_ok" = 2 ] && ok "function-pointer lists: 1 of 1 overload refusals, 2 of 2 own-prototype folds" \
+    || no "function-pointer lists: $refuse_ok of 1 overload refusals, $fold_ok of 2 own-prototype folds held"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit "$fail"

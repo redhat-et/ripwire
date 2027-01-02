@@ -1146,8 +1146,12 @@ inline std::size_t endpointDefinitionCount( const IngestResult& ing, std::span<c
 // they are one function, and `matches` becomes its bodied member. Which declaration declares which body is the group rule
 // above, the one --defs, --callers and --path read: an interface, abstract or pure-virtual member and an override or
 // implementation of it are two groups (so are two overloads), and the ambiguity refusal answers them. An untied C-family
-// declaration (the identity rule could not prove it either way) is no second candidate, as on --path (candidateGroupCount).
-// `matches` is untouched unless exactly one candidate group is left and that group has a body.
+// declaration (the identity rule could not prove it either way) is no second candidate, as on --path (candidateGroupCount),
+// but only when its written parameter list equals the body's (editCheckWrittenParams, declarator names aside): the rule
+// leaves a list it cannot parse (a function-pointer parameter) Unproven without comparing it, so `int target(int (*cb)(int));`
+// beside `int target(int x) { … }` is two overloads and refuses (CodeRabbit #1238), while the same function's own
+// `int target(int (*)(int));` prototype still folds. `matches` is untouched unless exactly one candidate group is left, that
+// group has a body, and every untied declaration spells its parameter list.
 inline void foldDeclarationsIntoSoleBody( const IngestResult& ing, std::vector<NodeId>& matches )
 {
     if( matches.size() < 2 )
@@ -1161,10 +1165,25 @@ inline void foldDeclarationsIntoSoleBody( const IngestResult& ing, std::vector<N
         return;   // two or more candidates, or declarations only
     }
     const std::size_t k = std::size_t( tied - groups.untied.begin() );
-    if( !groups.bodyless[k] )
+    if( groups.bodyless[k] )
     {
-        matches.assign( 1, groups.rep[k] );
+        return;
     }
+    if( std::ranges::find( groups.untied, char( 1 ) ) == groups.untied.end() )
+    {
+        matches.assign( 1, groups.rep[k] );   // every match is the body or a declaration the identity rule tied to it
+        return;
+    }
+    EditCheckSources sources( ing, EditCheckSpliced{} );
+    const auto       bodyParams = editCheckWrittenParams( sources, ing.symbols[ groups.rep[k] ] );
+    for( std::size_t i = 0; i < matches.size(); ++i )
+    {
+        if( groups.untied[ groups.ofMatch[i] ] && ( !bodyParams || editCheckWrittenParams( sources, ing.symbols[ matches[i] ] ) != bodyParams ) )
+        {
+            return;   // an untied declaration of another parameter list (or one unread): maybe an overload, so refuse
+        }
+    }
+    matches.assign( 1, groups.rep[k] );
 }
 // a hop row (i > 0) whose edge into it is a split arm (Q1: on every path, whatever the endpoints' defs=)
 inline bool pathHopSplitArm( const Graph& g, std::span<const NodeId> path, std::size_t i ) noexcept
