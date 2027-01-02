@@ -19,6 +19,8 @@
 //   D  findByte / find3 / findNeedle — first-occurrence scans vs the scalar twins AND vs a naive memchr/memcmp
 //      (D2: strkern::find vs std::string_view::find on both paths, exact-size heap buffers)
 //      (D3: ciFindLiteral vs std::tolower + std::string_view::find on both paths, exact-size heap buffers)
+//      (D4: MultiNeedle / forEachMultiMatch vs k per-needle std::string_view::find walks, both paths, both case modes,
+//       every misalignment 0..15, k 1..8, prefixes/duplicates/overlaps, all 256 byte values in every fingerprint position)
 //                              oracle, needle present and absent, matches at 0 / at n-1 / straddling.
 //   E  findByteset           — 256-bit set scan; sets built to hit the (b>>3, b&7) packing's seams
 //                              (empty, full, the 0x80 boundary, one byte only, the XML-escape set) —
@@ -1522,6 +1524,272 @@ TEST_CASE( "strkern: D3 ciFindLiteral == tolower + std::string_view::find, both 
     INFO( "cases: ", cases.size(), "  path: ", sk::kPathName, "  first divergence: ", fail );
     CHECK( cases.size() > 4600 );
     CHECK( fail.empty() );
+}
+
+// ── D4: MultiNeedle / forEachMultiMatch against the per-needle walk ─────────────────────────────────────
+// The reference for a needle set is what k separate walks report: for each needle j, every start std::string_view::find( needle j,
+// hit + 1 ) visits (in the folded mode: on the std::tolower-folded haystack), merged in (start, j) order. The kernel must report exactly
+// that list, on both paths, with the haystack in an EXACT-SIZE heap buffer (a read past its end is an ASan report under strkerncheck's
+// G1 build) placed at every misalignment 0..15 from the allocation. It must also stop exactly where its sink says (the first r items),
+// and multiNeedlePresent must be the OR of the needles that occur.
+using MultiHit = std::pair<std::size_t, std::size_t>;   // (start, needle)
+
+std::vector<MultiHit> multiReference( std::string_view hay, const std::vector<std::string>& needles, sk::MultiCase mode )
+{
+    std::string folded( hay );
+    if( mode == sk::MultiCase::AsciiFold )
+    {
+        for( char& c : folded )
+        {
+            const auto u = static_cast<unsigned char>( c );
+            c            = u < 0x80 ? static_cast<char>( std::tolower( u ) ) : c;
+        }
+    }
+    const std::string_view text( folded );
+    std::vector<MultiHit>  want;
+    for( std::size_t j = 0; j < needles.size(); ++j )
+    {
+        for( std::size_t at = text.find( needles[ j ] ); at != std::string_view::npos; at = text.find( needles[ j ], at + 1 ) )
+        {
+            want.emplace_back( at, j );
+        }
+    }
+    std::sort( want.begin(), want.end() );
+    return want;
+}
+
+// "" when the kernel agrees with the reference on both paths at every misalignment, and stops where told; else the first divergence.
+std::string multiVsReference( std::string_view hay, const std::vector<std::string>& needles, sk::MultiCase mode )
+{
+    std::vector<std::string_view> views( needles.begin(), needles.end() );
+    const sk::MultiNeedle         mn   = sk::MultiNeedle::make( views.data(), views.size(), mode );
+    const std::vector<MultiHit>   want = multiReference( hay, needles, mode );
+    if( !mn.usable() )
+    {
+        return "make() refused a valid needle set";
+    }
+    std::uint32_t wantPresent = 0;
+    for( const auto& [ at, j ] : want )
+    {
+        wantPresent |= std::uint32_t( 1 ) << j;
+    }
+    const std::size_t n = hay.size();
+    for( std::size_t misalign = 0; misalign < 16; ++misalign )
+    {
+        const std::unique_ptr<char[]> block( new char[ n + misalign ] );
+        std::memcpy( block.get() + misalign, hay.data(), n );
+        const std::string_view exact( block.get() + misalign, n );
+        for( const sk::KernelPath path : { sk::KernelPath::Vector, sk::KernelPath::Scalar } )
+        {
+            const char* const     pathName = path == sk::KernelPath::Scalar ? "scalar" : "vector";
+            std::vector<MultiHit> got;
+            sk::forEachMultiMatchOn( path, mn, exact, [ & ]( std::size_t j, std::size_t at ) { got.emplace_back( at, j ); return true; } );
+            char msg[ 224 ];
+            if( got != want )
+            {
+                std::size_t first = 0;
+                while( first < got.size() && first < want.size() && got[ first ] == want[ first ] ) { ++first; }
+                std::snprintf( msg, sizeof( msg ), "path=%s mode=%d n=%zu k=%zu misalign=%zu got=%zu hits want=%zu, first difference at item %zu", pathName,
+                               int( mode ), n, needles.size(), misalign, got.size(), want.size(), first );
+                return msg;
+            }
+            const std::uint32_t present = sk::multiNeedlePresent( mn, exact, path );
+            if( present != wantPresent )
+            {
+                std::snprintf( msg, sizeof( msg ), "path=%s mode=%d n=%zu k=%zu present=%x want=%x", pathName, int( mode ), n, needles.size(), present, wantPresent );
+                return msg;
+            }
+            if( misalign == 0 && !want.empty() )   // the stop contract: a sink that says stop after r reports sees exactly the first r
+            {
+                const std::size_t     r = 1 + want.size() / 2;
+                std::vector<MultiHit> head;
+                const bool            finished = sk::forEachMultiMatchOn( path, mn, exact, [ & ]( std::size_t j, std::size_t at ) {
+                    head.emplace_back( at, j );
+                    return head.size() < r;
+                } );
+                if( finished || head != std::vector<MultiHit>( want.begin(), want.begin() + std::ptrdiff_t( r ) ) )
+                {
+                    std::snprintf( msg, sizeof( msg ), "path=%s mode=%d n=%zu k=%zu: stop after %zu reported %zu (finished=%d)", pathName, int( mode ), n, needles.size(), r,
+                                   head.size(), int( finished ) );
+                    return msg;
+                }
+            }
+        }
+    }
+    return {};
+}
+
+struct MultiCaseSet
+{
+    std::string              hay;
+    std::vector<std::string> needles;
+};
+
+// The chosen sets: prefixes of each other, duplicates, overlaps, one-byte needles, the needle longer than the haystack, a needle whose
+// only hit is the last byte, and k = 1..8 of a planted needle at every start of haystacks either side of the 16/32-start blocks.
+std::vector<MultiCaseSet> multiChosenCases()
+{
+    std::vector<MultiCaseSet> cases = {
+        { "", { "a" } },
+        { "a", { "a" } },
+        { "ab", { "abc" } },
+        { "abcabcab", { "a", "ab", "abc", "abca" } },                           // each a prefix of the next
+        { "abababababababababababababababababab", { "ab", "ab", "aba", "bab" } },   // duplicates and overlaps
+        { std::string( 70, 'a' ), { "a", "aa", "aaa", "aaaa", "aaaaaaaa", std::string( 33, 'a' ), std::string( 64, 'a' ), std::string( 71, 'a' ) } },
+        { std::string( 47, '.' ) + "Z", { "Z", ".Z", "..Z", "q" } },
+        { std::string( 1, '\0' ) + "x" + std::string( 1, '\0' ), { std::string( 1, '\0' ), std::string( "x\0", 2 ) } },
+        { "\n\n\n", { "\n", "\n\n" } },
+    };
+    static constexpr const char* kNeedles[ 8 ] = { "qZ", "q", "qqqZ", "Zq", "qZq", "ZZ", "qqqqqqqqqqqqqqqqZ", "Z" };
+    for( const std::size_t n : { 1u, 2u, 3u, 15u, 16u, 17u, 18u, 19u, 31u, 32u, 33u, 34u, 35u, 47u, 48u, 49u, 63u, 64u, 65u, 66u, 97u } )
+    {
+        for( std::size_t at = 0; at < n; ++at )
+        {
+            std::string hay( n, '.' );
+            hay[ at ] = 'q';
+            if( at + 1 < n ) { hay[ at + 1 ] = 'Z'; }
+            const std::size_t k = 1 + ( at % 8 );
+            cases.push_back( { hay, std::vector<std::string>( kNeedles, kNeedles + k ) } );
+        }
+    }
+    return cases;
+}
+
+// A random set: k in 1..8, lengths 1..64 skewed short, over a dense 3-byte alphabet (overlaps everywhere) or all 256 byte values; half
+// the needles planted from the haystack, one in eight a copy of another needle (a duplicate) or a prefix of one.
+MultiCaseSet multiRandomCase( DeterministicRng& gen, bool dense )
+{
+    MultiCaseSet      c;
+    const std::size_t n = std::size_t( gen.next() % 200u );
+    c.hay               = drawNeedleText( gen, n, dense );
+    const std::size_t k = 1 + std::size_t( gen.next() % 8u );
+    for( std::size_t j = 0; j < k; ++j )
+    {
+        const std::size_t roll = std::size_t( gen.next() % 8u );
+        if( roll == 0 && !c.needles.empty() )
+        {
+            const std::string& other = c.needles[ std::size_t( gen.next() % c.needles.size() ) ];
+            c.needles.push_back( other.substr( 0, 1 + std::size_t( gen.next() % other.size() ) ) );   // a duplicate or a prefix
+            continue;
+        }
+        const std::size_t m = ( gen.next() & 3u ) != 0 ? 1 + std::size_t( gen.next() % 6u ) : 1 + std::size_t( gen.next() % 64u );
+        std::string       needle = drawNeedleText( gen, m, dense );
+        if( m <= n && ( gen.next() & 1 ) ) { needle.assign( c.hay, std::size_t( gen.next() % ( n - m + 1 ) ), m ); }
+        c.needles.push_back( needle );
+    }
+    return c;
+}
+
+TEST_CASE( "strkern: D4a forEachMultiMatch == k std::string_view::find walks, both paths, every misalignment (k 1..8, m 1..64, prefixes, duplicates)" )
+{
+    std::string fail;
+    std::size_t caseCount = 0;
+    for( const MultiCaseSet& c : multiChosenCases() )
+    {
+        ++caseCount;
+        if( fail.empty() ) { fail = multiVsReference( c.hay, c.needles, sk::MultiCase::Exact ); }
+    }
+    DeterministicRng gen{ 0xD4A3017EEDull };
+    for( int iter = 0; iter < 3000; ++iter )
+    {
+        const MultiCaseSet c = multiRandomCase( gen, ( iter & 1 ) == 0 );
+        ++caseCount;
+        if( fail.empty() ) { fail = multiVsReference( c.hay, c.needles, sk::MultiCase::Exact ); }
+    }
+    INFO( "cases: ", caseCount, "  path: ", sk::kPathName, "  first divergence: ", fail );
+    CHECK( caseCount > 3700 );
+    CHECK( fail.empty() );
+}
+
+TEST_CASE( "strkern: D4b forEachMultiMatch AsciiFold == k finds over the tolower-folded text (upper-case needle bytes, high bytes never fold)" )
+{
+    DeterministicRng gen{ 0xD4B0F01DEDull };
+    std::string      fail;
+    std::size_t      caseCount = 0;
+    for( const auto& [ hay, needleLowered ] : plantedCiCases( gen ) )   // D3's planted cases, one needle, plus a second and third around it
+    {
+        if( needleLowered.empty() )
+        {
+            continue;   // D3's empty-needle edges: make() refuses an empty needle (D4d)
+        }
+        ++caseCount;
+        const std::vector<std::string> needles = { needleLowered, needleLowered.substr( 0, 1 + needleLowered.size() / 2 ), asciiLowered( drawCiText( gen, 3 ) ) };
+        if( fail.empty() ) { fail = multiVsReference( hay, needles, sk::MultiCase::AsciiFold ); }
+    }
+    for( int iter = 0; iter < 3000; ++iter )
+    {
+        MultiCaseSet      c;
+        c.hay               = drawCiText( gen, std::size_t( gen.next() % 200u ) );
+        const std::size_t k = 1 + std::size_t( gen.next() % 8u );
+        for( std::size_t j = 0; j < k; ++j )
+        {
+            std::string needle = randomCiCase( gen ).second;   // one in eight keeps an upper-case byte: it must never match
+            if( needle.size() <= c.hay.size() && ( gen.next() & 1 ) )
+            {
+                needle = asciiLowered( c.hay.substr( std::size_t( gen.next() % ( c.hay.size() - needle.size() + 1 ) ), needle.size() ) );
+            }
+            c.needles.push_back( needle.size() > 6 && ( gen.next() & 1 ) ? needle.substr( 0, 1 + gen.next() % 6u ) : needle );
+        }
+        ++caseCount;
+        if( fail.empty() ) { fail = multiVsReference( c.hay, c.needles, sk::MultiCase::AsciiFold ); }
+    }
+    INFO( "cases: ", caseCount, "  path: ", sk::kPathName, "  first divergence: ", fail );
+    CHECK( caseCount > 3600 );
+    CHECK( fail.empty() );
+}
+
+// Every byte value in every fingerprint position: for each b, needles b, b b+1, b b+1 b+2 b+3, a 4-byte one ending in b and a b b+2 that
+// never occurs, over a haystack holding all 256 values in order twice (and shifted by one), in both modes. This is what reaches every
+// nibble-table entry.
+TEST_CASE( "strkern: D4c forEachMultiMatch over all 256 byte values in every fingerprint position, both modes" )
+{
+    std::string ramp;
+    for( int rep = 0; rep < 2; ++rep )
+    {
+        for( int b = 0; b < 256; ++b ) { ramp.push_back( char( b ) ); }
+    }
+    const std::string shifted = ramp.substr( 1 ) + ramp.substr( 0, 1 );
+    std::string       fail;
+    std::size_t       caseCount = 0;
+    for( int b = 0; b < 256; ++b )
+    {
+        const auto byteAt = [ b ]( int d ) { return char( ( b + d ) & 0xFF ); };
+        const std::vector<std::string> needles = { { byteAt( 0 ), byteAt( 2 ) }, std::string( 1, byteAt( 0 ) ), { byteAt( 0 ), byteAt( 1 ) },
+                                                   { byteAt( -3 ), byteAt( -2 ), byteAt( -1 ), byteAt( 0 ) }, { byteAt( 0 ), byteAt( 1 ), byteAt( 2 ), byteAt( 3 ) } };
+        for( const sk::MultiCase mode : { sk::MultiCase::Exact, sk::MultiCase::AsciiFold } )
+        {
+            for( const std::string* hay : { static_cast<const std::string*>( &ramp ), &shifted } )
+            {
+                ++caseCount;
+                if( fail.empty() ) { fail = multiVsReference( *hay, needles, mode ); }
+            }
+        }
+    }
+    INFO( "cases: ", caseCount, "  path: ", sk::kPathName, "  first divergence: ", fail );
+    CHECK( caseCount == 1024 );
+    CHECK( fail.empty() );
+}
+
+TEST_CASE( "strkern: D4d MultiNeedle::make refuses k = 0, k > 8 and an empty needle, and an unusable set reports nothing" )
+{
+    const std::string_view nine[ 9 ] = { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
+    const std::string_view withEmpty[ 2 ] = { "a", "" };
+    const sk::MultiNeedle  none     = sk::MultiNeedle::make( nine, 0 );
+    const sk::MultiNeedle  tooMany  = sk::MultiNeedle::make( nine, 9 );
+    const sk::MultiNeedle  hasEmpty = sk::MultiNeedle::make( withEmpty, 2 );
+    const sk::MultiNeedle  eight    = sk::MultiNeedle::make( nine, 8 );
+    std::size_t            reports  = 0;
+    for( const sk::MultiNeedle* mn : { &none, &tooMany, &hasEmpty } )
+    {
+        sk::forEachMultiMatch( *mn, "abcdefghi", 9, [ & ]( std::size_t, std::size_t ) { ++reports; return true; } );
+        reports += sk::multiNeedlePresent( *mn, "abcdefghi" );
+    }
+    CHECK( !none.usable() );
+    CHECK( !tooMany.usable() );
+    CHECK( !hasEmpty.usable() );
+    CHECK( eight.usable() );
+    CHECK( sk::multiNeedlePresent( eight, "abcdefghi" ) == 0xFFu );
+    CHECK( reports == 0 );
 }
 
 TEST_CASE( "strkern: E0 Byteset256 carries two agreeing representations (bits vs words)" )
