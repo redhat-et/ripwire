@@ -2592,7 +2592,8 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
     bool                     fileReadable = false;
     std::string              fileText;
     std::vector<std::size_t> lineStarts;
-    std::size_t              cursor = 0;       // the next byte-exact occurrence; only ever moves forward
+    std::size_t              cursor        = std::string_view::npos;   // the next byte-exact occurrence
+    bool                     cursorPending = true;                     // npos until the first lookup for this file
     for( const GrepRawHit& r : collected.raw )
     {
         if( r.fileId != loadedFileId )
@@ -2617,7 +2618,8 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
                     lineStarts.push_back( i + 1 );
                 }
             }
-            cursor = 0;
+            cursor        = std::string_view::npos;   // a fresh file: look the first occurrence up on its first row
+            cursorPending = true;
         }
         if( !fileReadable )
         {
@@ -2639,6 +2641,11 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
         const std::size_t lineStart = lineStarts[ r.line - 1 ];
         const std::size_t lineEnd   = ( r.line < lineStarts.size() ) ? lineStarts[ r.line ] : fileText.size();
         const std::string_view text( fileText );
+        if( cursor == std::string_view::npos && cursorPending )
+        {
+            cursor        = text.find( pat );   // npos means "not looked up yet", never "no occurrence"
+            cursorPending = false;
+        }
         while( cursor != std::string_view::npos && cursor < lineStart )
         {
             cursor = text.find( pat, cursor + 1 );
@@ -2722,6 +2729,7 @@ inline void grepApplyTermsToRows( std::vector<Row>& rows, std::span<const GrepTe
     std::vector<Row> kept;
     kept.reserve( rows.size() );
     GrepTermFileRead file;
+    std::string      lastUnknownKey;
     for( const Row& row : rows )
     {
         file.load( keyOf( row ), terms, scope, caseFold );
@@ -2729,7 +2737,13 @@ inline void grepApplyTermsToRows( std::vector<Row>& rows, std::span<const GrepTe
         const bool ok      = file.rowKept( lineOf( row ), terms, scope, caseFold, &unknown );
         if( unknown )
         {
-            if( unreadOut != nullptr ) { ++*unreadOut; }   // UNKNOWN: neither kept nor counted as a rejection
+            // UNKNOWN: neither kept nor counted as a rejection. The counter is FILES (unreadableFiles), and the
+            // rows of one file arrive together, so the last key is enough to count a file once.
+            if( unreadOut != nullptr && keyOf( row ) != lastUnknownKey )
+            {
+                ++*unreadOut;
+                lastUnknownKey = keyOf( row );
+            }
             continue;
         }
         if( ok ) { kept.push_back( row ); }
@@ -2742,10 +2756,12 @@ inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollec
                                              std::span<const GrepTerm> terms, GrepScope scope,
                                              std::uint32_t& suppressedOut, bool caseFold = false )
 {
+    std::uint32_t unreadFiles = 0;
     grepApplyTermsToRows( collected.raw, terms, scope, caseFold,
                           [ & ]( const GrepRawHit& r ) { return diskPath( ing, r.fileId ); },
                           []( const GrepRawHit& r ) { return r.line; }, []( const GrepRawHit& ) { return std::uint32_t( 1 ); },
-                          suppressedOut, nullptr );
+                          suppressedOut, &unreadFiles );
+    collected.unreadableFiles += unreadFiles;   // a file that went unreadable is UNKNOWN: disclose, never a rejection
     return collected;
 }
 
