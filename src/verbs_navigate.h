@@ -3861,7 +3861,6 @@ struct ImpactView
     rw::ValueRefCut                valueCut {};         // VALUE-REF-STOP (valuerefs.h): of= or a reached function used as a value
     std::string_view               valueCutName;        // ... its first, as the rows spell it (cut_at_value_ref=)
     std::string_view               scopeFlags    = {};  // crawlScopeFlags( cfg ): what rows_next= replays so it indexes the same files
-    bool                           scopeLossy    = false;  // #1202: crawlScopeIsLossy( cfg ) — the scope cannot be replayed byte for byte
 };
 
 
@@ -4053,7 +4052,7 @@ int emitImpactJson( const ImpactView& v )
     rw::emitTo( stdout, "{}{}{}}}", rw::declinedSitesJson( v.dc.views, /*callersForm=*/true, /*mcp=*/false ),   // ix2-slice: the XML <dc> rows
                  rw::valueRefsJson( v.ing, v.valueRefs, true, rw::VrRender{ v.singleRoot, v.rootPrefix }, "vrs",
                                                      "--uses=" + std::string( v.sym ) )
-                   + rw::impactRingJson( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, v.scopeFlags, v.scopeLossy ), imLinkNote.c_str() );   // HOP1: the XML <ring>
+                   + rw::impactRingJson( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, v.scopeFlags ), imLinkNote.c_str() );   // HOP1: the XML <ring>
     return 0;
 }
 
@@ -4106,7 +4105,7 @@ int emitImpactXml( const ImpactView& v )
     rw::emitTo( stdout, "{}{}</impact>", rw::declinedSitesXml( v.dc.views, /*callersForm=*/true ),   // ix2-slice (IX-4): each declined call the count names
                  rw::valueRefsXml( v.ing, v.valueRefs, true, rw::VrRender{ v.singleRoot, v.rootPrefix },
                                    "--uses=" + std::string( v.sym ) )
-                   + rw::impactRingXml( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, v.scopeFlags, v.scopeLossy )   // HOP1: the d=2 slot ring, after the d=1 <vr> rows
+                   + rw::impactRingXml( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, v.scopeFlags )   // HOP1: the d=2 slot ring, after the d=1 <vr> rows
                    + rw::patternDispatchXml( v.ing, v.patternSites, rw::VrRender{ v.singleRoot, v.rootPrefix } ) );
     return 0;
 }
@@ -4439,8 +4438,7 @@ std::optional<int> runImpact( const MainDispatch& d )
                                imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
                                imRows.end,     // IMPACT-POINTER-TAIL: the full rows' end, computed once above
                                imValueCut, imValueCutName,   // VALUE-REF-STOP
-                               imScopeFlags,
-                               crawlScopeIsLossy( cfg ) };   // #1202: an --exclude the next= scrub rewrites
+                               imScopeFlags };
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }

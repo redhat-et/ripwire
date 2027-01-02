@@ -6,24 +6,7 @@
 #include <string>
 
 #include "cli.h"        // rw::Config, rw::kDefaultMaxFileBytes
-#include "infra/jsonesc.h"   // xmlScrubIsLossy — the one scrub decision
 #include "nextverb.h"   // rw::nextFlag — the one pasteable flag spelling
-
-// #1202: can this scope be replayed BYTE FOR BYTE? An --exclude holding an invalid UTF-8 byte (POSIX allows one in
-// a path) is scrubbed on the way into any next= — '?' in XML, U+FFFD in JSON — so a pasted continuation excludes a
-// DIFFERENT path. The continuation is still printed (dropping it leaves a cut with no way back) and the answer that
-// prints it discloses the fact; this is the one predicate that decides it.
-inline bool crawlScopeIsLossy( const rw::Config& cfg )
-{
-    for( const std::string& x : cfg.excludes )
-    {
-        if( rw::xmlScrubIsLossy( x ) )
-        {
-            return true;
-        }
-    }
-    return false;
-}
 
 // The crawl-scope flags a pasted continuation must replay so it indexes the SAME files this run did: --exclude,
 // --max-file-size, --no-ignore, --ignore-tests (the enumeration below says why these four and no others). Each is
