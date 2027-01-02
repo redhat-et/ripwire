@@ -2650,8 +2650,22 @@ inline std::uint32_t ev_appendCtrl( EvCtx& ctx, TSNode n, CtrlKind kind, std::ui
     return newIdx;
 }
 
+// Standalone labels (Lua ::name::) belong to their enclosing control. Unlike a C labeled_statement,
+// they do not wrap a statement and need no arena node.
+inline constexpr std::string_view kEvStandaloneLabelKinds[] = { "label_statement" };
+
+inline void ev_noteStandaloneLabel( EvCtx& ctx, TSNode n, const char* t, std::uint32_t parentIdx, std::string_view src )
+{
+    if( !std::ranges::contains( kEvStandaloneLabelKinds, std::string_view( t ) ) ) { return; }
+    const std::string_view label = ev_normalizeLabel( ev_childText( n, src, { "identifier" } ) );
+    if( !label.empty() )
+    {
+        ctx.labels.push_back( { parentIdx, std::string( label ) } );
+    }
+}
+
 // note one visited node for ev: either it opens a control construct (-> new arena node, returned as the
-// children's ctrl) or it is a jump (-> resolve or defer). Anything else returns parentIdx unchanged.
+// children's ctrl) or names a target or jump. Only a new control changes parentIdx.
 // Caller guarantees isNamed (anonymous keyword tokens must never look like Ruby's bare-word nodes).
 inline std::uint32_t ev_noteNode( EvCtx& ctx, TSNode n, const char* t, std::uint32_t parentIdx, Lang lang, std::string_view src )
 {
@@ -2660,6 +2674,8 @@ inline std::uint32_t ev_noteNode( EvCtx& ctx, TSNode n, const char* t, std::uint
     {
         return ev_appendCtrl( ctx, n, kind, std::uint16_t( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ? 1 : 0 ), parentIdx, lang, src );
     }
+
+    ev_noteStandaloneLabel( ctx, n, t, parentIdx, src );
 
     // ── jumps. Every rule below: resolve the target (ancestors only — the arena already holds them in a
     //    pre-order walk), mark strictly between, count the tag iff the chain was non-empty. Unresolvable
