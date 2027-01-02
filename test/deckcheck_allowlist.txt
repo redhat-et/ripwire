@@ -172,3 +172,5 @@
 --c	C++ pre-decrement ("c > 0; --c": a 1-based cursor counted down) in the quality-bar drill-down's unsigned-wrap fix, owner-approved text 2026-12-10, not a ripwire flag
 --param	GCC's own flag ("--param=ggc-min-expand=30 --param=ggc-min-heapsize=65536") quoted in CONTRIBUTING.md's GCC memory note and the #1040 changelog entry, not a ripwire flag
 --regexp	grep's own long form of -e ("--regexp=") named in docs/EVALS.md QD-STATUS-UNREAD among the status-unread facet's floors (#1036), not a ripwire flag
+--X	a PROSE PLACEHOLDER, not a flag name (the --flag precedent): changelog.d/flag-bare-valued.md says a bare valued flag now gets "the refusal its `--X=` spelling already prints" — X stands for any valued flag, never a claim that a flag by that name exists
+--calers	a DELIBERATE TYPO of --callers=, not a flag name: changelog.d/flag-near-miss.md quotes `ripwire . --calers=x` and `--calers` as the misspelled input the unknown-flag near-miss hint answers ("did you mean --callers=?") — the point of the example is that no such flag exists
