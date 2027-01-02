@@ -2899,7 +2899,7 @@ inline constexpr char kHelpTail[] =
         "                               vouch for. <f p= why= bytes=/> per DROPPED file: why=oversize (limit= names the ceiling\n"
         "                               — --max-file-size, or the fixed .json/.yaml config ceilings it does not raise),\n"
         "                               why=excluded (--exclude hit), why=unsupported-ext (ext= has no grammar in this build —\n"
-        "                               the class that hides a whole LANGUAGE; .sv/.svh/.vh: build with -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON). <h p= why= err= err_ratio= ws_freq= min_bytes=/>\n"
+        "                               the class that hides a whole LANGUAGE). For .sv/.svh/.vh, build with -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON. <h p= why= err= err_ratio= ws_freq= min_bytes=/>\n"
         "                               per INDEXED-but-suspect file: why=degraded-parse (the parse holds ERROR/MISSING nodes — a\n"
         "                               parser-state fact, never a syntax verdict; nothing dropped) and/or why=minified-suspect\n"
         "                               (min_bytes= bytes sit on minified lines: 1000 B or more of code under 7 % whitespace,\n"
