@@ -1494,7 +1494,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                                                                                               kGrepScanStackBytes, /*caseFold=*/true ),
                                                                                         grepInMode, probeTier, /*useMemo=*/true, pattern ) );
         caseZeroHits  = folded.raw.size();
-        caseZeroFloor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded;
+        caseZeroFloor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded || folded.regexLinesSkipped > 0;
     }
     // #1203: the CLI's case_only= twin — on a folded scan, how many rows match ONLY through the fold.
     std::uint32_t              caseOnlyRows   = 0;

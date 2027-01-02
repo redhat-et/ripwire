@@ -615,7 +615,9 @@ std::string grepCaseZeroAttr( const rw::Config& cfg, const rw::IngestResult& ing
     }
     // #1203: a probe the scan budget cut, or one that could not read every file, is a FLOOR, not an exact count —
     // say so beside the number (the house counts_floor rule) rather than printing it as the folded answer's hits=.
-    const bool floor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded;
+    // `regexLinesSkipped` is the fourth cause: a line too long for the engine's stack was never searched, and it
+    // does NOT set `degraded` (GrepCollection says nonzero makes hits= a floor), so it has to be read here.
+    const bool floor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded || folded.regexLinesSkipped > 0;
     return " case_hits=\"" + std::to_string( foldedHits ) + "\"" + ( floor ? " case_hits_floor=\"1\"" : "" );
 }
 
@@ -1056,6 +1058,14 @@ GrepScanPhases collectGrepScanPhases( const rw::Config& cfg, const rw::IngestRes
         const std::size_t maxAuxFileBytes = cfg.maxFileBytes == 0 ? kDefaultMaxFileBytes : cfg.maxFileBytes;
         phases.aux = grepCollectAux( ing.crawlSkips, pat, cfg.grepRegex, maxAuxFileBytes,
                                      phases.found.regexStackBytes != 0 ? phases.found.regexStackBytes : kGrepScanStackBytes, ing.skippedOversize, caseFold );
+        // #1203: the terms apply to the unindexed rows too (they never did; the folded default exposed it)
+        if( !phases.terms.empty() )
+        {
+            std::uint32_t auxSuppressed = 0;
+            phases.aux = grepApplyBooleanTermsAux( std::move( phases.aux ), std::span<const GrepTerm>( phases.terms ), phases.scope, auxSuppressed,
+                                                   grepTermsCaseInsensitive( cfg.grepCase, cfg.grep, cfg.grepRegex ) );
+            phases.termsSuppressed += auxSuppressed;
+        }
     }
     phases.valid = true;
     return phases;

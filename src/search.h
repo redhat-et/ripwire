@@ -2622,8 +2622,19 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
             if( unreadOut != nullptr ) { ++*unreadOut; }
             continue;   // a file that went unreadable cannot say whether its row matched byte-exact
         }
-        const std::string_view line = grepWholeLine( fileText, lineStarts, r.line );
-        if( line.find( pat ) == std::string_view::npos )
+        // The scan searches the WHOLE file, so a pattern may span lines (`foo\nbar`): asking only the matched
+        // row's own text would call an exact multiline match case-only. Ask instead whether a byte-exact
+        // occurrence STARTS on that row's line — which is the same question for a single-line pattern.
+        if( r.line == 0 || r.line > lineStarts.size() )
+        {
+            if( unreadOut != nullptr ) { ++*unreadOut; }   // the file changed under us: UNKNOWN, not case-only
+            continue;
+        }
+        const std::size_t lineStart = lineStarts[ r.line - 1 ];
+        const std::size_t lineEnd   = ( r.line < lineStarts.size() ) ? lineStarts[ r.line ] : fileText.size();
+        const std::string_view text( fileText );
+        const std::size_t exactAt = text.find( pat, lineStart );
+        if( exactAt == std::string_view::npos || exactAt >= lineEnd )
         {
             ++count;
         }
@@ -2694,6 +2705,46 @@ inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollec
     }
     collected.raw = std::move( kept );
     return collected;
+}
+
+// #1203: the aux twin of grepApplyBooleanTerms. The unindexed scan never ran the boolean terms at all — on main
+// the omission only showed for a pattern whose byte-exact spelling the file happened to hold; the folded default
+// makes it visible (`--grep=foo --not=BAR` on an off-index file holding `FOO BAR` returned the row). LINE scope
+// tests the aux hit's own matched text, FILE scope the whole file, exactly as the indexed filter does.
+inline GrepAuxCollection grepApplyBooleanTermsAux( GrepAuxCollection aux, std::span<const GrepTerm> terms, GrepScope scope,
+                                                   std::uint32_t& suppressedOut, bool caseFold = false )
+{
+    suppressedOut = 0;
+    if( terms.empty() || aux.hits.empty() )
+    {
+        return aux;
+    }
+    std::vector<GrepAuxHit> kept;
+    kept.reserve( aux.hits.size() );
+    std::string loadedPath;
+    bool        fileOk = true;
+    for( const GrepAuxHit& h : aux.hits )
+    {
+        bool keep = true;
+        if( scope == GrepScope::File )
+        {
+            if( h.path != loadedPath )
+            {
+                loadedPath = h.path;
+                const std::optional<std::string> text = docparse::detail::readWholeFile( loadedPath );
+                fileOk = text.has_value() && grepTextSatisfiesTerms( *text, terms, caseFold );   // unreadable ⇒ satisfies nothing
+            }
+            keep = fileOk;
+        }
+        else
+        {
+            keep = grepTextSatisfiesTerms( h.text, terms, caseFold );
+        }
+        if( keep ) { kept.push_back( h ); }
+        else       { ++suppressedOut; }
+    }
+    aux.hits = std::move( kept );
+    return aux;
 }
 
 // ─── R-H SPAN TIERS (2026-08-15 harvest report-ugrep §F3+§F4, funded by wave-2 experiment E5) ─────
