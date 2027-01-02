@@ -434,7 +434,11 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 498;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 500;          // bump on any grammar/.scm/extraction change
+                                                      // 500 = 2027-01-01, lane gpu-hw CU-1 (fix/cuda-template-id-uses, rebased on main ef90f654e; PLACEHOLDER above main's 498
+                                                      //   and 499 (its rich tag); the landing renumbers; rich 501): C++/CUDA template-id, qualified-name and
+                                                      //   template-argument values leave Value rows (ingest_valuerefs.h), and a namespace alias of the file is read.
+                                                      //   kCacheVersion unchanged (66).
                                                       // 498 = 2026-12-31, #552 PHP `use .. as` (PLACEHOLDER above main's 496, whose rich file tag is 497; the landing
                                                       //   renumbers): a PHP file records a TypeImport per aliased class import and a Namespace per `namespace`, and a
                                                       //   static call on a plain class name carries it in memberRoot. A cache written by 496 holds none of the three,

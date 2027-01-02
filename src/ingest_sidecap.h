@@ -2244,9 +2244,9 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         {
             arms.uses = &useCtx;
         }
-        if( le.lang == Lang::Cpp || le.lang == Lang::ObjC || le.lang == Lang::C )
+        if( le.lang == Lang::Cpp || le.lang == Lang::ObjC || le.lang == Lang::C || langFacts( le.lang ).typeDeclarationAliases )
         {
-            arms.alias = &aliasCtx;
+            arms.alias = &aliasCtx;   // SystemVerilog's typedefs too (ingest_relations.h svCaptureTypeAlias)
         }
 
         streamSideCaptures( root, arms );
@@ -3498,6 +3498,12 @@ inline void emitCapturedBase( const TagsFile& file, TagsSinks& sinks, const Tags
         emitCapturedImplBase( m.name.node, m.implementor, parentOf( m.implementor ), file.fileId, file.le.lang, file.src, sinks.refs );
         return;
     }
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( langFacts( file.le.lang ).typeParameterBaseDropped && svBaseNamesTypeParameter( parentOf( m.roleNode ), m.name.node, file.src ) )
+    {
+        return;   // `class C #(type T = B) extends T`: a dependent base names no class (ingest_relations.h svBaseNamesTypeParameter)
+    }
+#endif
     emitBaseRef( m.name.node, file.fileId, file.le.lang, file.src, sinks.refs, parentOf( m.roleNode ) );
 }
 
@@ -3649,6 +3655,12 @@ inline void readReceiverFacts( const TagsFile& file, const TagsMatch& m, RawRef&
     RecvShape rs = javaMethodRef
                  ? javaMethodReferenceReceiver( m.roleNode, file.src )
                  : receiverOf( m.name.node, lang, file.src );              // P2-D: `this`/`self`/`x`/`base.field` shape
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( langFacts( lang ).superClassHandle && svSuperMethodCall( m.name.node, file.src ) )
+    {
+        rs = { RecvKind::SuperObj, {}, {} };                                //   `super.m()` / `this.super.m()`: the bases only
+    }
+#endif
     r.recv = rs.kind;  r.recvVar = rs.var;                                  //   → one-hop narrowing in resolve.h
     r.setFieldName( std::move( rs.field ) );                                //   depth-2 intermediate field; "" otherwise
     r.viaArrow  = rs.viaArrow;                                              //   `p->m()`: Rule 2b's smart-pointer pointee needs it

@@ -14,8 +14,8 @@
 #
 # Disclosed STEP 1 floors (pinned below so they never become silent): `import pkg::*;` and `include are
 # not file edges (DepDialect::None: --deps says no_file_edges="sv"); a caller set in this language is
-# never exact (--callers set="floor" why=lang); class constructors (`new`), extern prototypes, `extends`
-# bases, DPI, macros, parameters, nets and system tasks are not symbols or edges.
+# never exact (--callers set="floor" why=lang); class constructors (`new`), extern prototypes, `implements`
+# lists, DPI, macros, parameters, nets and system tasks are not symbols or edges (`extends` is a base: svsupercheck.sh).
 #
 # Usage:
 #   bash test/svcheck.sh [BIN]

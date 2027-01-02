@@ -1337,8 +1337,11 @@ for _g in \
     substrfiltercheck \
     subtokencheck \
     svcheck \
+    svdecisioncheck \
     svectorcheck \
     svhostilecheck \
+    svlocbarcheck \
+    svsupercheck \
     swiftcheck \
     swiftextownercheck \
     swiftmemberscheck \
@@ -1370,6 +1373,7 @@ for _g in \
     tiercallerscheck \
     timsortcheck \
     tinyshapecheck \
+    tmplvaluecheck \
     tokenbudgetcheck \
     tomllangcheck \
     toolcallroutecheck \

@@ -1525,6 +1525,147 @@ inline void emitTypeAlias( TypeAliasCtx& cx, TSNode aliasNode, TSNode spec, std:
     cx.out.push_back( std::move( r ) );
 }
 
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+// SystemVerilog TYPE ALIAS → the class it names (LangFacts::typeDeclarationAliases), the same record captureTypeAlias writes for
+// C/C++: `typedef tbase #(int) tbase_t; class tchild extends tbase_t;` walks tchild -> tbase_t -> tbase (resolve.h
+// addTypeAliasBases), so `super.m()` in tchild reaches tbase::m instead of reading the base as out of tree (test/svsupercheck.sh
+// arm F). A type_declaration whose data_type is ONE class_type or one bare name records, and its target is the class_type's LAST
+// simple_identifier (`pkg::Base #(T)` -> Base, `Outer #(T)::Inner` -> Inner) — the rule tags.scm's `extends` capture uses. An
+// unpacked dimension (`typedef Base arr_t [4];`), any other data type (enum, struct, logic [3:0]), a forward `typedef class C;`
+// and a typedef inside a function or task body (the name graph has no scopes to keep it local) record nothing.
+// true => `n` sits in a function or task body (SystemVerilog), where a typedef is local to it. The nearest function or task body,
+// or the nearest scope that holds items (a class, package, module, interface, program, or the file), decides. An ancestor chain
+// longer than ancestorWhere's 64 levels with neither in it answers true: an unsure typedef records nothing rather than entering
+// the global alias graph (CodeRabbit on #1225: the first cut answered false past 64 hops).
+inline bool svInsideSubroutine( TSNode n )
+{
+    const TSNode scope = ancestorOfKind( n, { "function_body_declaration", "task_body_declaration", "class_declaration", "package_declaration",
+                                             "module_declaration", "interface_declaration", "program_declaration", "source_file" } );
+    return ts_node_is_null( scope ) || kindIs( ts_node_type( scope ), "function_body_declaration" ) || kindIs( ts_node_type( scope ), "task_body_declaration" );
+}
+
+// The class a typedef's data_type names: its one class_type's LAST simple_identifier, or its one bare name; null otherwise.
+// Cursor scans (src/infra/tschildren.h): comments are named children, so an indexed loop over a comment flood is quadratic.
+inline TSNode svAliasTargetName( TSNode dataType )   // A4-F25: NOT noexcept — the cursor allocates
+{
+    if( ts_node_named_child_count( dataType ) != 1 )
+    {
+        return TSNode {};
+    }
+    const TSNode only = ts_node_named_child( dataType, 0 );
+    if( kindIs( ts_node_type( only ), "simple_identifier" ) )
+    {
+        return only;
+    }
+    TSNode last {};
+    if( kindIs( ts_node_type( only ), "class_type" ) )
+    {
+        ChildCursor cursor( only );
+        forEachNamedChild( only, cursor.cur, [ & ]( TSNode c )
+        {
+            if( kindIs( ts_node_type( c ), "simple_identifier" ) )
+            {
+                last = c;
+            }
+            return true;
+        } );
+    }
+    return last;
+}
+
+// A type_declaration's {alias name, target name} nodes: its data_type, then the simple_identifier the type_name field holds,
+// with nothing named after it (an unpacked dimension: an array alias) — both null when the typedef is no plain class alias.
+inline std::pair<TSNode, TSNode> svTypedefAliasAndTarget( TSNode n )   // A4-F25: NOT noexcept — the cursor allocates
+{
+    TSNode      dataType {};
+    TSNode      aliasNode {};
+    bool        arrayAlias = false;
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode c )
+    {
+        const std::string_view ct = ts_node_type( c );
+        if( ct.ends_with( "_comment" ) )
+        {
+            return true;   // block_comment / one_line_comment, the grammar's two comment kinds
+        }
+        if( !ts_node_is_null( aliasNode ) )
+        {
+            arrayAlias = true;   // an unpacked dimension after the name
+            return false;
+        }
+        if( ts_node_is_null( dataType ) && ct == "data_type" )
+        {
+            dataType = c;
+        }
+        else if( !ts_node_is_null( dataType ) && ct == "simple_identifier" )
+        {
+            aliasNode = c;
+        }
+        return true;
+    } );
+    if( arrayAlias )
+    {
+        return {};
+    }
+    const TSNode target = ts_node_is_null( aliasNode ) ? TSNode {} : svAliasTargetName( dataType );
+    return ts_node_is_null( target ) ? std::pair<TSNode, TSNode> {} : std::pair { aliasNode, target };
+}
+
+// SystemVerilog DEPENDENT BASE (LangFacts::typeParameterBaseDropped): is `nameNode`, the base tags.scm captured from a class's
+// `extends` clause, written unqualified as one of that class's own type parameters (`class C #(type T = B) extends T`)? Then it
+// names no class, even one called T elsewhere in the tree: the base is whatever T is bound to at each specialization. The C++
+// counterpart is baseNamesTemplateParameter (ingest_names.h), which reads `template <…>` lists only.
+inline bool svBaseNamesTypeParameter( TSNode classDecl, TSNode nameNode, std::string_view src )   // A4-F25: NOT noexcept — cursors allocate
+{
+    if( ts_node_is_null( classDecl ) || !ts_node_is_null( ts_node_prev_named_sibling( nameNode ) ) )
+    {
+        return false;   // `extends pkg::T`: a qualified name is a class
+    }
+    const std::string_view base   = nodeTextOf( nameNode, src );
+    const TSNode           params = firstChildOfKind( classDecl, true, { "parameter_port_list" } );
+    if( base.empty() || ts_node_is_null( params ) )
+    {
+        return false;
+    }
+    // parameter_port_list > parameter_port_declaration > [parameter_declaration >] type_parameter_declaration > list_of_type_assignments
+    // > type_assignment: four levels for `#(type T = B)`, five for `#(parameter type T = B)`
+    return anyChildBelow( params, 5, true, [ & ]( TSNode c )
+    {
+        return kindIs( ts_node_type( c ), "type_assignment" ) && ts_node_named_child_count( c ) > 0
+            && nodeTextOf( ts_node_named_child( c, 0 ), src ) == base;   // `type T = B`: the assignment's first name is the parameter
+    } );
+}
+
+inline void svCaptureTypeAlias( TypeAliasCtx& cx, TSNode n, const char* t )
+{
+    if( !kindIs( t, "type_declaration" ) || svInsideSubroutine( n ) )
+    {
+        return;
+    }
+    const auto [ aliasNode, target ] = svTypedefAliasAndTarget( n );
+    if( ts_node_is_null( aliasNode ) )
+    {
+        return;
+    }
+    const std::string_view alias = nodeTextOf( aliasNode, cx.src );
+    const std::string_view name  = nodeTextOf( target, cx.src );
+    if( alias.empty() || name.empty() || alias == name )
+    {
+        return;
+    }
+    RawRef r;
+    r.fileId    = cx.fileId;
+    r.startByte = ts_node_start_byte( aliasNode );
+    r.line      = ts_node_start_point( aliasNode ).row + 1;
+    r.lang      = cx.lang;
+    r.isCompose = true;
+    r.setComposeRel( "alias" );
+    r.name      = name;
+    r.recvVar   = alias;
+    cx.out.push_back( std::move( r ) );
+}
+#endif
+
 // C/C++/ObjC TYPE ALIAS → the class it names, for the resolver's inheritance NAME graph (resolve.h addTypeAliasBases). An alias
 // declares no class, so a base walk keyed by class names dead-ended at one: `class CGBuilderTy : public CGBuilderBaseTy` with
 // `typedef llvm::IRBuilder<F, I> CGBuilderBaseTy;` stopped at CGBuilderBaseTy, and a member `CGBuilderTy Builder;` never reached
@@ -1537,6 +1678,13 @@ inline void emitTypeAlias( TypeAliasCtx& cx, TSNode aliasNode, TSNode spec, std:
 // scopes to keep it local) record nothing.
 inline void captureTypeAlias( TypeAliasCtx& cx, TSNode n, const char* t )
 {
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( langFacts( cx.lang ).typeDeclarationAliases )
+    {
+        svCaptureTypeAlias( cx, n, t );
+        return;
+    }
+#endif
     const auto [ spec, nameNode ] = aliasSpecifierAndName( n, t );
     const std::string_view target = aliasTargetName( spec, cx.src );
     if( target.empty() || insideFunctionBody( n ) )

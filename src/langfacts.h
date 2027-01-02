@@ -298,6 +298,25 @@ struct LangFacts
     /// Other languages retain the captureBases walk, as do C++ template specializations.
     bool basesAsCaptures = false;
 
+    /// SystemVerilog: `super.m()` / `this.super.m()` is a method call opened by an implicit class handle (ingest_binds.h
+    /// svSuperMethodCall), read as RecvKind::SuperObj so the resolver walks the caller class's bases only.
+    bool superClassHandle = false;
+
+    /// SystemVerilog: `typedef Base #(int) base_t;` records the type-alias record C/C++ typedefs write (ingest_relations.h
+    /// svCaptureTypeAlias), so a class that `extends base_t` walks on to Base (resolve.h addTypeAliasBases) and its `super.m()`
+    /// binds Base::m instead of reading the base as out of tree.
+    bool typeDeclarationAliases = false;
+
+    /// SystemVerilog: a class's `extends` base written as one of the class's own type parameters (`class C #(type T = B) extends T`)
+    /// names no class, so the base capture records nothing (ingest_relations.h svBaseNamesTypeParameter) and `super.m()` there binds
+    /// nothing, never an unrelated class that happens to be called T.
+    bool typeParameterBaseDropped = false;
+
+    /// SystemVerilog: a class extends at most one class (IEEE 1800 §8.13), and classes are keyed without their package, so a class
+    /// name with two declared bases is two namesake classes (`pa::C extends A`, `pb::C extends B`). `super.m()` there unions the
+    /// bases that define m (a split) instead of taking the first declared one, Python's MRO shortcut (resolve.h rule1BaseWalk).
+    bool singleBaseClass = false;
+
     /// Ruby: an element access `recv[ k ]` whose receiver the shape rules cannot classify (a call result, a richer expression) is
     /// still recorded as a site on that receiver, because the typing walk may type it later (`Report.new[ :x ]`). Python and the
     /// rest record nothing for such a receiver (ingest_binds.h subscriptOperatorRef).
@@ -348,6 +367,17 @@ struct LangFacts
     /// package's, function's or task's follow the `;` ending its head (ingest_names.h svBodyStart). Without it every definition
     /// would read as bodyless (decl_only).
     bool itemsAfterHeader = false;
+
+    /// SystemVerilog: the if node holds its else-if arms and `case_statement` is the WHOLE case, so the shared decision and
+    /// nesting predicates (ingest_metrics.h isDecisionType, cc_isNestingControl) name none of the language's kinds: its whole
+    /// control vocabulary is its row of the keyword channel (cc_svControlFacts).
+    bool controlViaKeywordFacts = false;
+
+    /// SystemVerilog: the function LOC bar (--quality-delta verbosity, quality.h locBarJudges) judges functions and methods
+    /// only. A module, interface, program, package or class is a container whose extent is its items: an 82-line module is a
+    /// small one, and judged by the function bar every real module edit gated. Elsewhere a container's extent is still judged
+    /// (a C++ struct, a Python class): that wider question was left open (audit 12-28 SV-3).
+    bool locBarCallablesOnly = false;
 
     /// Zig: `@"name"` and `name` are one identifier when `name` needs no quoting (a plain identifier that is no keyword and no
     /// primitive type), so a definition and a reference written either way are keyed by the bare spelling (ingest_crawl.h
@@ -1051,7 +1081,8 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
     // Optional grammar. `pkg::f` and `Cls::m` are the language's own member spelling. Package imports and `include are not
     // read as file edges (DepDialect::None), so fileEdges stays Unmeasured and coupling verbs disclose no_file_edges=.
-    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .itemsAfterHeader = true, .memberSeparator = "::" },
+    // A class's `extends` base is a tags.scm @reference.base capture. The function LOC bar judges functions and tasks only.
+    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .basesAsCaptures = true, .superClassHandle = true, .typeDeclarationAliases = true, .typeParameterBaseDropped = true, .singleBaseClass = true, .itemsAfterHeader = true, .controlViaKeywordFacts = true, .locBarCallablesOnly = true, .memberSeparator = "::" },
 #endif
 } };
 

@@ -50,6 +50,12 @@ namespace
 // parameter existed (the Lua carve-out is the only place `lang` is read).
 inline bool isDecisionType( const char* t, Lang lang ) noexcept
 {
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( langFacts( lang ).controlViaKeywordFacts )
+    {
+        return false;   // its whole vocabulary is the keyword channel (cc_svControlFacts): `case_statement` is the WHOLE case there
+    }
+#endif
     return    kindIs( t, "if_statement" )       || kindIs( t, "if_expression" )
            || kindIs( t, "for_statement" )      || kindIs( t, "enhanced_for_statement" )      || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )   || kindIs( t, "for_expression" )
@@ -144,7 +150,13 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
 // block, not a loop or a try, so it neither scores nor deepens nesting. Every other language is unchanged.
 inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
 {
-    return    kindIs( t, "if_statement" )      || kindIs( t, "if_expression" )
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( langFacts( lang ).controlViaKeywordFacts )
+    {
+        return false;   // cc_svControlFacts (the keyword channel) says which SystemVerilog nodes open a level
+    }
+#endif
+    return   kindIs( t, "if_statement" )      || kindIs( t, "if_expression" )
            || kindIs( t, "for_statement" )     || kindIs( t, "enhanced_for_statement" )     || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )  || kindIs( t, "for_expression" )
            || kindIs( t, "while_statement" )   || kindIs( t, "while_expression" )
@@ -3159,11 +3171,16 @@ inline bool cc_isElseIfLink( TSNode n, TSNode p )
 // the head text supplies the keyword. `decisions` adds to cx, `control` opens a nesting level, `inert` (quoted data)
 // skips the subtree. The Clojure reader is defined later in this TU's Clojure section; the forward declaration keeps
 // ingest.cpp's section order unchanged.
+// `flatCog` and `elseIfLink` serve a grammar whose if node holds its else-if arms (SystemVerilog, cc_svControlFacts):
+// `flatCog` is the cognitive +1 each `else` / `else if` arm costs inside the node, and `elseIfLink` marks an if that IS
+// the else arm of an enclosing if (flat +1, no deeper nesting — cc_walk's C-family else-if rule).
 struct CcKeywordFacts
 {
     std::uint32_t decisions = 0;
-    bool control = false;
-    bool inert   = false;
+    bool control    = false;
+    bool inert      = false;
+    std::uint32_t flatCog   = 0;   // after the three positional fields the Elixir / Clojure readers initialize
+    bool elseIfLink = false;
 };
 // Not noexcept: a `case` list records its test spans into `inertSpans` (allocates; see A4-F25 on cc_walk).
 CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans );
@@ -3206,12 +3223,165 @@ inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) no
     return { decision ? 1u : 0u, control, keyword == "quote" };
 }
 
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+// The grammar's two comment kinds (`/* … */`, `// …`): an extra that may sit between `else` and the `if` it opens.
+inline bool svIsComment( const char* t ) noexcept
+{
+    return std::string_view( t ).ends_with( "_comment" );   // the grammar names no other kind `…_comment`
+}
+
+// The one named child of `n` that is no attribute_instance and no comment (`else (* mark *) if`, IEEE 1800 §5.12), or null
+// when there is none or more than one (a label beside the statement item, a block).
+inline TSNode svOnlyItem( TSNode n )   // A4-F25: NOT noexcept — the cursor allocates
+{
+    TSNode      item {};
+    int         items = 0;
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode c )
+    {
+        const char* const t = ts_node_type( c );
+        if( kindIs( t, "attribute_instance" ) || svIsComment( t ) )
+        {
+            return true;
+        }
+        item = c;
+        return ++items < 2;
+    } );
+    return items == 1 ? item : TSNode {};
+}
+
+// SystemVerilog (gmlarumbe tree-sitter-systemverilog v0.5.0): the if node holds its else-if arms. `if (a) … else if (b) …
+// else …` is ONE conditional_statement with one cond_predicate per `if` — or, where the GLR parse took the other reading,
+// an else arm whose statement_or_null wraps the next conditional_statement (both shapes occur in one chain). Each
+// cond_predicate is a decision; each `else` costs a flat +1 (cognitive), once: an else that wraps a linked if leaves its
+// +1 to that if (elseIfLink).
+// Is `stmt` (a statement_or_null) exactly one unlabelled statement holding an if (attributes and comments aside)?
+inline TSNode svWrappedIf( TSNode stmt )   // not noexcept: svOnlyItem
+{
+    TSNode n = stmt;
+    for( const std::string_view kind : { "statement", "statement_item", "conditional_statement" } )
+    {
+        n = svOnlyItem( n );
+        if( ts_node_is_null( n ) || std::string_view( ts_node_type( n ) ) != kind )
+        {
+            return TSNode {};
+        }
+    }
+    return n;
+}
+
+// Is case item `n` no arm: every named child a compiler directive (`ifdef / `else / `endif written between the arms, which the
+// grammar parses as an item of their own) or a comment? The arms between the directives still count, as a C++ `case` inside an
+// `#ifdef` does.
+inline bool svDirectiveOnly( TSNode n )   // A4-F25: NOT noexcept — the cursor allocates
+{
+    bool        arm = false;
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode c )
+    {
+        const std::string_view t = ts_node_type( c );
+        arm = !t.ends_with( "_directive" ) && !t.ends_with( "_comment" );
+        return !arm;
+    } );
+    return !arm;
+}
+
+// Is conditional_statement `n` the else arm of an enclosing one (its statement_or_null follows an `else` token, comments between
+// them skipped: `else /* arm */ if` and `else` / `// arm` / `if` are links too)?
+inline bool svIsElseIfLink( TSNode n )   // not noexcept: svWrappedIf
+{
+    TSNode stmt = n;
+    for( int up = 0; up < 3; ++up )
+    {
+        stmt = parentOf( stmt );
+        if( ts_node_is_null( stmt ) )
+        {
+            return false;
+        }
+    }
+    TSNode prev = ts_node_prev_sibling( stmt );
+    while( !ts_node_is_null( prev ) && svIsComment( ts_node_type( prev ) ) )
+    {
+        prev = ts_node_prev_sibling( prev );
+    }
+    return kindIs( ts_node_type( stmt ), "statement_or_null" ) && kindIs( ts_node_type( parentOf( stmt ) ), "conditional_statement" )
+        && !ts_node_is_null( prev ) && !ts_node_is_named( prev ) && kindIs( ts_node_type( prev ), "else" )
+        && ts_node_eq( svWrappedIf( stmt ), n );
+}
+
+// The SystemVerilog control vocabulary, the language's row of the keyword channel (isDecisionType and cc_isNestingControl
+// leave SystemVerilog to it):
+//   conditional_statement   +1 per cond_predicate (if / else if), a nesting level, flat +1 per `else` (svIsElseIfLink)
+//   case_statement / randcase_statement   the container: no decision, one nesting level (a switch: flat +1 cognitive)
+//   case_item / case_inside_item / case_pattern_item / randcase_item   +1 per arm, none for the `default:` arm, none for an item
+//                           that holds only a compiler directive (`ifdef / `else / `endif between the arms: svDirectiveOnly)
+//   loop_statement          +1 and a nesting level: for, foreach, while, do…while, repeat, forever (Rust's `loop` counts too)
+//   conditional_expression  the ternary: +1 and a nesting level, as everywhere
+//   expression              +1 when its operator is && or || (Myers' extension, cc_isBooleanJoin)
+// Generate constructs (if / case / for generate) sit in module bodies, which are not measured, so they are not listed.
+inline CcKeywordFacts cc_svControlFacts( TSNode n, Lang lang, std::string_view src ) noexcept
+{
+    const char* const t = ts_node_type( n );
+    if( kindIs( t, "conditional_statement" ) )
+    {
+        CcKeywordFacts facts { .control = true, .elseIfLink = svIsElseIfLink( n ) };
+        bool           afterElse = false;
+        ChildCursor    cursor( n );
+        forEachChild( n, cursor.cur, [ & ]( TSNode c )
+        {
+            const char* const ct = ts_node_type( c );
+            if( kindIs( ct, "cond_predicate" ) )
+            {
+                ++facts.decisions;
+            }
+            else if( !ts_node_is_named( c ) && kindIs( ct, "else" ) )
+            {
+                ++facts.flatCog;
+                afterElse = true;
+                return true;
+            }
+            else if( svIsComment( ct ) )
+            {
+                return true;   // an extra between `else` and its statement keeps the pairing
+            }
+            else if( afterElse && kindIs( ct, "statement_or_null" ) && !ts_node_is_null( svWrappedIf( c ) ) )
+            {
+                --facts.flatCog;   // the linked if scores this else (elseIfLink)
+            }
+            afterElse = false;
+            return true;
+        } );
+        return facts;
+    }
+    if( kindIs( t, "case_item" ) || kindIs( t, "case_inside_item" ) || kindIs( t, "case_pattern_item" ) || kindIs( t, "randcase_item" ) )
+    {
+        return { .decisions = ev_hasAnonKeyword( n, src, "default" ) || svDirectiveOnly( n ) ? 0u : 1u };
+    }
+    if( kindIs( t, "loop_statement" ) || kindIs( t, "conditional_expression" ) )
+    {
+        return { .decisions = 1, .control = true };
+    }
+    if( kindIs( t, "case_statement" ) || kindIs( t, "randcase_statement" ) )
+    {
+        return { .control = true };
+    }
+    if( kindIs( t, "expression" ) && cc_isBooleanJoin( n, src, lang ) )
+    {
+        return { .decisions = 1 };
+    }
+    return {};
+}
+#endif
+
 inline CcKeywordFacts cc_keywordFacts( TSNode n, Lang lang, std::string_view src, CcAccum& acc )
 {
     switch( lang )
     {
         case Lang::Elixir:  return cc_elixirControlFacts( n, src );
         case Lang::Clojure: return clojureControlFacts( n, src, acc.inertSpans );
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+        case Lang::SystemVerilog: return cc_svControlFacts( n, lang, src );
+#endif
         default:            return {};
     }
 }
@@ -3275,6 +3445,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         // QD-TANGLE: the statement clock, a declaration or a write — before the dispatch below, so every named node is seen once.
         steer_noteNode( acc, n, t, lang, src );
         acc.cyclo += keyword.decisions;
+        acc.cog   += keyword.flatCog;   // SystemVerilog: the else / else-if arms its if node holds (cc_svControlFacts)
         if( isNamed && isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) )   // Elixir's `->` arms: cc_keywordFacts
         {
             ++acc.cyclo;
@@ -3304,7 +3475,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         {
             const bool   isIf = ( kindIs( t, "if_statement" ) || kindIs( t, "if_expression" ) );
             const TSNode p    = parentOf( n );
-            const bool   elseIf = isIf && cc_isElseIfLink( n, p );
+            const bool   elseIf = ( isIf && cc_isElseIfLink( n, p ) ) || keyword.elseIfLink;
             const std::uint32_t childNest = elseIf ? nesting : nesting + 1;   // else-if doesn't deepen
             acc.cog += elseIf ? 1u : ( 1u + nesting );                           // flat +1 for else-if, else +1+nesting
             cc_noteDepth( n, nesting, childNest, acc, frame.chain );
