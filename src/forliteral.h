@@ -4907,6 +4907,13 @@ struct TableWalk
     TableLiteralOutput output;
     std::size_t         scanned = 0, skipped = 0;
     std::string         firstSkipped;
+    // #1202: the crawl scope is appended to the element's next= AFTER the row budget is sized, so its bytes must
+    // come out of that budget first — the same reserve the CLI's --for stub pays (forSectionsSigChargePlan).
+    const std::size_t   scopeReserve = [ & ]
+    {
+        std::vector<char> esc;
+        return crawlScope.empty() ? std::size_t( 0 ) : escapeXml( crawlScope, esc ).size();
+    }();
 
     void skip( const std::string& word )
     {
@@ -4922,14 +4929,14 @@ struct TableWalk
         {
             return TableTry::Unkept;
         }
-        if( output.count >= kForTableAnchors || scanned >= kForLiteralCandidates || output.used + kForTableElementBytes >= kForTableByteCap )
+        if( output.count >= kForTableAnchors || scanned >= kForLiteralCandidates || output.used + kForTableElementBytes + scopeReserve >= kForTableByteCap )
         {
             skip( word );
             return TableTry::Empty;
         }
         ++scanned;
         const auto& shown = output.out;
-        ForLiteralLimits limits{ kForTableByteCap - output.used - kForTableElementBytes, output.count == 0, cue != TableCue::AnySite || !anchor.firm, shown.cutLegend, tail,
+        ForLiteralLimits limits{ kForTableByteCap - output.used - kForTableElementBytes - scopeReserve, output.count == 0, cue != TableCue::AnySite || !anchor.firm, shown.cutLegend, tail,
                                  cue == TableCue::StrongRowOnly, shown.tailLegend, shown.armLegend, shown.subLegend };
         ForLiteral lit{ word, "table" };
         ForLiteralRender r = renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, limits, anchors, crawlScope );

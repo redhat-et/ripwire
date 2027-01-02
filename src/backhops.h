@@ -1346,7 +1346,8 @@ inline std::string impactHubSampleText( const IngestResult& ing, const ImpactHub
 
 // <ring d="2|3" total= shown=[ next=]><rh called_by= called_at= via= calls=[ d="3"] slot_fns=|cands=/>…</ring> (absent with no
 // shown row), then <hub n= via= d= behind= tested= sample= next=/> per shown hub; "" when neither rides.
-inline std::string impactRingXml( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {} )
+inline std::string impactRingXml( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {},
+                                  bool scopeLossy = false )
 {
     std::vector<char> esc;
     const auto        ex  = [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); };
@@ -1370,14 +1371,17 @@ inline std::string impactRingXml( const IngestResult& ing, const ImpactRing& rin
         const ImpactHubRow& hub = ring.hubs[ i ];
         out += "<hub n=\"" + ex( ing.symbols[ hub.fn ].name ) + "\" via=\"" + std::string( hopKind( hub.via ).name ) + "\" d=\"" + std::to_string( hub.depth )
              + "\" behind=\"" + std::to_string( hub.behind ) + "\" tested=\"" + std::to_string( hub.tested ) + "\" sample=\"" + ex( impactHubSampleText( ing, hub, ",", false ) ) + "\""
+             + ( scopeLossy ? " next_scope_scrubbed=\"1\"" : std::string() )   // #1202: an --exclude the next= scrub rewrites
              + nextAttrXml( nextFlag( "--impact=", impactHubSelector( ing, hub, rr ) ) + std::string( crawlScope ) ) + "/>";
     }
     return out;
 }
 // The --json twin: `,"ring":{"d":2|3,"total":N,"shown":M[,"next":…],"rows":[{"called_by":…,"called_at":…,"via":…,"calls":…[,"d":3],"slot_fns"|"cands":K}]}`
 // then `,"hubs":[{"n":…,"via":…,"d":D,"behind":B,"tested":T,"sample":[…],"next":…}]`, each absent as its XML twin is.
-inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {} );
-inline std::string impactRingJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {} )
+inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {},
+                                    bool scopeLossy = false );
+inline std::string impactRingJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {},
+                                   bool scopeLossy = false )
 {
     std::string out;
     if( ring.rowsShown > 0 )
@@ -1399,11 +1403,15 @@ inline std::string impactRingJson( const IngestResult& ing, const ImpactRing& ri
         }
         out += "]}";
     }
-    return out + impactHubsJson( ing, ring, rr, crawlScope );
+    return out + impactHubsJson( ing, ring, rr, crawlScope, scopeLossy );
 }
-inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope )
+inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope, bool scopeLossy )
 {
     std::string out;
+    if( ring.hubsShown > 0 && scopeLossy )
+    {
+        out += ",\"next_scope_scrubbed\":true";   // #1202: an --exclude the next= scrub rewrites, so the continuation excludes a DIFFERENT path
+    }
     for( std::size_t i = 0; i < ring.hubsShown; ++i )
     {
         const ImpactHubRow& hub = ring.hubs[ i ];
