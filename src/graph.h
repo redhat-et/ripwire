@@ -1341,6 +1341,9 @@ private:
 //     is transitive (a supertrait chain `trait Shape: Draw` is one more hop) and bounded like the CHA cones;
 //   * RUST-PATH-KEYWORD: the path is written from `crate`/`self`/`super`, which no scope or file module is spelled as, and read
 //     whole it names the module holding the candidate as a free item, in the caller's crate (CallResultTypes::rustKeywordPathHolds).
+// RUST-MOD-ALIAS (#445): a path written from a module alias (`use crate::widget as w;` … `w::build()`) is decided by the module the `use`
+// names, before these grounds: `w` is no scope and no file of that module, and a scope or a file spelled `w` is another module
+// (CallResultTypes::rustWrittenPathHolds; nullopt, an alias it cannot read, leaves the four grounds to decide).
 //
 // V3 M-2 — WHY THE FILE-MODULE TEST AND NOT A BARE "keep scope-EMPTY defs". The first version of this guard
 // kept every scope-less candidate, on the reasoning that a file module cannot be seen in the AST. But in Rust
@@ -1388,8 +1391,10 @@ inline bool keepRustQualifiedCandidates( const CallResultTypes& types, ChaConeMe
         const bool memberOfFileModule =    candScope.empty()
                                         && cs.fileId < ing.files.size()
                                         && rustFileModuleOf( rootRelPath( ing, cs.fileId ) ) == qualifier;
-        // RUST-PATH-KEYWORD: `crate::f()` / `self::f()` / `super::f()` name a module no scope or file is spelled as — read the whole path
-        if( candScope == qualifier || memberOfFileModule || implementsQualifier( candScope ) || types.rustKeywordPathHolds( r, c ) )
+        // RUST-PATH-KEYWORD, RUST-MOD-ALIAS: `crate::f()` / `self::f()` / `super::f()` name a module no scope or file is spelled as, and
+        // so does an alias (`use crate::widget as w;` … `w::f()`) — read the whole path, which settles an alias either way
+        const std::optional<bool> byPath = types.rustWrittenPathHolds( r, c );
+        if( byPath ? *byPath : candScope == qualifier || memberOfFileModule || implementsQualifier( candScope ) )
         {
             survivors.push_back( c );
         }

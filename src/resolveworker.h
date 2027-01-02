@@ -2111,12 +2111,17 @@ struct ResolveWorker : ResolveRefs
             // No answer leaves `cand` empty, so the bare-name ladder decides exactly as it did before the family fallback,
             // and no family answer ever reaches a same-named definition outside the template.
             // QUAL-NS-CALL-BIND: a C++ declaration in force may name the call's scope (canonicalCallQualifier)
+            // RUST-MOD-ALIAS (#445): an alias is not the scope of its spelling — `use crate::widget as w;` … `w::build()` is never `mod w`'s
             const std::string_view canonQualifier = scipPinned ? std::string_view( r.qualifier ) : canonicalCallQualifier( r, callScopes );
             bool                   templateFamily = false;   // F4: the tier answered from a template family, its primary included
             if( !scipPinned && r.lang != Lang::Elixir && !canonQualifier.empty() )
             {
                 templateFamily = appendCanonicalCandidates( cand, qkey, canonQualifier, r, canonScopes,
-                                                            [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ) && sameRoot( c, r.fileId ); } );
+                                                            [ & ]( NodeId c )
+                                                            {
+                                                                return    langCompatible( symLang[ c ], r.lang ) && sameRoot( c, r.fileId )
+                                                                       && recvEv.types.rustWrittenPathHolds( r, c ).value_or( true );
+                                                            } );
                 canonical = !cand.empty();
             }
             // RUST-PATH-OWNER (receiverevidence.h pathOwners, the Rust arm rustPathOwners): the tier matched a Rust path's scope NAME; the type the path resolves to
