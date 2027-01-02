@@ -404,7 +404,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "behind",            "hub n= via= d= behind= tested= sample= next=: a ring member with over 16 proven callers, folded: behind= of reaches_hedged= unlisted (tested= a test reaches, sample= first 3: tested, no proven caller, same dir, rank); next= lists them", false, "hub" },
     { "reaches_hedged_hubs", "reaches_hedged_hubs=K: K of them sit behind a hub" },
     { "ring_cut",          "ring_cut=N: the page limit cut N ring rows (hedged first); next= shows them" },
-    { "next_scope_scrubbed", "next_scope_scrubbed=1: the crawl scope this answer replays holds an --exclude byte the next= encoding cannot carry, so the pasted continuation excludes a DIFFERENT path (absent = the scope replays byte for byte)" },
+    { "next_scope_scrubbed", "next_scope_scrubbed=1: the crawl scope this answer replays holds an exclude value byte the next= encoding cannot carry, so the pasted continuation excludes a DIFFERENT path (absent = the scope replays byte for byte)", false, "hub" },
     { "called_more",       "called_more=N: N more callers past the first 8", false, "vr" },
     { "slot_calls",        "slot_calls=N: N calls in this body go through a struct field holding a function; in no count" },
     { "slot",              "vs l= through= slot=Type.field via= targets=K shown= next=: one such call and the functions stored in that field anywhere (t n= p=); slot = same declared type, slot-name = field name only; MAY be called, not a proven call", false, "vs" },
