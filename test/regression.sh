@@ -919,6 +919,7 @@ for _g in \
     mcpwatchercheck \
     mdembedcheck \
     mdsectioncheck \
+    memberroutecheck \
     memceilingcheck \
     memguardcheck \
     memstatscheck \

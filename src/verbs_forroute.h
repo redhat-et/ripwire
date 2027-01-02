@@ -6,6 +6,7 @@
 #include "forroute.h"      // rule E + rule R (lane P1, transcribed)
 #include "forkeybody.h"    // KB1: the routed symbol's definition body rides the routed answer
 #include "partialwarn.h"   // F1, the partial-answer evidence (lane W1, frozen)
+#include "contractseed.h"  // widenContractSeeds: rule M asks whether the member is a contract with implementors
 #include "questionsubject.h"   // QSUBJECT (card S1): the report-only subject= on <route/>
 #include "lookupstop.h"        // S4 STOP-PAGE: a routed exact where-defined / find-literal answer is a stop page
 
@@ -391,6 +392,21 @@ inline bool subjectReachedThroughSelf( const MainDispatch& d, std::string_view s
     return !defs.empty() && !rw::renderForSelfHooks( rw::SelfHookInputs{ d.ing, d.g, {}, d.cfg.forTask }, defs, /*held=*/true ).empty();
 }
 
+// Rule M's verb (forroute.h's header): does the direct-radius question on `selector` need --impact? Yes for an interface or abstract
+// method with implementors, and where --uses counts no use. The --uses render is read, never printed: it counts no redaction.
+inline bool memberNeedsImpact( const MainDispatch& d, const std::string& selector )
+{
+    if( rw::widenContractSeeds( d.ing, d.g, resolveAllByNameQualified( d.ing, selector ) ).impls > 0 )
+    {
+        return true;
+    }
+    const rw::RedactCounts before = d.redactCounts;
+    const RouteRender      uses   = renderRoutedVerb( d, rw::forroute::RouteKind::DirectRadius, selector, 0, false );
+    d.redactCounts = before;
+    const rw::CompactRootInfo root = rw::findCompactRoot( uses.out );
+    return !root.tag.empty() && rw::spanHasAttr( std::string_view( uses.out ).substr( root.openBegin, root.openEnd - root.openBegin ), "count", "\"0\"" );
+}
+
 // THE ROUTE'S DECISION for this run's question: card S2 (--qsubject=on, the default) reads QSUBJECT's subject (questionsubject.h
 // routeSubjectOf, forroute.h decideWithSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
 // the decision routed on the subject (the routed answer's subject clause says the route read it).
@@ -405,6 +421,10 @@ inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool
     if( rw::forroute::isCallGraphKind( rd.kind ) && subjectReachedThroughSelf( d, rd.sym ) )
     {
         return rw::forroute::decide( d.cfg.forTask );   // rule E, as before S2: unrouted (the --for page and its <selfhooks>) unless the question backticked it
+    }
+    if( rd.kind == rw::forroute::RouteKind::DirectRadius && !s.member.name.empty() && rd.sym == s.member.selector() && memberNeedsImpact( d, rd.sym ) )
+    {
+        rd.kind = rw::forroute::RouteKind::Transitive;
     }
     if( subjectRead != nullptr )
     {
@@ -642,13 +662,20 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
     doc.insert( root.openEnd, routeElementXml( d.cfg, ra.rd.kind, ra.spelling, ra.w, page1 ) + ( ra.w ? foldElementXml( *ra.w ) : std::string() ) );
     // KB1 (forkeybody.h): the routed symbol's definition body (and a second named symbol's) after the verb's rows, before a carried page.
     // A carried --for page carries its own key group (the same spans, the same printer); it moves up here, so the answer holds it once.
+    // Rule M: the page's group is keyed on the pair's two spans, so a routed `T.m` drops it even when `T.m` itself has no body to show.
     keyMoved = false;
     if( rw::keybody::keyBodyOn() && rw::forroute::isCallGraphKind( ra.rd.kind ) )   // S2: a where-defined answer is the location, a literal's is its lines
     {
         const std::string_view          keyRoot = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
-        const rw::keybody::KeyBodies    kb      = rw::keybody::keyBodies( d.ing, d.cfg.forTask, ra.spelling, keyRoot, d.redactPtr );
+        const bool                      paired  = !ra.rd.member.name.empty();
+        rw::keybody::KeySubject         subject{ ra.spelling, ra.rd.member };
+        if( paired )
+        {
+            subject.memberRuns = rw::widenContractSeeds( d.ing, d.g, resolveAllByNameQualified( d.ing, ra.rd.sym ) ).seeds;
+        }
+        const rw::keybody::KeyBodies    kb      = rw::keybody::keyBodies( d.ing, d.cfg.forTask, subject, keyRoot, d.redactPtr );
         doc.insert( doc.rfind( "</" ), kb.xml );
-        keyMoved = !kb.xml.empty();
+        keyMoved = paired || !kb.xml.empty();
     }
     (void)rw::applyCompactDialect( doc, ::compactLegendHint( d.cfg, doc ) );   // the bare call's dialect: main.cpp's layer skips --for
     return doc;

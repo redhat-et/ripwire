@@ -1002,10 +1002,10 @@ struct Cue
     return false;
 }
 
+inline constexpr std::string_view kOwnerKinds[] = { "class", "interface", "struct", "trait", "type", "object" };
 // OWN: the gap between an owner and its member ("'s", "interface's", "class's"), fully matched.
 [[nodiscard]] inline bool isOwnerGap( std::string_view gap ) noexcept
 {
-    static constexpr std::string_view kOwnerKinds[] = { "class", "interface", "struct", "trait", "type", "object" };
     std::size_t at = skipSpaces( gap, 0 );
     if( const auto* k = std::ranges::find_if( kOwnerKinds, [ & ]( std::string_view w ) { return gap.substr( at, w.size() ) == w; } ); k != std::end( kOwnerKinds ) )
     {
@@ -1347,6 +1347,89 @@ struct SubjectReport
     return { subjectAttrs( b ), subjectClause( b, routed, routeRead ) };
 }
 
+// ── rule M (#933; the rule and its examples are in forroute.h's header): a type and its member in two backtick spans ──
+namespace detail
+{
+enum class PairOrder : std::uint8_t
+{
+    None,
+    TypeFirst,     // "`T` interface's `m`"
+    MemberFirst,   // "`m` method of the `T`"
+};
+// Which of two neighbouring spans is the type, read off every word between them (lowered, straight apostrophes).
+[[nodiscard]] inline PairOrder pairOrder( std::string_view gap )
+{
+    static constexpr std::string_view kMemberWords[] = { "method", "function", "member" };
+    std::vector<std::string_view> words;
+    rw::namesplit::forEachRunOf( gap, []( std::string_view s, std::size_t i ) { return !strkern::isAsciiSpace( s[ i ] ); },
+                                 [ & ]( std::string_view w, std::size_t ) { words.push_back( w ); } );
+    std::size_t at   = 0;
+    const auto  take = [ & ]( bool hit ) { at += hit ? 1 : 0; return hit; };
+    const auto  word = [ & ] { return at < words.size() ? words[ at ] : std::string_view{}; };
+    const auto  owns = []( std::string_view w ) { return w == "'s" || ( w.ends_with( "'s" ) && rw::isOneOf( w.substr( 0, w.size() - 2 ), kOwnerKinds ) ); };
+    PairOrder   order = PairOrder::None;
+    if( take( owns( word() ) ) )
+    {
+        order = PairOrder::TypeFirst;
+        take( rw::isOneOf( word(), kMemberWords ) );
+    }
+    else
+    {
+        take( rw::isOneOf( word(), kMemberWords ) );
+        order = take( word() == "of" ) ? PairOrder::MemberFirst : PairOrder::None;
+        take( word() == "the" );
+        take( rw::isOneOf( word(), kOwnerKinds ) );
+    }
+    return at == words.size() ? order : PairOrder::None;
+}
+// Every type-member pair the question's text spells, in question order: two neighbouring spans of one name each, joined by a pair's words.
+[[nodiscard]] inline std::vector<rw::forroute::TypeMember> memberPairs( std::string_view q )
+{
+    const std::string                       low = rw::routeLower( q );
+    std::vector<rw::forroute::TypeMember>   out;
+    std::string                             prev;
+    std::size_t                             prevEnd = 0;
+    rw::forroute::detail::forEachBacktickSpan( q, [ & ]( std::string_view span )
+    {
+        const std::size_t pos   = std::size_t( span.data() - q.data() ) - 1;
+        const SpanNames   names = spanNames( span );
+        std::string       name  = names.size() == 1 && !names.front().imported ? names.front().name : std::string();
+        const PairOrder   order = prev.empty() || name.empty() ? PairOrder::None : pairOrder( withStraightApostrophes( low.substr( prevEnd, pos - prevEnd ) ) );
+        if( order != PairOrder::None )
+        {
+            const bool typeFirst = order == PairOrder::TypeFirst;
+            out.push_back( { typeFirst ? prev : name, typeFirst ? name : prev } );
+        }
+        prev    = std::move( name );
+        prevEnd = pos + span.size() + 2;
+    } );
+    return out;
+}
+} // namespace detail
+
+// The one pair whose first name is a type definition of the index and whose `T.m` the resolver binds. A pair with a name the question
+// excludes ("not `Other`'s `match`", "`Router` rather than the `match` method of `Router`") is no subject; two different pairs ("does
+// `A`'s `m` call `B`'s `n`") name no ONE member: none.
+[[nodiscard]] inline rw::forroute::TypeMember boundMember( const IngestResult& ing, std::string_view q, const std::vector<std::string>& negatives )
+{
+    rw::forroute::TypeMember bound;
+    const auto isType = [ & ]( NodeId id ) { return namespaceCompatible( RefRole::Type, ing.symbols[ id ].kind ); };
+    for( const rw::forroute::TypeMember& p : detail::memberPairs( q ) )
+    {
+        const bool binds = p != bound && !rw::isOneOf( p.type, negatives ) && !rw::isOneOf( p.name, negatives ) && detail::isSeg( p.name )
+                        && std::ranges::any_of( resolveAllByNameQualified( ing, p.type ), isType ) && !resolveAllByNameQualified( ing, p.selector() ).empty();
+        if( binds && !bound.name.empty() )
+        {
+            return {};
+        }
+        if( binds )
+        {
+            bound = p;
+        }
+    }
+    return bound;
+}
+
 // ── card S2 SUBJECT-ROUTE: the subject as the route reads it (forroute.h decideWithSubject) ──
 // The bound symbol's selector, narrowed to the file the question scopes it to ("the `parseBody` utility function (src/utils/body.ts)")
 // when that spelling binds too: the route's verb then answers for that definition, not every namesake. The cue and whether the name
@@ -1355,7 +1438,8 @@ struct SubjectReport
 {
     const TextSubject  t = readSubject( q );
     const BoundSubject b = bindSubject( ing, t );
-    rw::forroute::QuestionSubject s{ .cue = t.cue, .reexport = t.viaImport, .graphForm = parseGraphSubject( q ).has_value(), .negatives = t.negatives };
+    rw::forroute::QuestionSubject s{ .cue = t.cue, .reexport = t.viaImport, .graphForm = parseGraphSubject( q ).has_value(), .negatives = t.negatives,
+                                     .member = boundMember( ing, q, t.negatives ) };
     if( b.type == SubjectType::Symbol )
     {
         s.symbol = b.text;
