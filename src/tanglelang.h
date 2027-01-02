@@ -53,7 +53,7 @@ namespace rw
 /// score's inputs is not read yet. On: every input.
 enum class TangleStatus : std::uint8_t { Off, Partial, On };
 
-/// QD-TANGLE gating (quality.h appendTangleRows): whether a tangle row that the kind's rules make gating gates in this language.
+/// QD-TANGLE gating (tangle_kind::judge, qdkind_tangle.h): whether a tangle row that the kind's rules make gating gates in this language.
 /// Gates: it does (exit 2). Minor: it prints as sev="minor" with the row's minorWhy in why=, never exit 2 — the walk does not yet
 /// tell flat switch / if-chain dispatch and independent top-level loop pockets from real tangle here, so those rate over the bar
 /// (audit 12-15, 23 false rows in these languages). NotApplicable: the language has no structured control flow (Smali) or is not

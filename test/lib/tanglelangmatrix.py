@@ -396,8 +396,8 @@ def drift(root):
             fails.append(f"{where}: names {sorted(got - want)} the table does not, lacks {sorted(want - got)}")
 
     read = lambda *p: open(os.path.join(root, *p), encoding="utf-8").read()
-    help_text = re.sub(r'"\s*\n\s*"', "", read("src", "verbs_quality.h"))
-    same("src/verbs_quality.h (--quality-delta help)", prose_list(help_text, r"In ([A-Z][^.]*?) a tangle row that would gate", "src/verbs_quality.h", fails), minor)
+    help_text = re.sub(r'"\s*\n\s*"', "", read("src", "qdkind_tangle.h"))   # tangle_kind::kLegend (QD-KINDS step 8; verbs_quality.h's kQdTangleLegend before)
+    same("src/qdkind_tangle.h (the tangle legend)", prose_list(help_text, r"In ([A-Z][^.]*?) a tangle row that would gate", "src/qdkind_tangle.h", fails), minor)
     same("src/compactlegend.h (steer= legend row)", prose_list(read("src", "compactlegend.h"), r"absent at 0; read in ([^;]*?); elsewhere steer= is not measured", "src/compactlegend.h", fails), steer)
     frag = os.path.join(root, "changelog.d", "tangle-minor-langs.md")
     if os.path.exists(frag):
