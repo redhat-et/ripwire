@@ -62,6 +62,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" ensembleavailcheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null 2>&1 || { echo "ensembleavailcheck: SKIP — git not on PATH, the isolating arm needs a repository"; exit 0; }
 echo "ensembleavailcheck: BIN=$BIN"
 

@@ -84,6 +84,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "goidentitycheck: BIN=$BIN  FIX=$FIX"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" goidentitycheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no fixture at $FIX"; exit 2; }
 
 # callers SYM → the <callers> head and its <s> rows (legend comments dropped) in $TMP/c; rc in $rc

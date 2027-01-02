@@ -77,6 +77,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 echo "ifacepeelcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" ifacepeelcheck   # a binary that cannot run fails every arm: stop before them
 FIX="$ROOT/test/ifacepeelfix"
 [ -d "$FIX" ] || { echo "fixture missing: test/ifacepeelfix"; exit 2; }
 SCR="$( mktemp -d )"; trap 'rm -rf "$SCR"' EXIT

@@ -23,6 +23,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 BASE="${BASE_BIN:-}"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" inlinecapcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "inlinecapcheck: python3 required"; exit 2; }
 DIR="$( mktemp -d )"; trap 'rm -rf "$DIR"' EXIT
 echo "inlinecapcheck: BIN=$BIN${BASE:+ BASE_BIN=$BASE}"

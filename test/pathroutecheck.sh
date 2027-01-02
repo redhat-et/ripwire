@@ -64,6 +64,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" pathroutecheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 
 mkdir -p "$TMP/r" "$TMP/b64" "$TMP/b63" "$TMP/p" "$TMP/h" "$TMP/n1" "$TMP/n2" "$TMP/n3" "$TMP/n4/test" "$TMP/n5" "$TMP/n6" "$TMP/ps" "$TMP/pi" "$TMP/rs/sub dir" "$TMP/pm" "$TMP/home"

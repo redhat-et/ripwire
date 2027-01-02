@@ -42,6 +42,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" numericrefusecheck   # a binary that cannot run fails every arm: stop before them
 cd "$ROOT"
 [ -d test/fixture ] || { echo "no test/fixture corpus — this gate cannot run"; exit 2; }
 echo "numericrefusecheck: BIN=$BIN"

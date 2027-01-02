@@ -40,6 +40,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN (build first)"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" expandmodecheck   # a binary that cannot run fails every arm: stop before them
 
 mkdir -p "$TMP/fix"
 cp "$ROOT"/test/expandmodefix/*.c "$TMP/fix/"

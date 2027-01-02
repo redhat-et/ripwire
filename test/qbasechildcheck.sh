@@ -38,6 +38,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" qbasechildcheck; fi   # a binary that cannot run fails every arm: stop before them
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }

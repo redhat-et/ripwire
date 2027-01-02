@@ -34,6 +34,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN: build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" censusfuzzcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "  FAIL  python3 required"; exit 2; }
 
 python3 -I "$ROOT/test/censusfuzz.py" check "$BIN" "$ROOT/test/censusfuzz.tsv"

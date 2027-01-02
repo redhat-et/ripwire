@@ -46,6 +46,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" usesexternalcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX/go" ] && [ -d "$FIX/ts" ] || { echo "no fixture at $FIX/go and $FIX/ts"; exit 2; }
 echo "usesexternalcheck: BIN=$BIN  FIX=$FIX"
 export HOME="$TMP/home"; mkdir -p "$HOME"

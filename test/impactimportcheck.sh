@@ -61,6 +61,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" impactimportcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no test/impactimportfix dir — fixture missing"; exit 2; }
 cd "$ROOT"
 # every scratch dir below is also removed on an early exit or a stop (each arm still removes its own when it ends)

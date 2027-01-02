@@ -39,6 +39,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" stage2topfilecheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "stage2topfilecheck: python3 is required (the reference is topfile.py)"; exit 1; }
 # topfile.py (the reference behind D, P and S) needs numpy, which the CI runners' python3 lacks; those three arms SKIP there, by
 # name, and every arm that reads only the binary still runs (learnedreprocheck (x) does the same). A local run with numpy runs all.

@@ -19,6 +19,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"   # the gate builds git repos: no inherited GIT_DIR/agent home may select another one
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" notfoundexternalcheck; fi   # a binary that cannot run fails every arm: stop before them
 DIR="$( mktemp -d )"; trap 'rm -rf "$DIR"' EXIT
 fail=0
 # every verdict is an if/else: a failed write of a PASS line must never print FAIL for an arm that passed (gateexitcheck G2)

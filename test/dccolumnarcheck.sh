@@ -43,6 +43,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"          # a relative binary is relative to the caller's cwd
 echo "dccolumnarcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" dccolumnarcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "dccolumnarcheck: python3 required"; exit 2; }
 for d in declinedsitefix ifacedispatchfix; do
     [ -d "$ROOT/test/$d" ] || { echo "fixture missing: test/$d"; exit 2; }

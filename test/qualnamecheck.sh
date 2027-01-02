@@ -36,6 +36,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" qualnamecheck   # a binary that cannot run fails every arm: stop before them
 
 mkdir -p "$TMP/py" "$TMP/ts" "$TMP/go" "$TMP/rs" "$TMP/cpp" "$TMP/java" "$TMP/rb" "$TMP/free"
 cat > "$TMP/py/m.py" <<'EOF'

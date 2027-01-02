@@ -99,6 +99,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 verdict(){ if [ "$2" = OK ]; then ok "$1"; else no "$1 — $2"; fi; }   # verdict LABEL RESULT
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" recallshapecheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 echo "recallshapecheck: BIN=$BIN"
 

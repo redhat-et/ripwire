@@ -60,6 +60,7 @@ fail=0
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" forbudgetcountscheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$TS" ] || { echo "fixture missing: $TS"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 command -v xmllint >/dev/null 2>&1 || { echo "xmllint required (W)"; exit 2; }

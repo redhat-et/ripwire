@@ -19,6 +19,7 @@ TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 FAILED=0
 fail() { printf '  FAIL  %s\n' "$*"; FAILED=$(( FAILED + 1 )); }
 [ -x "$BIN" ] || { echo "agenttablecheck: no binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" agenttablecheck   # a binary that cannot run fails every arm: stop before them
 
 # ── parse the table out of the source ───────────────────────────────────────────
 # Rows are `{ "name", "contextFile", "homeDir", "skillsRoot", "skillsFlag", hook, WrapPrimary::X, ... }`.

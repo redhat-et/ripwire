@@ -24,6 +24,9 @@
 
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+RWBIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"   # PART 2's ripwire, resolved before PART 1 so the probe below runs first
+[ "${RWBIN#/}" = "$RWBIN" ] && RWBIN="$ROOT/$RWBIN"
+if [ -x "$RWBIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$RWBIN" type3clonecheck; fi   # a binary that cannot run fails every arm: stop before them
 CXX="${CXX:-c++}"
 
 # §CI-P3: ask THIS front end how it spells C++23 rather than assuming the Clang-17 spelling — an
@@ -85,8 +88,7 @@ cap_run default 6   # shipped cap never trips on 6 pairs → all 6 emitted (prov
 # PART 2 (P0-6) — clone GROUPING (union-find over the pair graph) and the corpus duplication percentage,
 # on the shipped --clones surface.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════
-BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
-[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+BIN="$RWBIN"
 [ -x "$BIN" ] || { echo "  FAIL  PART 2 needs a ripwire binary at $BIN (build first, or set RIPWIRE_BIN)"; exit 2; }
 p2fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { p2fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }

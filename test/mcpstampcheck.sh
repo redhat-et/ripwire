@@ -50,6 +50,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 case "$BIN" in /*) ;; *) BIN="$ROOT/$BIN" ;; esac
 echo "mcpstampcheck: BIN=$BIN  $( "$BIN" --version 2>/dev/null | head -1 )"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN — build first (cmake --build build -j)"; echo "FAIL mcpstampcheck"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" mcpstampcheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null 2>&1 || { echo "  FAIL  git required"; echo "FAIL mcpstampcheck"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "  FAIL  python3 required (JSON-RPC responses)"; echo "FAIL mcpstampcheck"; exit 2; }
 

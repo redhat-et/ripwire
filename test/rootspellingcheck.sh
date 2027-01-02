@@ -57,6 +57,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" rootspellingcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no test/rootspellfix — fixture missing"; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
 echo "rootspellingcheck: BIN=$BIN  FIX=$FIX"

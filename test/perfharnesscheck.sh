@@ -10,6 +10,7 @@ ok(){ echo "  PASS  $1" || { fail=1; echo "  FAIL  could not write the PASS line
 no(){ echo "  FAIL  $1"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" perfharnesscheck   # a binary that cannot run fails every arm: stop before them
 grep -q 'exclusive = {"editcheckcheck.sh"}' "$ROOT/test/pargates.py" \
     && ok "parallel runner isolates the wall-clock edit-check budget" \
     || no "parallel runner measures edit-check while unrelated gates contend for the machine"

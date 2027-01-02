@@ -41,6 +41,7 @@ say(){ if [ "$1" = 0 ]; then ok "$2"; else no "$3"; fi; }
 
 echo "forverbroutecheck: BIN=$BIN${BASE:+ BASE_BIN=$BASE}"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" forverbroutecheck   # a binary that cannot run fails every arm: stop before them
 
 # ── the corpus, written here (no file of this tree is read as a fixture) ─────────────────────────────────────────────
 # plain/  lib.h declares compute_total(), lib.c defines it, main.c's run_main() calls it, outer.c's outer_entry() calls

@@ -36,6 +36,7 @@ ok(){ echo "  PASS  $1" || { fail=1; echo "  FAIL  could not write the PASS line
 no(){ echo "  FAIL  $1"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" nocacheevictcheck   # a binary that cannot run fails every arm: stop before them
 command -v truncate >/dev/null 2>&1 || { echo "truncate required (sparse-file filler)"; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
 

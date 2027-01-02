@@ -63,6 +63,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" listedincheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 FX="$ROOT/test/listedinfix"
 [ -f "$FX/am/Makefile.am" ] && [ -f "$FX/pkg/package.json" ] && [ -f "$FX/pkg/jsr.json" ] && [ -f "$FX/glob/Makefile" ] || { echo "fixture test/listedinfix missing"; exit 2; }

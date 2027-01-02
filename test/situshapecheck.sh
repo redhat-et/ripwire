@@ -48,6 +48,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" situshapecheck   # a binary that cannot run fails every arm: stop before them
 
 # ── the fixture: a header/implementation pair with a test partner, a same-stem DECOY in another directory,
 #    and a caller, so [1] has a blast radius AND a decl/def partner list. Seeded as a git repo because --situ

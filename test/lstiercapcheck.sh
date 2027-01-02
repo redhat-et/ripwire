@@ -28,6 +28,7 @@ FAILED=0
 fail() { printf '  FAIL  %s\n' "$*"; FAILED=$(( FAILED + 1 )); }
 ok()   { printf '  PASS  %s\n' "$*" || { FAILED=$(( FAILED + 1 )); printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 [ -x "$BIN" ] || { echo "lstiercapcheck: no binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" lstiercapcheck   # a binary that cannot run fails every arm: stop before them
 echo "lstiercapcheck: BIN=$BIN"
 
 # The constants this gate reads from the source, so a change to either is a change to this gate's arithmetic.

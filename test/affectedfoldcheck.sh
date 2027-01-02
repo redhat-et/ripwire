@@ -56,6 +56,7 @@
 #   (S)  at scale, when a pre-change binary and corpora are handed in (RIPWIRE_FOLD_REF, RIPWIRE_FOLD_CORPORA)
 set -u
 BIN="${RIPWIRE_BIN:-${1:-./build/ripwire}}"
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$( cd "$( dirname "$0" )" && pwd )/lib/binlive.sh"; binlive_or_exit "$BIN" affectedfoldcheck; fi   # a binary that cannot run fails every arm: stop before them
 if [ ! -x "$BIN" ]; then echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; fi
 case "$BIN" in /*) ;; *) BIN="$( cd "$( dirname "$BIN" )" && pwd )/$( basename "$BIN" )" ;; esac
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"

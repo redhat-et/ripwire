@@ -76,6 +76,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" githardencheck   # a binary that cannot run fails every arm: stop before them
 REALGIT="$( command -v git )"
 [ -n "$REALGIT" ] || { echo "git not on PATH — this gate needs it"; exit 2; }
 echo "githardencheck: BIN=$BIN git=$( "$REALGIT" --version )"

@@ -21,6 +21,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib/clean-env.sh"   # arm T builds a throwaway git repo: no inherited GIT_DIR/agent homes
 BIN=${1:-${RIPWIRE_BIN:-$HERE/../build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$HERE/lib/binlive.sh"; binlive_or_exit "$BIN" rustmacroitemscheck; fi   # a binary that cannot run fails every arm: stop before them
 echo "rustmacroitemscheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "rustmacroitemscheck: no binary at $BIN"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "rustmacroitemscheck: python3 required"; exit 2; }

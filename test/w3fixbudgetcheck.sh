@@ -93,6 +93,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "w3fixbudgetcheck: no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" w3fixbudgetcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3  >/dev/null 2>&1 || { echo "w3fixbudgetcheck: python3 is required (XML parse-back + JSON arms)"; exit 2; }
 command -v xmllint  >/dev/null 2>&1 || { echo "w3fixbudgetcheck: xmllint is required (G4 arm)"; exit 2; }
 

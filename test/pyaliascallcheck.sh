@@ -56,6 +56,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "FAIL: no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" pyaliascallcheck   # a binary that cannot run fails every arm: stop before them
 echo "pyaliascallcheck: $( "$BIN" --version 2>/dev/null )"
 
 # CR 4396503889 (train 40): the query's own exit status is the helper's result and EVERY caller reads it — a selector that is no longer

@@ -99,6 +99,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" gitframingcheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
 REAL_GIT="$( command -v git )"; export REAL_GIT   # the shim below is a CHILD process: an unexported value would reach it empty (CodeRabbit 4419234625)
 echo "gitframingcheck: BIN=$BIN  ROOT=$ROOT  git=$( git --version )"

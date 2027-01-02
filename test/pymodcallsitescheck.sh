@@ -16,6 +16,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib/clean-env.sh"   # a gate that builds a repo must not inherit GIT_DIR/GIT_WORK_TREE (gitenvhermeticcheck D)
 BIN=${1:-${RIPWIRE_BIN:-$HERE/../build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$HERE/lib/binlive.sh"; binlive_or_exit "$BIN" pymodcallsitescheck; fi   # a binary that cannot run fails every arm: stop before them
 echo "pymodcallsitescheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "pymodcallsitescheck: no binary at $BIN"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "pymodcallsitescheck: python3 required"; exit 2; }

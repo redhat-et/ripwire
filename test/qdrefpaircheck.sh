@@ -61,6 +61,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 skip(){ printf '  SKIP  %s\n' "$*"; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" qdrefpaircheck   # a binary that cannot run fails every arm: stop before them
 
 echo "qdrefpaircheck: BIN=$BIN"
 

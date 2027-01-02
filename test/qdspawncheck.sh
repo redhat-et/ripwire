@@ -40,6 +40,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 [ -x "$BIN" ] || { echo "qdspawncheck: no binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" qdspawncheck   # a binary that cannot run fails every arm: stop before them
 echo "qdspawncheck: BIN=$BIN ($( "$BIN" --version 2>/dev/null | head -1 ))"
 command -v git >/dev/null 2>&1 || { echo "qdspawncheck: git missing (gate cannot run)"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "qdspawncheck: python3 missing (gate cannot run)"; exit 2; }

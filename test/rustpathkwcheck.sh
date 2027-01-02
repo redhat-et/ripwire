@@ -39,6 +39,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" rustpathkwcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$ROOT/$FIX" ] || { echo "no $FIX dir — fixture missing"; exit 2; }
 cd "$ROOT"
 echo "rustpathkwcheck: BIN=$BIN  CORPUS=$FIX"

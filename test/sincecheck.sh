@@ -57,6 +57,7 @@ set -u
 . "$( cd "$( dirname "$0" )" && pwd )/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-./build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$( cd "$( dirname "$0" )" && pwd )/lib/binlive.sh"; binlive_or_exit "$BIN" sincecheck; fi   # a binary that cannot run fails every arm: stop before them
 fail=0
 ok(){ echo "  PASS  $1" || { fail=1; echo "  FAIL  could not write the PASS line for: $1"; }; return 0; }
 no(){ echo "  FAIL  $1"; fail=1; }

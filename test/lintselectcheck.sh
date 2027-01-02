@@ -22,6 +22,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" lintselectcheck   # a binary that cannot run fails every arm: stop before them
 
 CORPUS="$ROOT/test/lintfix"
 [ -d "$CORPUS" ] || { echo "no test/lintfix dir — fixture missing"; exit 2; }

@@ -71,6 +71,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" regexmultiquantcheck   # a binary that cannot run fails every arm: stop before them
 echo "regexmultiquantcheck: BIN=$BIN"
 
 # The two lead-ins. Named once, used everywhere: an arm that spells these inline is an arm that can drift.

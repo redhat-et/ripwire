@@ -72,6 +72,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" auditregresscheck   # a binary that cannot run fails every arm: stop before them
 
 FIXTURE="$ROOT/test/fixtures/audit-reef"
 [ -d "$FIXTURE" ] || { echo "auditregresscheck: no fixture tree at $FIXTURE"; exit 2; }

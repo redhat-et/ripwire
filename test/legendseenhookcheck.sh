@@ -31,6 +31,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "legendseenhookcheck: no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" legendseenhookcheck   # a binary that cannot run fails every arm: stop before them
 JQ="$( command -v jq )" || { echo "legendseenhookcheck: jq is required"; exit 2; }
 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT

@@ -31,6 +31,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 CORPUS="${RIPWIRE_CORPUS:-$ROOT}"                    # default: repo itself (corpus-independent)
 
 [ -x "$BIN" ] || { echo "⚠ ripwire binary not found: $BIN (build with: cmake --build build -j)"; exit 4; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" legenddriftcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "⚠ python3 not found"; exit 4; }
 
 TMPDIR="$( mktemp -d )"; trap 'rm -rf "$TMPDIR"' EXIT

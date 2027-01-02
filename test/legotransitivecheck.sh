@@ -51,6 +51,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "legotransitivecheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" legotransitivecheck   # a binary that cannot run fails every arm: stop before them
 
 # lego SEL [extra flags…] — the answer, one tag per line, in $OUT; returns non-zero (and FAILs) when the run failed or
 # printed no <lego> root, so an absence arm never reads a crashed or empty run as "not listed".

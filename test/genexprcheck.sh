@@ -16,6 +16,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 body(){ perl -0pe 's/<!--.*?-->//gs' "$1"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN -- build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" genexprcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no fixture at $FIX"; exit 2; }
 
 echo "genexprcheck: BIN=$BIN FIX=$FIX"

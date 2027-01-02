@@ -97,6 +97,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 lspRc(){ no "--lsp exited non-zero on dialogue $1: the arm below reads a failed run"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" lspcheck   # a binary that cannot run fails every arm: stop before them
 
 WORK="$( cd "$( mktemp -d )" && pwd -P )"; trap 'rm -rf "$WORK"' EXIT
 # The language-map loader reads $XDG_CONFIG_HOME/ripwire/ and ~/.config/ripwire/lsp-langmap.toml: a developer's own map

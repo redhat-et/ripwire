@@ -26,6 +26,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 command -v python3 >/dev/null 2>&1 || { echo "cochangebacktestcheck: python3 required"; exit 2; }
 [ -x "$BIN" ] || { echo "cochangebacktestcheck: no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" cochangebacktestcheck   # a binary that cannot run fails every arm: stop before them
 if [ ! -f "$SCRIPT" ]; then
     no "(0) the harness exists at bench/cochange/backtest.py"
     exit 1

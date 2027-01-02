@@ -72,6 +72,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-$ROOT/build/ripwire}"
+if [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" selfcheckcheck; fi   # a binary that cannot run fails every arm: stop before them
 # (R)'s pin: one-argument DISCLOSE invocations in src/ code. Measured 195 sites in 58 files at f8e6087c (classified
 # in the prep report: 106 have an adjacent field, 27 are Tier-1 wrong answers, 32 need vocabulary, 30 cannot change
 # the answer). Re-measured at landing on f45087a7: 217 (main gained 25 sites across 13 files since the prep report —

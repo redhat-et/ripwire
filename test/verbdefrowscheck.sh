@@ -34,6 +34,7 @@ say(){ if [ "$1" = 0 ]; then ok "$2"; else no "$3"; fi; }
 
 echo "verbdefrowscheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" verbdefrowscheck   # a binary that cannot run fails every arm: stop before them
 
 # ── the corpus, written here (no file of this tree is read as a fixture) ─────────────────────────────────────────────
 # py/    geo.py defines area(); use.py and far.py call it. No caller lives in geo.py.

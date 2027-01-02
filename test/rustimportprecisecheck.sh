@@ -34,6 +34,7 @@ skip(){ printf '  SKIP  %s\n' "$*"; }
 . "$ROOT/test/lib/cxxflags.sh"                          # the ONE flags.make parse (CWE-78: never eval a generated file)
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" rustimportprecisecheck   # a binary that cannot run fails every arm: stop before them
 echo "rustimportprecisecheck: BIN=$BIN  FIX=$FIX  TMP=$TMP"
 
 callee_binds(){  # $1 caller  $2 expected-path-substr  $3 must-NOT-contain-substr (decoy)

@@ -23,6 +23,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 skip(){ printf '  SKIP  %s\n' "$*"; }
 
 [ -x "$BIN" ] || { echo "agentloopopencodecheck: no binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" agentloopopencodecheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "agentloopopencodecheck: python3 required"; exit 2; }
 [ -f "$ROOT/bench/agentloop/run_agentloop.py" ] || { echo "agentloopopencodecheck: harness missing"; exit 2; }
 

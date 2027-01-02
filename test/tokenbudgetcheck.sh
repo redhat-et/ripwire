@@ -60,6 +60,7 @@ TMP_TB_B2_ERR="$TMP_TB_DIR/tiny2.err"
 TMP_TB_COMPOSE_ERR="$TMP_TB_DIR/compose.err"
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" tokenbudgetcheck   # a binary that cannot run fails every arm: stop before them
 cd "$ROOT"
 
 echo "tokenbudgetcheck: BIN=$BIN"

@@ -46,6 +46,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "parentcachecheck: BIN=$BIN  FIX=$FIX"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" parentcachecheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no fixture at $FIX"; exit 2; }
 
 # run DIR OUT ARGS... → the answer in OUT, rc in $rc (cache on); runoff: the same with RIPWIRE_NO_PARENT_CACHE=1

@@ -30,6 +30,7 @@ body(){ printf '%s' "$1" | sed 's/^.*-->//'; }
 
 echo "notfoundtextcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" notfoundtextcheck   # a binary that cannot run fails every arm: stop before them
 
 # ── the corpus, written here ─────────────────────────────────────────────────────────────────────────────────────────
 # lib/symbols.js  exports the key as an object-literal property (no definition of the name).

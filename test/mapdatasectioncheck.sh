@@ -35,6 +35,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 GEN="$ROOT/test/mapdatasectionfix/gen.sh"
 [ -x "$BIN" ] || { echo "mapdatasectioncheck: no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" mapdatasectioncheck   # a binary that cannot run fails every arm: stop before them
 [ -f "$GEN" ] || { echo "mapdatasectioncheck: fixture generator missing: $GEN"; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "mapdatasectioncheck: git not on PATH"; exit 2; }
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT

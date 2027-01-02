@@ -24,6 +24,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "slotjoincheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" slotjoincheck   # a binary that cannot run fails every arm: stop before them
 FIX="$ROOT/test/slotjoinfix"
 [ -d "$FIX" ] || { echo "  FAIL  fixture dir missing: $FIX"; exit 2; }
 fail=0

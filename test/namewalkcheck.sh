@@ -67,6 +67,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" namewalkcheck   # a binary that cannot run fails every arm: stop before them
 echo "namewalkcheck: BIN=$BIN"
 
 CEIL_KB=$(( 1024 * 1024 ))   # 1 GiB: ~20x the fixed run, ~1/40 of what one unfixed probe needs

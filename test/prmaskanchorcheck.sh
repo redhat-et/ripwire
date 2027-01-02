@@ -48,6 +48,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 hdrfiles(){ grep -o '<pr-context[^>]*>' "$1" | head -1 | grep -o 'files="[0-9]*"' | head -1 | grep -o '[0-9]*'; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" prmaskanchorcheck   # a binary that cannot run fails every arm: stop before them
 echo "prmaskanchorcheck: BIN=$BIN"
 
 # ── fixture: a tree that vendors a copy of its own layout ─────────────────────────────────────────────

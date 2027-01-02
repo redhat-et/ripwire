@@ -26,6 +26,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "zigcheck: missing ripwire binary: $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" zigcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "zigcheck: python3 required"; exit 2; }
 [ -d "$FIX_SRC" ] || { echo "zigcheck: missing fixture directory: $FIX_SRC"; exit 2; }
 

@@ -78,6 +78,7 @@ say(){ if [ "$1" = 0 ]; then ok "$2"; else no "$3"; fi; }
 
 echo "attribmultidefcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" attribmultidefcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "  FAIL  python3 is required (the answers are parsed, not grepped)"; exit 1; }
 [ -d "$FIX/cpp" ] || { echo "  FAIL  corpus $FIX missing"; exit 1; }
 

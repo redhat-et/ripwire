@@ -108,6 +108,7 @@ HOOK_STATUS=$?
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"          # allow a repo-relative RIPWIRE_BIN
 [ -x "$BIN" ] || BIN="$( command -v ripwire 2>/dev/null || true )"
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" hermesinstallcheck; fi   # a binary that cannot run fails every arm: stop before them
 if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
     echo "  SKIP  wrap-recipe arm (no ripwire binary found via RIPWIRE_BIN / build/ripwire / PATH)"
 else

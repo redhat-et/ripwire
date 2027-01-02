@@ -66,6 +66,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 attr(){ printf '%s' "$2" | grep -o '<grep [^>]*>' | head -1 | grep -oE "$1=\"[^\"]*\"" | head -1 | sed -E "s/^$1=\"//; s/\"$//"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" greptiercheck   # a binary that cannot run fails every arm: stop before them
 echo "greptiercheck: BIN=$BIN"
 
 # ── the sandbox: ONE token (TIERTOKEN_frob) placed deliberately in all three spans ─────────────────────

@@ -68,6 +68,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" qualityrescanlinearcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "qualityrescanlinearcheck: python3 required"; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "qualityrescanlinearcheck: git required (row 10's aliases are git rename records)"; exit 2; }
 echo "qualityrescanlinearcheck: BIN=$BIN"

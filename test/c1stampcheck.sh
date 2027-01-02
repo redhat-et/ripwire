@@ -49,6 +49,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" c1stampcheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null 2>&1 || { echo "c1stampcheck: git required"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "c1stampcheck: python3 required (record damage)"; exit 2; }
 TMP="$( cd "$( mktemp -d )" && pwd -P )"; trap 'rm -rf "$TMP"' EXIT

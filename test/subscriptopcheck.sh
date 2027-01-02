@@ -34,6 +34,7 @@ ok(){ echo "  PASS  $1" || { fail=1; echo "  FAIL  could not write the PASS line
 no(){ echo "  FAIL  $1"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" subscriptopcheck   # a binary that cannot run fails every arm: stop before them
 
 DIR="$( mktemp -d )"; trap 'rm -rf "$DIR"' EXIT
 RB="$DIR/rb"; PY="$DIR/py"; mkdir -p "$RB" "$PY"   # the corpora — outputs live in $DIR, never inside them

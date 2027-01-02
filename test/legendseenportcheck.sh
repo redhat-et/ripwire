@@ -28,6 +28,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "legendseenportcheck: no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" legendseenportcheck   # a binary that cannot run fails every arm: stop before them
 JQ="$( command -v jq )" || { echo "legendseenportcheck: jq is required"; exit 2; }
 NODE="$( command -v node || true )"
 

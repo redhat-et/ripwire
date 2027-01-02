@@ -44,6 +44,7 @@ premise(){ if [ "$2" -gt 0 ]; then ok "premise: $1 answered $2 callee rows"; els
 
 echo "genericskipcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" genericskipcheck   # a binary that cannot run fails every arm: stop before them
 
 # ── G1: the C# corpus (written here; no file of this tree is a fixture) ────────────────────────────────────────────────
 # Util.Make<T> and Other.Make<T>, Widget.Bump<T> and Gadget.Bump<T>: two definitions per name, so only the receiver picks one.

@@ -33,6 +33,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 skip(){ printf '  SKIP  %s\n' "$*"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" tsimportprecisecheck   # a binary that cannot run fails every arm: stop before them
 echo "tsimportprecisecheck: BIN=$BIN  FIX=$FIX  TMP=$TMP"
 
 callee_binds(){  # $1 caller  $2 expected-path-substr  $3 must-NOT-contain-substr (decoy)

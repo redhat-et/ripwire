@@ -13,6 +13,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "taskroutecheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" taskroutecheck   # a binary that cannot run fails every arm: stop before them
 REPO="$TMP/router repo"
 mkdir -p "$REPO"
 git -C "$REPO" init -q

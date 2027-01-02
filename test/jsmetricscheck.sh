@@ -29,6 +29,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" jsmetricscheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no test/jsmetricsfix directory"; exit 2; }
 
 echo "jsmetricscheck: BIN=$BIN  FIX=$FIX"

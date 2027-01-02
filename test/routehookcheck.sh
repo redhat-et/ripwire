@@ -43,6 +43,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 if [ ! -x "$BIN" ]; then echo "routehookcheck: no ripwire binary at $BIN"; exit 2; fi
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" routehookcheck   # a binary that cannot run fails every arm: stop before them
 command -v jq >/dev/null 2>&1 || { echo "routehookcheck: jq is required"; exit 2; }
 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT

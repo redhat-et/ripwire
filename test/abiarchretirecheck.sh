@@ -50,6 +50,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" abiarchretirecheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null 2>&1 || { echo "abiarchretirecheck: git unavailable — skipping"; exit 0; }
 command -v python3 >/dev/null 2>&1 || { echo "abiarchretirecheck: python3 not found"; exit 2; }
 echo "abiarchretirecheck: BIN=$BIN"

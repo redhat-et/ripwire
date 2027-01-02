@@ -101,6 +101,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" stdmembergatecheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$CORPUS" ] || { echo "fixture missing: $CORPUS"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 echo "stdmembergatecheck: BIN=$BIN  CORPUS=$CORPUS"

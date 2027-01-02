@@ -30,6 +30,7 @@ fails=0
 ok() { echo "PASS $*"; }
 no() { echo "FAIL $*"; fails=$(( fails + 1 )); }
 [ -x "$BIN" ] || { echo "FAIL slrankcheck: no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" slrankcheck   # a binary that cannot run fails every arm: stop before them
 if ! git -C "$ROOT" cat-file -e "$SHA^{commit}" 2>/dev/null; then
     echo "FAIL slrankcheck: commit $SHA is not in this clone (a shallow checkout; fetch the full history)"
     exit 1

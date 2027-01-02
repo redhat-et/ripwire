@@ -68,6 +68,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 # A missing prerequisite must never read as a clean tree. Name it and exit 2 — never 0.
 command -v python3 >/dev/null 2>&1 || { printf 'docscommandscheck: python3 missing (gate cannot run)\n'; exit 2; }
 [ -x "$BIN" ] || { printf 'docscommandscheck: no binary at %s — build first\n' "$BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" docscommandscheck   # a binary that cannot run fails every arm: stop before them
 
 TMP="$( mktemp -d )"
 trap 'rm -rf "$TMP"' EXIT

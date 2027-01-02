@@ -33,6 +33,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-build/ripwire}}"
 case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
+if [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" historywalkcheck; fi   # a binary that cannot run fails every arm: stop before them
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/rw-histwalk.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
 fail=0; pass=0
 ok()  { pass=$((pass+1)); echo "ok   $1"; }
