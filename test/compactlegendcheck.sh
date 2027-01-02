@@ -907,7 +907,13 @@ ripwire.expand/v1                280   265
 ripwire.expand-file/v1            510   508
 ripwire.for/v1                   1100  1099
 ripwire.defs/v1                   490   472
+ripwire.slice/v1                  590   572
 '
+# PINNED 2027-01-01 (fix/help-misses-and-slice-bodyless, the commit that adds the answer): ripwire.slice/v1 on this gate's
+#   --slice=distance probe, 590 on 572 B (measured + 10 rounded up to 10). The fixture declares `double distance( Point a, Point b );`
+#   in geometry.h and defines it in geometry.cpp, so until --slice folded a bodyless declaration into its one body the probe was
+#   refused ("matches 2 definitions") and answered no schema; it now answers the slice of the geometry.cpp body. No legend byte
+#   moved: 572 B is the verb's existing compact prose legend (purpose line, sym=/lang=, vars=, counts=).
 # RE-PINNED 2026-11-21 (lane rp1-repin-m2, owner ruling 171): ripwire.pack-task/v1 990 -> 1070. M2 (the --for basename field, on by
 #   default) lifts geometry.h's struct Point to r=1 of --pack-task=geometry, and that row carries sc=, so the present-only sc= reading
 #   ("sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it.", 96 B) rides again: measured

@@ -219,6 +219,58 @@ inline EditCheckSignature editCheckSignatureOf( EditCheckSources& sources, const
     return sig;
 }
 
+// The parameter list AS WRITTEN, one token vector per parameter with its default cut off, nullopt when it cannot be read
+// (an unread file, past kEditCheckSigCap, no `name( … )` or no closing ')'). A parameter editCheckSignatureOf parses drops its
+// declarator name (editCheckTypeTokens); one it leaves unparsed (a '(' in it: a function pointer, a function type, decltype)
+// keeps its tokens, less the name of a pointer/reference declarator — the identifier between `*` or `&` and ')', so
+// `int (*cb)(int)`, `int (*fn)(int)` and `int (*)(int)` read alike. `()` and `(void)` are both no parameter. Two lists
+// that compare equal here spell one parameter-type list; an unequal pair may still be one function (the inner list's own
+// parameter names, a typedef), so a caller reads inequality as "not proven the same", never as "different".
+//
+// One written parameter's tokens: a parsed one by editCheckTypeTokens, an unparsed one less its pointer/reference name.
+inline std::vector<std::string> editCheckWrittenParamTokens( std::string_view param )
+{
+    if( param.find( '(' ) == std::string_view::npos )
+    {
+        return editCheckTypeTokens( param );
+    }
+    std::vector<std::string> toks = editCheckTokens( param );
+    for( std::size_t t = 1; t + 1 < toks.size(); ++t )
+    {
+        if( ( toks[ t - 1 ] == "*" || toks[ t - 1 ] == "&" ) && toks[ t + 1 ] == ")" && namesplit::isIdentChar( toks[t][0] ) )
+        {
+            toks.erase( toks.begin() + std::ptrdiff_t( t ) );   // the declarator's own name
+        }
+    }
+    return toks;
+}
+inline std::optional<std::vector<std::vector<std::string>>> editCheckWrittenParams( EditCheckSources& sources, const Symbol& s )
+{
+    const EditCheckFileText& source = sources.text( s.fileId );
+    const std::uint32_t      end    = std::min<std::uint32_t>( isDefinitionNotDeclaration( s ) ? s.sigEndByte : s.endByte, std::uint32_t( source.body.size() ) );
+    if( !source.whole || end <= s.sigStartByte || end - s.sigStartByte > kEditCheckSigCap )
+    {
+        return std::nullopt;
+    }
+    const std::string_view   text = std::string_view( source.body ).substr( s.sigStartByte, end - s.sigStartByte );
+    const std::size_t        open = editCheckParamOpen( text, s.name ).second;
+    const EditCheckRawParams raw  = ( open == std::string_view::npos ) ? EditCheckRawParams{} : editCheckSplitParams( text, open );
+    if( !raw.closed )
+    {
+        return std::nullopt;
+    }
+    std::vector<std::vector<std::string>> params;
+    for( std::size_t k = 0; k < raw.text.size(); ++k )
+    {
+        params.push_back( editCheckWrittenParamTokens( raw.defaulted[k] ? raw.text[k].substr( 0, raw.text[k].find( '=' ) ) : raw.text[k] ) );
+    }
+    if( params.size() == 1 && ( params[0].empty() || params[0] == std::vector<std::string>{ "void" } ) )
+    {
+        params.clear();
+    }
+    return params;
+}
+
 // ── the tie ───────────────────────────────────────────────────────────────────────────────────────────────────
 enum class EditCheckTie : std::uint8_t
 {

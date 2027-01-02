@@ -128,6 +128,11 @@ case "$R6C" in *"the route read it"*)
                    *) no "(r6) [P] the CLI says the route read the subject, MCP says report-only: '$( printf '%s' "$R6M" | grep -o 'subject=:[^>]*' | head -c 240 )'" ;; esac ;;
     *) no "(r6) premise: the CLI where-defined route does not say the route read the subject" ;; esac
 
+# complete= is a call-edge statement: the MCP who-calls route keeps complete="not-proven", the where-defined route (r6) carries none
+R1R="$( routeOf <"$DIR/r1.mcp" )"; R6R="$( routeOf <"$DIR/r6.mcp" )"
+[ "$( attr "$R1R" complete )" = not-proven ] && [ -n "$R6R" ] && ! printf '%s' "$R6R" | grep -q ' complete='
+say $? "(r6) [P] MCP: who-calls route complete=not-proven, the where-defined route carries no complete=" "(r6) [P] complete= reads r1 '$R1R' / r6 '$R6R'"
+
 # [N] unrouted: no symbol named — the ranked <ctx>, no <route>
 U="$( mcpfor "$DIR/plain" 'How does the total get computed?' )"
 case "$U" in *"<route "*) no "(n1) [N] an unnamed question was routed" ;; *"<ctx"*) ok "(n1) [N] no symbol named: MCP for answers the ranked <ctx>, no <route>" ;; *) no "(n1) [N] no answer: '${U:0:200}'" ;; esac

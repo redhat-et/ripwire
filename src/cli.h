@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>   // std::ranges::greater_equal — kSafeFlags' order check
 #include <limits>
 #include <ranges>
 #include <string>
@@ -33,8 +34,10 @@
 #include "fortinyshapeswitch.h" // rw::tinyshape::defaultTinyName — the tiny= of --version
 #include "forpagebudgetswitch.h" // rw::pagebudget::defaultPageBudgetName — the pagebudget= of --version
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
+#include "didyoumean.h" // nearestNameByEditDistance — the near miss an unknown flag names (the ONE suggester)
 #include "infra/os.h"   // rw::os::normalize_path_arg — path-valued arguments take the program's path spelling at intake
 #include "infra/sizeparse.h"
+#include "infra/sortutil.h"   // rw::sortutil::binarySearch — kSafeFlags, the near-miss hint's pool
 #include "fortaskinput.h" // rw::taskinput::resolve — --for=@FILE / --for=- read the task whole
 #include "rootguard.h"  // rw::noProjectRootReason — #350 layer 1: a run with no root, from a home/system directory
 
@@ -3639,6 +3642,65 @@ inline bool printUsageTier( std::FILE* out, HelpTier tier, std::string_view want
 /// Print the authoritative CLI usage and flag catalog to the caller-provided output stream.
 inline void printUsage( std::FILE* out ) noexcept { printUsageTier( out, HelpTier::Full, {} ); }
 
+// Does this help line name `want` as a whole flag token — `--around-depth` in `[--around-depth=N, default 1]`, but never
+// inside `--around-depth-max`? The token is `--` + helpBareName( want ), closed by anything that cannot continue a name.
+inline bool helpLineNamesFlag( std::string_view line, std::string_view want ) noexcept
+{
+    const std::string_view target = helpBareName( want );
+    const auto continuesName = []( char c ) noexcept { return strkern::isAsciiAlnum( static_cast<unsigned char>( c ) ) || c == '-' || c == '_'; };
+    for( std::size_t at = line.find( "--" ); !target.empty() && at != std::string_view::npos; at = line.find( "--", at + 1 ) )
+    {
+        const std::size_t end = at + 2 + target.size();
+        const bool opens  = at == 0 || !continuesName( line[at - 1] );
+        const bool closes = end == line.size() || ( end < line.size() && !continuesName( line[end] ) );
+        if( opens && closes && line.substr( at + 2, target.size() ) == target ) { return true; }
+    }
+    return false;
+}
+
+// `--help=--around-depth`: a flag with no row of its own (the Pick pass matched nothing) is documented inside the rows that
+// name it — the --around row carries `[--around-depth=N, default 1]`. The entries (a line and its continuations) that name
+// the flag as a whole token on their FIRST line are the ones that define it, and only they print; when none does, every
+// entry that names it anywhere prints. Catalog order either way; false, printing nothing, when no entry names it. Without
+// the first-line rule `--pack-budget-bytes` printed 12.8 KB — the --expand and --page-bytes entries mention it in passing —
+// where its defining `--pack-top-n` entry is 215 B. An error path only: the three blocks are joined once, because an entry
+// may straddle a block boundary.
+inline bool printHelpCarriers( std::FILE* out, std::string_view want )
+{
+    const std::string text = std::string( kHelpHead ) + kHelpPlanLanes + kHelpTail;
+    std::string_view  rest = text;
+    std::string       entry, defining, naming;
+    bool              firstNames = false, carries = false;
+    const auto flush = [&]()
+    {
+        if( carries ) { naming += entry; }
+        if( carries && firstNames ) { defining += entry; }
+        entry.clear();
+        carries = firstNames = false;
+    };
+    while( !rest.empty() )
+    {
+        const std::size_t      nl   = rest.find( '\n' );
+        const std::size_t      take = nl == std::string_view::npos ? rest.size() : nl + 1;
+        const std::string_view raw  = rest.substr( 0, take );
+        rest.remove_prefix( take );
+        const HelpLine kind = classifyHelpLine( raw.substr( 0, nl == std::string_view::npos ? raw.size() : raw.size() - 1 ) );
+        const bool     continues = !entry.empty() && ( kind == HelpLine::Cont || kind == HelpLine::Subhead );
+        if( !continues ) { flush(); }
+        if( kind == HelpLine::Entry || continues )
+        {
+            const bool names = helpLineNamesFlag( raw, want );
+            firstNames = firstNames || ( entry.empty() && names );
+            carries    = carries || names;
+            entry += raw;
+        }
+    }
+    flush();
+    const std::string& shown = defining.empty() ? naming : defining;
+    std::fwrite( shown.data(), 1, shown.size(), out );
+    return !shown.empty();
+}
+
 // `--help=X` — tier 2. Its own function rather than an arm inside parseArgs, which is already the
 // most complex function in this file and does not need eleven more branches to serve a help selector.
 [[noreturn]] inline void serveHelpSelector( std::string_view want ) noexcept
@@ -3649,7 +3711,7 @@ inline void printUsage( std::FILE* out ) noexcept { printUsageTier( out, HelpTie
         rw::emitRaw( stderr, "ripwire: --help= needs a flag, a section name, or 'all' (e.g. --help=--for, --help=quality, --help=all)\n" );
         std::exit( 2 );
     }
-    if( printUsageTier( stdout, HelpTier::Pick, want ) ) { std::exit( 0 ); }
+    if( printUsageTier( stdout, HelpTier::Pick, want ) || printHelpCarriers( stdout, want ) ) { std::exit( 0 ); }
     // An honest miss names the tier that WOULD have the answer rather than printing it unasked.
     rw::emitTo( stderr, "ripwire: --help={} matched no flag or section — `ripwire --help` lists every row, `--help=all` is the whole catalog\n", std::string_view( want.data(), want.size() ) );
     std::exit( 2 );
@@ -6645,6 +6707,158 @@ inline bool resolveForTaskInput( Config& c )
     return true;
 }
 
+// ── a flag the parser did not take: a valued flag typed bare, else the near miss ─────────────────────
+// The hand-written arms in parseArgs that take `--X=VALUE` (the three tables carry their own prefixes). Listed here only
+// so a BARE `--X` can be read as `--X=`; test/didyoumeancheck.sh (F1) harvests every `startsWith( a, "--X=" )` arm from
+// this file and fails when a bare spelling still says "unknown flag", so an arm missing from this list cannot ship.
+inline constexpr std::string_view kHandWrittenValuePrefixes[] =
+{
+    "--and=", "--color-by=", "--exclude=", "--expand=", "--export=", "--format=", "--grep-in=", "--grep-scope=",
+    "--legend-have=", "--legend-seen=", "--limit=", "--max-file-size=", "--max-memory=", "--mcp-legend=", "--not=",
+    "--offset=", "--order=", "--outline=", "--pack-budget-bytes=", "--rank-by=", "--token-budget=", "--whereis-listing="
+};
+
+// The `--X=` spelling a bare `--X` stands for, "" when `bare` carries a value or names no valued flag. The view returned
+// is the table's own string literal (static storage, NUL-terminated), because Config keeps views into argv.
+inline std::string_view valuedSpellingOf( std::string_view bare ) noexcept
+{
+    const auto spells = [ bare ]( std::string_view prefix ) noexcept
+    { return prefix.size() == bare.size() + 1 && prefix.back() == '=' && prefix.starts_with( bare ); };
+    if( bare.find( '=' ) != std::string_view::npos )
+    {
+        return {};
+    }
+    for( const ViewFlag& vf : kViewFlags )
+    {
+        if( spells( vf.prefix ) ) { return vf.prefix; }
+    }
+    for( const IntFlag& f : kIntFlags )
+    {
+        if( spells( f.prefix ) ) { return f.prefix; }
+    }
+    const auto hand = std::ranges::find_if( kHandWrittenValuePrefixes, spells );
+    return hand == std::ranges::end( kHandWrittenValuePrefixes ) ? std::string_view() : *hand;
+}
+
+// A valued flag typed BARE (`--callers`, no '=') is that flag with an empty value: the argv slot is re-read once as the
+// `--callers=` spelling, so the refusal that spelling already owns answers it ("--callers= is empty — it needs a symbol
+// name, e.g. --callers=parseArgs") instead of "unknown flag". A flag that is legitimately bare as well (`--html`, `--dmm`,
+// `--quality-ack`) never reaches here: its bare arm matched first. False, with argv untouched, when `argv[i]` is no such
+// spelling; true after stepping `i` back so the caller's loop reads the slot again.
+inline bool retryBareValuedFlag( char** argv, int& i ) noexcept
+{
+    const std::string_view valued = valuedSpellingOf( argv[i] );
+    if( valued.empty() )
+    {
+        return false;
+    }
+    argv[i] = const_cast<char*>( valued.data() );
+    --i;
+    return true;
+}
+
+// ── which flags a near-miss hint may name ────────────────────────────────────────────────────────────────────────────
+// A hint is one paste away from running, so it may only name a flag that READS: one that parses the tree, asks git or reads a
+// named file, and prints. Every accepted spelling (the three tables, the hand-written valued arms, `--help`, `--help=all`,
+// `--version`) is in exactly one of the two lists below, and the static_assert under them fails the build otherwise, so a new
+// flag cannot ship until its author says which it is. kActingFlags: the flag writes a file or the tree, runs a command, fetches
+// from the network, opens a listener, or turns a safety check off. kSafeFlags (sorted, byte order) is the hint's whole pool.
+inline constexpr std::string_view kActingFlags[] =
+{
+    "--apply", "--replace-symbol-body=", "--insert-before-symbol=", "--insert-after-symbol=", "--edit-payload=",   // edit the tree
+    "--edit-target-file=", "--edit-plan=",
+    "--baseline", "--baseline-update", "--quality-baseline", "--quality-ack=", "--note-add=",                     // write a file in the tree
+    "--html", "--html=", "--export=", "--index-out=", "--pin-census=", "--cache=",                                  // write a named file
+    "--run-trace=",                                                                                                 // runs a command line
+    "--refetch",                                                                                                    // a fresh network clone
+    "--listen=", "--mcp-token=",                                                                                    // a network listener
+    "--force", "--no-redact", "--no-post-check", "--allow-dirty", "--allow-remote-edits"                            // a safety check off
+};
+inline constexpr std::string_view kSafeFlags[] =
+{
+    "--abi", "--ack-only=", "--adaptive", "--affected=", "--agent=", "--anchor", "--and=", "--answer-grade=", "--arch=", "--around-depth=",
+    "--around-fanout=", "--around=", "--at=", "--auto-bodies", "--batch=", "--biggest-first", "--bodies=", "--brief=", "--callees=", "--callers=",
+    "--clones", "--cochange", "--cochange-boost", "--cochange-groups", "--cochange-recur=", "--cochange=", "--color-by=", "--comment-coherence",
+    "--communities", "--community", "--community=", "--compress", "--connect-radius=", "--connect=", "--context-ratio", "--dead-code",
+    "--dead-code=", "--deadline-ms=", "--def-sigs=", "--defs=", "--deps", "--detail=", "--dmm", "--dmm=", "--doc-drift", "--doc-drift=", "--doctor",
+    "--dry-run", "--dump-graph", "--edit-check=", "--ensemble", "--eval", "--eval-mined=", "--eval-retrieval", "--eval-skills=", "--eval-stray=",
+    "--eval=knownitem", "--exclude=", "--exemplar=", "--exercises", "--exercises=", "--expand=", "--explain-rank", "--explain-rank=",
+    "--exploratory-stop=", "--external-surface", "--field-affinity", "--field-affinity=", "--flags", "--flags=", "--flip", "--flip=", "--for=",
+    "--format=", "--from-trace=", "--gateability", "--given=", "--graph-query=", "--grep-after=", "--grep-before=", "--grep-context=", "--grep-in=",
+    "--grep-scope=", "--grep=", "--handles", "--handoff", "--help", "--help-task=", "--help=all", "--hotspots", "--ignore-tests", "--impact=",
+    "--in=", "--include-bots", "--include-builtins", "--json", "--layout", "--layout=", "--legend-have=", "--legend-seen=", "--legend=", "--lego=",
+    "--limit=", "--lint", "--lint-catalog", "--lint-ignore=", "--lint-max-per-rule=", "--lint-rules=", "--lint-select=", "--lookup-stop=", "--lsp",
+    "--lsp-langmap=", "--map-diff", "--match=", "--max-file-size=", "--max-memory=", "--max-tokens=", "--mcp", "--mcp-legend=", "--mcp-tools=",
+    "--mentions=", "--merge-scout=", "--mermaid", "--metrics", "--naming-calibration", "--naming-consistency", "--naming-locals", "--no-cache",
+    "--no-doc-mention", "--no-ignore", "--no-inventory", "--no-mention-boost", "--no-prefilter", "--no-route", "--no-stable", "--no-verb-route",
+    "--nonlocal-state", "--not=", "--notes", "--offset=", "--order=", "--outline=", "--owners", "--owners=", "--pack-budget-bytes=",
+    "--pack-signatures", "--pack-task", "--pack-task=", "--pack-top-n=", "--page-bytes=", "--partition=", "--path=", "--pattern=", "--plan",
+    "--plan-lanes", "--plan-lanes=", "--plan-lint=", "--pr-context", "--pr-context=", "--qsubject=", "--quality-delta", "--quality-delta=",
+    "--quality-kinds=", "--quality-off=", "--quality-panel", "--quality-panel=", "--query=", "--rank-by=", "--recall=", "--regex=", "--report",
+    "--role=", "--rows=", "--run-timeout=", "--safe-delete=", "--sarif", "--scan-skill=", "--scan-skills", "--scan-skills=", "--scip=", "--scope=",
+    "--seams", "--sections=", "--show-stale", "--signatures-only", "--since=", "--situ", "--situ=", "--skeleton=", "--skipped", "--slice-depth=",
+    "--slice-flow=", "--slice=", "--stray-content", "--stray-content=", "--task=", "--test-gate", "--test-gate=", "--token-budget=", "--top-k=",
+    "--tree", "--uses=", "--verify=", "--version", "--whereis", "--whereis-full-text", "--whereis-listing=", "--whereis=", "--with-graph",
+    "--with-history", "--with-profile=", "--zoom", "--zoom-levels=", "--zoom="
+};
+
+namespace flagclass_detail
+{
+inline constexpr std::string_view kHelpAndVersion[] = { "--help", "--help=all", "--version" };
+// How many times `flag` is listed: kSafeFlags by binary search (sortutil's, the house search), kActingFlags by scan.
+// constexpr, not consteval: the lambdas below call it with their own parameter, which GCC 13 (no P2564) rejects for a
+// consteval callee. It is still evaluated only at compile time, through the static_assert.
+constexpr int timesClassified( std::string_view flag )
+{
+    return int( rw::sortutil::binarySearch( kSafeFlags, flag ) ) + int( std::ranges::count( kActingFlags, flag ) );
+}
+// Every accepted spelling is classified exactly once; with the two list sizes adding up to the spellings, no list holds an
+// entry that is no flag (or one twice). kSafeFlags is strictly increasing, which the binary search needs.
+consteval bool everyFlagClassifiedOnce()
+{
+    std::size_t spellings = 0;
+    const auto  once      = [ &spellings ]( std::string_view flag ) { ++spellings; return timesClassified( flag ) == 1; };
+    const bool  sorted    = std::ranges::adjacent_find( kSafeFlags, std::ranges::greater_equal{} ) == std::ranges::end( kSafeFlags );
+    const bool  all = std::ranges::all_of( kBoolFlags, [ & ]( const BoolFlag& f ) { return once( f.lit ); } )
+                   && std::ranges::all_of( kViewFlags, [ & ]( const ViewFlag& f ) { return once( f.prefix ); } )
+                   && std::ranges::all_of( kIntFlags, [ & ]( const IntFlag& f ) { return once( f.prefix ); } )
+                   && std::ranges::all_of( kHandWrittenValuePrefixes, once ) && std::ranges::all_of( kHelpAndVersion, once );
+    return sorted && all && spellings == std::size( kSafeFlags ) + std::size( kActingFlags );
+}
+}   // namespace flagclass_detail
+static_assert( flagclass_detail::everyFlagClassifiedOnce(),
+               "every flag spelling is in exactly one of kSafeFlags (sorted) and kActingFlags: a new flag says whether it only reads" );
+
+// The nearest accepted spelling to an unknown flag, "" when none is close. What is compared is the typed flag up to and
+// including its '=' (`--calers=x` is `--calers=`) against kSafeFlags, through the one near-miss suggester (didyoumean.h:
+// case-insensitive OSA, then a separator fold and a word swap). A flag typed BARE is compared with each valued spelling's
+// bare form too, so `--calers` is one edit from `--callers` and the hint names `--callers=`. The bound: one edit for a name
+// under 8 characters, two from 8 up (the name is the spelling without its dashes and value), so a short typo cannot reach an
+// unrelated short flag.
+inline std::string nearestFlagSpelling( std::string_view typed )
+{
+    const std::size_t      eq   = typed.find( '=' );
+    const bool             bare = eq == std::string_view::npos;
+    const std::string_view key  = bare ? typed : typed.substr( 0, eq + 1 );
+    const auto nameOf = [ bare ]( std::string_view s ) { return bare && s.ends_with( '=' ) ? s.substr( 0, s.size() - 1 ) : s; };
+    const int         maxEdits = helpBareName( key ).size() >= 8 ? 2 : 1;
+    const std::string near     = nearestNameByEditDistance( std::span<const std::string_view>( kSafeFlags ), key, maxEdits, nameOf );
+    const bool        asListed = near.empty() || rw::sortutil::binarySearch( kSafeFlags, std::string_view( near ) );
+    return asListed ? near : near + "=";   // a bare match stands for the valued spelling it was projected from
+}
+
+// "unknown flag" — with the near miss when one is close. stderr only; the caller sets the exit.
+inline void refuseUnknownFlag( std::string_view typed )
+{
+    const std::string near = nearestFlagSpelling( typed );
+    if( near.empty() )
+    {
+        rw::emitTo( stderr, "ripwire: unknown flag '{}'\n", typed );
+        return;
+    }
+    rw::emitTo( stderr, "ripwire: unknown flag '{}' — did you mean {}?\n", typed, near );
+}
+
 inline Config parseArgs( int argc, char** argv ) noexcept
 {
     Config c;
@@ -7045,7 +7259,7 @@ inline Config parseArgs( int argc, char** argv ) noexcept
                 if( fmt == "cc.json" || fmt == "ccjson" ) { c.exportCcJson = true; c.exportFile = file; }
                 else { rw::emitTo( stderr, "ripwire: --export: unknown format '{}' (supported: cc.json)\n", std::string_view( fmt.data(), fmt.size() ) ); c.ok = false; return c; }
             }
-            else { rw::emitTo( stderr, "ripwire: unknown flag '{}'\n", std::string_view( a.data(), a.size() ) ); c.ok = false; return c; }
+            else if( !retryBareValuedFlag( argv, i ) ) { refuseUnknownFlag( a ); c.ok = false; return c; }   // --callers is --callers=, else the near miss
         }
         else
         {

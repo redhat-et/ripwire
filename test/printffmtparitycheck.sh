@@ -102,7 +102,8 @@ hashfile(){
 #   src/verbs_report.h   (147 sites)  arch seams skipped                       (+ clones, held)
 #   src/recall.h/exemplar/lego/notes  recall exemplar lego notes
 #   src/cli.h            (101 sites)  bad_flag — the refusal path, which is a STDERR fence: cli.h's
-#                                     diagnostics are printf sites too and no other label reaches them
+#                                     diagnostics are printf sites too and no other label reaches them;
+#                                     bad_flag_near / bare_valued_flag — its near-miss clause and the bare-flag retry
 #
 # `arch` earns its place twice over: its output carries the only FLOATS in the fenced corpus
 # (propagation_cost="0.375", I=/A=/D="0.00"), and float rendering is precisely the trap this gate's
@@ -123,7 +124,7 @@ hashfile(){
 # other silently, which is exactly the split this fence is guarding.
 # label -> (needsCorpus 0|1, argv...). needsCorpus=1 verbs get "$CORPUS --no-cache" prepended; 0 verbs
 # (--version/--help) are global and take no positional path at all.
-LABELS="flagless lint lint_sarif lint_select lint_naming lint_catalog match pattern callers impact clones help expand callees around uses path connect grep pack_signatures pack_task arch seams skipped recall exemplar lego notes bad_flag callers_json callees_json impact_json uses_json grep_json expand_missing callers_missing safe_delete verify_layer graph_query callers_limit help_all help_one"
+LABELS="flagless lint lint_sarif lint_select lint_naming lint_catalog match pattern callers impact clones help expand callees around uses path connect grep pack_signatures pack_task arch seams skipped recall exemplar lego notes bad_flag callers_json callees_json impact_json uses_json grep_json expand_missing callers_missing safe_delete verify_layer graph_query callers_limit help_all help_one bad_flag_near bare_valued_flag"
 
 # The labels whose STDOUT is pinned per catalog entry (see the header): the two help tiers.
 SPLIT_LABELS="help help_all"
@@ -144,7 +145,7 @@ command -v python3 >/dev/null 2>&1 || { echo "printffmtparitycheck: python3 is r
 # needsCorpus: 1 = prepend "test/fixture --no-cache"; 0 = a global verb that takes no positional path.
 needsCorpusFor(){
     case "$1" in
-        help|help_all|help_one|bad_flag) return 1;;
+        help|help_all|help_one|bad_flag|bad_flag_near|bare_valued_flag) return 1;;
         *)             return 0;;
     esac
 }
@@ -204,6 +205,9 @@ argvFor(){
         callers_limit)   ARGV=( --callers=distance --limit=1 );;
         # the refusal path: an unknown flag must keep emitting the same stderr bytes and the same rc.
         bad_flag)        ARGV=( --no-such-flag-parity-probe );;
+        # ... and its near-miss clause (refuseUnknownFlag), and a valued flag typed bare (re-read as --callers=, refuseEmptyValue)
+        bad_flag_near)   ARGV=( --calers=parity );;
+        bare_valued_flag) ARGV=( --callers );;
         *)               echo "printffmtparitycheck: unknown label '$1'" >&2; exit 2;;
     esac
 }

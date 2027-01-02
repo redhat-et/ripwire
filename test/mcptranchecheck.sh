@@ -11,7 +11,7 @@
 # Items covered here: M1 (analyze completeness gauges), M2 (exemplar via selectExemplar), M3 (the CLI
 # purity fixpoint), M4 (limit/offset honored), M5 (quality_delta key parity — the shape half; the full
 # key-set diff lives in mcpclidiffcheck.sh), M6 (uses bare-name refusal), M7 (one empty-value wording),
-# M8 (echo + did-you-mean on not-found), M9 (the unknown-verb split), M10 (first-screen stanza), M11
+# M8 (echo + did-you-mean on not-found, a FILE hint root-relative), M9 (the unknown-verb split), M10 (first-screen stanza), M11
 # (situ run= + dependent counts), M12 (owners/grep legend ports), M13 (one exemplar wording), M14 (derived
 # batch exclusion count + aliases), M15 (memory_recall top_k).
 #
@@ -24,6 +24,7 @@
 
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
@@ -277,6 +278,29 @@ case "$B8" in __ERROR__*"'parsArgs'"*"did you mean"*) ok "M8 [batch]: the batch 
 C8="$( mcp_text "$( call cochange '{"path":"'"$ROOT"'","file":"src/mian.cpp"}' )" )"
 case "$C8" in __ERROR__*"src/mian.cpp"*"did you mean"*main.cpp*) ok "M8: cochange suggests a real FILE, not a symbol";;
               *) no "M8: cochange file suggestion wrong: $C8";; esac
+# ... and it prints that FILE root-relative, as every p= and the CLI's own hint do — never with the root as the path was given
+# (an absolute `path` printed '/abs/…/src/main.cpp'). Both arms, on a small tree so the expected spelling is exact.
+P8D="$TMP/m8fix"; mkdir -p "$P8D/src" || exit 2
+printf 'int main( void ) { return 0; }\n' > "$P8D/src/main.cpp"
+( cd "$P8D" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm init ) >/dev/null 2>&1
+C8L="$( mcp_text "$( call cochange '{"path":"'"$P8D"'","file":"src/mian.cpp"}' )" )"
+C8B="$( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"batch","arguments":{"path":"'"$P8D"'","queries":[{"verb":"cochange","file":"src/mian.cpp"}]}}}' \
+        | "$BIN" --mcp 2>/dev/null | tail -1 | python3 -c '
+import sys, json, re, html
+t = json.load(sys.stdin).get("result", {}).get("content", [{}])[0].get("text", "")
+m = re.search(r"err=\"([^\"]*)\"", t)
+print(html.unescape(m.group(1)) if m else "__NOERR__:" + t[:200])
+' )"
+p8seen=0
+for pair in "live:$C8L" "batch:$C8B"; do
+    arm="${pair%%:*}"; body="${pair#*:}"
+    case "$body" in
+        *"file not found: 'src/mian.cpp' (did you mean 'src/main.cpp'?)"*) p8seen=$(( p8seen + 1 )); ok "M8 [$arm]: the cochange hint is root-relative ('src/main.cpp')";;
+        *) no "M8 [$arm]: the cochange hint is not root-relative: $( printf '%s' "$body" | head -c 240 )";;
+    esac
+done
+[ "$p8seen" = 2 ] || no "M8: only $p8seen of 2 arms printed the root-relative cochange hint"
 # path_between names WHICH endpoint failed (it takes two).
 P8="$( mcp_text "$( call path_between '{"path":"'"$ROOT"'","from":"parsArgs","to":"ingest"}' )" )"
 case "$P8" in __ERROR__*"from="*"parsArgs"*) ok "M8: path_between names the failing endpoint";;

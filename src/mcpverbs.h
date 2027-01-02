@@ -5699,7 +5699,8 @@ inline SliceReply sliceText( const std::string& root, const std::string& symbol,
                                + mcprefuse::atSeedClause( ing, symbol ) };   // "" for a plain name
     }
 
-    // ── §A6a ambiguity refusal, the CLI's own posture: a slice reads exactly ONE body ─────────────────
+    // ── §A6a ambiguity refusal, the CLI's own posture: a slice reads exactly ONE body (its own declarations fold into it) ──
+    rw::foldDeclarationsIntoSoleBody( ing, matches );
     if( matches.size() > 1 )
     {
         const Graph& g = ix.g;
