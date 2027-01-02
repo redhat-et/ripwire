@@ -3,6 +3,7 @@
 #error "ingest_valuerefs.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp"
 #endif
 
+#include "aliasdef.h"          // aliasShapeOf — VrNsAliases::note
 #include "infra/firedlist.h"   // commaJoin — VrUsings::directivesJoined
 
 // ingest_valuerefs.h — REFERENCE-AS-VALUE capture: a function NAMED in a value position (a struct-field or
@@ -683,6 +684,91 @@ struct VrUsings
     }
 };
 
+// CU-1 (C++ value rows, memberPointerValueAt): this file's namespace aliases so far, `namespace kk = a::b;` as ( kk, "a::b" )
+// (aliasdef.h reads the target). Fix round 1: one declared in a BLOCK is in force only inside that block (its byte span); one
+// declared at file scope everywhere after it; one declared in a namespace body N where the use sits inside N, or where the file
+// has a `using namespace` naming N (a directive anywhere in the file: the floor VrUsings::directives already is).
+struct VrNsAliases
+{
+    struct Entry
+    {
+        std::string   alias;
+        std::string   target;
+        std::string   declPath;           // the namespaces and classes around a non-block declaration ("" at file scope)
+        std::uint32_t blockStart = 0;     // a block declaration's span; both 0 for a file or namespace one
+        std::uint32_t blockEnd   = 0;
+    };
+    std::vector<Entry> entries;
+    void note( TSNode n, std::string_view src, const TSNode* block, std::string declPath )
+    {
+        const TSNode     name  = fieldChild( n, NodeField::Name );
+        const AliasShape shape = aliasShapeOf( Lang::Cpp, n );
+        if( !ts_node_is_null( name ) && shape.form == AliasForm::NamespaceAlias )
+        {
+            entries.push_back( { std::string( nodeTextOf( name, src ) ), std::string( nodeTextOf( shape.target, src ) ), std::move( declPath ),
+                                   block != nullptr ? ts_node_start_byte( *block ) : 0u, block != nullptr ? ts_node_end_byte( *block ) : 0u } );
+        }
+    }
+    // The target of the alias `seg` names at byte `at` (`site()`: the scope path enclosing `at`, read only when a namespace-body alias
+    // of that name is met), "" when `seg` is no alias there. CR-1224: the NEAREST declaration in force wins, as C++ lookup reads
+    // scopes inside out (nearness): a block's alias (the innermost block first), then one in a namespace body enclosing the site
+    // (the deepest first), then a file-scope one or one a using-directive reaches; the latest of equally near ones.
+    template <class Site>
+    std::string_view targetAt( std::string_view seg, std::uint32_t at, const Site& site, std::span<const std::string> directives ) const
+    {
+        std::string_view target;
+        std::uint64_t    best = 0;
+        std::string      here;
+        bool             hereRead = false;
+        for( const Entry& a : entries )
+        {
+            if( a.alias != seg )
+            {
+                continue;
+            }
+            if( a.blockEnd == 0 && !a.declPath.empty() && !hereRead )
+            {
+                here     = site();
+                hereRead = true;
+            }
+            const std::uint64_t near = nearness( a, at, here, directives );
+            if( near != 0 && near >= best )
+            {
+                best   = near;
+                target = a.target;
+            }
+        }
+        return target;
+    }
+    // 0 when entry `a` is not in force at byte `at` (site path `here`); else larger the nearer its declaration is to the site
+    static std::uint64_t nearness( const Entry& a, std::uint32_t at, std::string_view here, std::span<const std::string> directives )
+    {
+        if( a.blockEnd != 0 )
+        {
+            return a.blockStart <= at && at < a.blockEnd ? ( std::uint64_t( 1 ) << 33 ) + a.blockStart : 0;   // an inner block starts later
+        }
+        if( a.declPath.empty() )
+        {
+            return 1;
+        }
+        if( vrPathLeads( a.declPath, here ) )
+        {
+            return 2 + std::uint64_t( std::ranges::count( a.declPath, ':' ) );   // a deeper namespace body is nearer
+        }
+        return std::ranges::any_of( directives, [ & ]( const std::string& d ) { return vrPathTail( a.declPath, d ); } ) ? 1 : 0;
+    }
+    // `head` is `path` or leads it on a "::" boundary / `tail` is `path` or ends it on one
+    static bool vrPathLeads( std::string_view head, std::string_view path ) noexcept
+    {
+        return path.starts_with( head ) && ( path.size() == head.size() || path.substr( head.size() ).starts_with( "::" ) );
+    }
+    static bool vrPathTail( std::string_view path, std::string_view tail ) noexcept
+    {
+        tail = tail.starts_with( "::" ) ? tail.substr( 2 ) : tail;
+        return !tail.empty() && path.ends_with( tail ) && ( path.size() == tail.size() || path.substr( 0, path.size() - tail.size() ).ends_with( "::" ) );
+    }
+};
+
 class ValueRefWalk
 {
 public:
@@ -834,6 +920,12 @@ private:
     bool isIdentifierKind( const char* t ) const noexcept
     {
         return kindIs( t, "identifier" ) || ( m_fam == VrFam::Js && kindIs( t, "shorthand_property_identifier" ) );
+    }
+    // anc[i] is a name valueRefAt reads: an identifier, or (CU-1, C++) a lone type-form template argument of a template-id expression
+    bool isValueNameAt( std::size_t i ) const noexcept
+    {
+        const char* t = m_anc[i].kind;
+        return isIdentifierKind( t ) || ( m_fam == VrFam::C && kindIs( t, "type_identifier" ) && templateArgTypeValue( i ) );
     }
     bool isCallKind( const char* t ) const noexcept
     {
@@ -1556,7 +1648,7 @@ private:
         {
             emitDecorators( n );
         }
-        else if( isIdentifierKind( a.kind ) )
+        else if( isValueNameAt( i ) )
         {
             valueRefAt( i );
         }
@@ -1857,7 +1949,100 @@ private:
             }
             return c.field != 0 && ( c.field == m_fConsequence || c.field == m_fAlternative );
         }
+        if( m_fam == VrFam::C && ( kindIs( t, "template_function" ) || kindIs( t, "type_descriptor" ) ) )
+        {
+            return templateValueStep( i );
+        }
         return c.field != 0 && passesOperator( p, c );
+    }
+
+    // CU-1 (C++): a template-id names its template — `kern<T>` in a value position is kern's value (anc[i] the template_function's
+    // `name`, never an argument) — and a template argument written as a lone type name in a template-id expression
+    // (`launch<kernelFn>( … )`, the grammar reads it as a type_descriptor) is that name's value (templateArgTypeValue).
+    bool templateValueStep( std::size_t i ) const noexcept
+    {
+        const VrAnc& p = m_anc[i - 1];
+        const VrAnc& c = m_anc[i];
+        if( kindIs( p.kind, "template_function" ) )
+        {
+            return c.field != 0 && c.field == m_fName;
+        }
+        return i >= 2 && kindIs( c.kind, "type_identifier" ) && kindIs( m_anc[i - 2].kind, "template_argument_list" ) && text( p.node ) == text( c.node );
+    }
+    // anc[i], a type_identifier, is a template argument of a template-id EXPRESSION (`launch<kernelFn>( … )`), written alone (no
+    // cv-qualifier, pointer or qualifier). The four casts are template-ids the grammar reads alike and take a type, never a value.
+    // Fix round 1: the grammar cannot tell a function from a type here, so a name that can be a type is no row — a template
+    // parameter of an enclosing template (`template <class Handler> … invoke<Handler>()`), an argument of a std template that
+    // takes only types there (stdTypeTakingTemplate), and (valuerefindex.h resolveName, off the row's kVrTypeFormArg mark) a name
+    // the tree declares a type of.
+    bool templateArgTypeValue( std::size_t i ) const noexcept
+    {
+        if( i < 3 || !kindIs( m_anc[i - 1].kind, "type_descriptor" ) || !kindIs( m_anc[i - 2].kind, "template_argument_list" )
+            || !kindIs( m_anc[i - 3].kind, "template_function" ) || text( m_anc[i - 1].node ) != text( m_anc[i].node ) )
+        {
+            return false;
+        }
+        const std::string_view tmpl = text( child( m_anc[i - 3].node, m_fName ) );
+        if( tmpl == "static_cast" || tmpl == "dynamic_cast" || tmpl == "reinterpret_cast" || tmpl == "const_cast" )
+        {
+            return false;
+        }
+        return !stdTypeTakingTemplate( i - 3, tmpl ) && !templateParameterNamed( text( m_anc[i].node ), i );
+    }
+    // The std function templates whose every template argument is a type (or, for get / get_if, a type or an index): a lone name
+    // written there is never a function value.
+    static constexpr std::string_view kStdTypeTakingTemplates[] = { "make_unique", "make_shared", "allocate_shared", "make_unique_for_overwrite",
+                                                                    "make_shared_for_overwrite", "declval", "any_cast", "bit_cast", "get", "get_if",
+                                                                    "holds_alternative" };
+    // anc[k] is the template_function `tmpl<…>` written `std::tmpl<…>` (or `::std::tmpl<…>`), tmpl one of kStdTypeTakingTemplates
+    bool stdTypeTakingTemplate( std::size_t k, std::string_view tmpl ) const noexcept
+    {
+        if( k == 0 || !kindIs( m_anc[k - 1].kind, "qualified_identifier" ) || text( child( m_anc[k - 1].node, m_fScope ) ) != "std" )
+        {
+            return false;
+        }
+        return std::ranges::find( kStdTypeTakingTemplates, tmpl ) != std::end( kStdTypeTakingTemplates );
+    }
+    // Does a template_declaration enclosing anc[upto] declare a template parameter named `name` (a type, a non-type or a template
+    // template parameter)?
+    bool templateParameterNamed( std::string_view name, std::size_t upto ) const noexcept
+    {
+        for( std::size_t k = 0; k < upto; ++k )
+        {
+            const TSNode params = kindIs( m_anc[k].kind, "template_declaration" ) ? child( m_anc[k].node, m_fParameters ) : TSNode{};
+            for( std::uint32_t a = 0, n = ts_node_is_null( params ) ? 0 : ts_node_named_child_count( params ); a < n; ++a )
+            {
+                if( templateParamName( ts_node_named_child( params, a ) ) == name )
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    // The name one template parameter declaration declares ("" unnamed): `class T` / `class... Ts` (the type_identifier), `int W` /
+    // `Ts... ts` (the declarator), `class T = X` (name), `template <class> class C` (its last child's).
+    std::string_view templateParamName( TSNode p, int depth = 0 ) const noexcept
+    {
+        if( ts_node_is_null( p ) || depth > 4 )
+        {
+            return {};
+        }
+        if( kindIs( ts_node_type( p ), "template_template_parameter_declaration" ) )
+        {
+            const std::uint32_t n = ts_node_named_child_count( p );
+            return n == 0 ? std::string_view() : templateParamName( ts_node_named_child( p, n - 1 ), depth + 1 );
+        }
+        if( const TSNode d = child( p, m_fDeclarator ); !ts_node_is_null( d ) )
+        {
+            return declaratorName( d );
+        }
+        if( const TSNode nm = child( p, m_fName ); !ts_node_is_null( nm ) )
+        {
+            return text( nm );
+        }
+        const TSNode first = ts_node_named_child( p, 0 );
+        return !ts_node_is_null( first ) && kindIs( ts_node_type( first ), "type_identifier" ) ? text( first ) : std::string_view();
     }
 
     // A value-preserving binary operator (kVrPassOps) whose operand `c` can be the expression's result.
@@ -2092,7 +2277,9 @@ private:
             return;
         }
         const bool fileShadow = vrScopeDeclares( m_scopes.front(), name );   // VR-DECLSET: the file scope, once per identifier — the hot one
-        landValue( i, j, name, s, fileShadow, {} );
+        // CU-1 fix round 1: a lone type-form template argument may name a type; the join reads the mark (model.h kVrTypeFormArg)
+        const std::string typeForm = kindIs( m_anc[i].kind, "type_identifier" ) ? std::string( kVrTypeFormArg ) : std::string();
+        landValue( i, j, name, s, fileShadow, {}, typeForm );
     }
 
     // The classified value `name` at anc[i] (effective position anc[j]): a container it fills is marked fed (its scope's, or
@@ -2220,35 +2407,24 @@ private:
     // = Cls (the class segment written last before m; a template `Cls<T>` is Cls), resolved to that class's method m only
     // (valuerefindex.h ownedBy). A bare `Cls::m` (a static member or a namespace function), an operator or destructor name, and
     // a member pointer to data (no method m) are no rows.
+    // CU-1: the same row for a qualified name written WITHOUT `&` (`ns::f`, a static member `Cls::f`) and for a template-id tail
+    // (`&ns::kern<T>`, `ns::kern<T>`): m is the template's name. When no class of the tree is named by the owner segment, the row
+    // names the namespace function whose whole namespace path the written qualifier names (valuerefindex.h namespaceMembersOf). A
+    // leading segment that names a namespace alias in force there (`namespace kk = a::b;`, VrNsAliases::targetAt) is read as the
+    // alias's target. A std-rooted chain without `&`, read after that expansion, is no row (no standard-library name is defined
+    // in the tree, and `std::` values are the bulk of qualified values).
     void memberPointerValueAt( std::size_t i )
     {
-        if( i < 2 || !kindIs( m_anc[i - 1].kind, "pointer_expression" ) || text( ts_node_child( m_anc[i - 1].node, 0 ) ) != "&" )
+        if( i < 2 )
         {
             return;
         }
-        // the written chain `[::]a::b::Cls::m`: every scope segment, the class last
-        std::vector<std::string_view> segs;
-        TSNode                        scope = child( m_anc[i].node, m_fScope );
-        TSNode                        name  = child( m_anc[i].node, m_fName );
-        const bool                    anchored = ts_node_is_null( scope );
-        for( int guard = 0; guard < 8; ++guard )
+        WrittenChain w = writtenChain( m_anc[i].node );
+        if( !w.namesMember() || !expandAlias( w ) || ( !addressOfAt( i ) && w.segs.front() == "std" ) )
         {
-            if( !ts_node_is_null( scope ) )
-            {
-                segs.push_back( vrScopeSegment( scope, m_src ) );
-            }
-            if( ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "qualified_identifier" ) )
-            {
-                break;
-            }
-            scope = child( name, m_fScope );
-            name  = child( name, m_fName );
+            return;   // `&::f`: the global namespace, no class; an operator / destructor name; a std value without `&` (fix round 1: read
+                      // after the alias expansion, so `namespace ch = std::chrono; ch::now` is std's too)
         }
-        if( segs.empty() || segs.back().empty() || ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "identifier" ) )
-        {
-            return;   // `&::f`: the global namespace, no class
-        }
-        const std::string_view owner = segs.back();
         std::size_t j = i;
         while( j > 1 && transparent( j ) )
         {
@@ -2259,9 +2435,86 @@ private:
         {
             return;
         }
-        landValue( i, j, text( name ), s, false, owner, memberScopeOf( segs, anchored ) );
+        landValue( i, j, text( w.name ), s, false, w.segs.back(), markUnaddressed( memberScopeOf( w.segs, w.anchored ), !addressOfAt( i ) ) );
     }
 
+    // The written chain `[::]a::b::Cls::m` of qualified_identifier `q`: every scope segment (the class last) and the name node,
+    // a template-id tail read as its template's name (`ns::kern<T>` names kern).
+    struct WrittenChain
+    {
+        std::vector<std::string_view> segs;
+        TSNode                        name {};
+        bool                          anchored = false;   // `::a::f`: no scope node at the top
+        std::uint32_t                 at       = 0;       // where the chain is written (the alias in force there, expandAlias)
+        bool namesMember() const noexcept
+        {
+            return !segs.empty() && !segs.back().empty() && !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "identifier" );
+        }
+    };
+    WrittenChain writtenChain( TSNode q ) const
+    {
+        WrittenChain w;
+        TSNode       scope = child( q, m_fScope );
+        w.name             = child( q, m_fName );
+        w.anchored         = ts_node_is_null( scope );
+        w.at               = ts_node_start_byte( q );
+        for( int guard = 0; guard < 8; ++guard )
+        {
+            if( !ts_node_is_null( scope ) )
+            {
+                w.segs.push_back( vrScopeSegment( scope, m_src ) );
+            }
+            if( ts_node_is_null( w.name ) || !kindIs( ts_node_type( w.name ), "qualified_identifier" ) )
+            {
+                break;
+            }
+            scope  = child( w.name, m_fScope );
+            w.name = child( w.name, m_fName );
+        }
+        if( !ts_node_is_null( w.name ) && kindIs( ts_node_type( w.name ), "template_function" ) )
+        {
+            w.name = child( w.name, m_fName );
+        }
+        return w;
+    }
+    bool addressOfAt( std::size_t i ) const noexcept
+    {
+        return kindIs( m_anc[i - 1].kind, "pointer_expression" ) && text( ts_node_child( m_anc[i - 1].node, 0 ) ) == "&";
+    }
+    // CU-1: a leading segment naming a namespace alias of this file in force at byte `at` (`namespace kk = a::b;`, fix round 1: a
+    // block's alias in its block only, VrNsAliases::targetAt) read as the alias's target. False when the expansion leaves no segment (no owner to name).
+    bool expandAlias( WrittenChain& w ) const
+    {
+        const auto             site   = [ & ] { return vrEnclosingScopePath( m_anc, m_anc.size() - 1, m_src ); };
+        const std::string_view target = w.anchored ? std::string_view() : m_nsAliases.targetAt( w.segs.front(), w.at, site, m_usings.directives );
+        if( target.empty() )
+        {
+            return true;
+        }
+        w.anchored = target.starts_with( "::" );   // CR-1224: `namespace al = ::g;` names the global g wherever al is used
+        std::vector<std::string_view> expanded;
+        for( const auto part : std::views::split( target, std::string_view( "::" ) ) )
+        {
+            if( const std::string_view seg( part.begin(), part.end() ); !seg.empty() )
+            {
+                expanded.push_back( seg );
+            }
+        }
+        expanded.insert( expanded.end(), w.segs.begin() + 1, w.segs.end() );
+        w.segs = std::move( expanded );
+        return !w.segs.empty();
+    }
+
+    // CR-1224: `via` with model.h's kVrUnaddressed field appended when the chain was written without `&`
+    static std::string markUnaddressed( std::string via, bool unaddressed )
+    {
+        if( unaddressed )
+        {
+            via += kVrMemberScopeSep;
+            via += kVrUnaddressed;
+        }
+        return via;
+    }
     // model.h VrMemberScope of a `&[::]a::Cls::m` written in segs (the class last): the qualifier, the enclosing scope, the directives.
     std::string memberScopeOf( const std::vector<std::string_view>& segs, bool anchored ) const
     {
@@ -2757,6 +3010,12 @@ private:
             s.into = "(return)";
             return true;
         }
+        // CU-1 (C++): a template argument names the function as a value (`Dispatch<&ns::k>`, `launch<kernelFn>( … )`)
+        if( m_fam == VrFam::C && kindIs( pt, "template_argument_list" ) )
+        {
+            s.into = "(template-arg)";
+            return true;
+        }
         if( kindIs( pt, "binary_expression" ) )
         {
             const std::string_view op = opText( p.node );
@@ -3093,9 +3352,26 @@ private:
     // A file-scope or block-scope `using ns::Cls;` / `using namespace ns;` (C++ member-pointer rows only) feeds m_usings. A CLASS MEMBER's
     // `using B::B;` (inheriting constructors) / `using B::m;` names a member, never a class a bare spelling reaches: its parent is the
     // class body (field_declaration_list), and noting it would make the later bare `&B::m` decline as an external class (CR 4415276397).
+    // CU-1: a `namespace kk = a::b;` feeds the aliases a qualified value `kk::f` is read through (memberPointerValueAt).
     void noteUsing( TSNode n, const char* t )
     {
-        if( m_slot == nullptr || !m_slot->memberPointers || !kindIs( t, "using_declaration" ) )
+        if( m_slot == nullptr || !m_slot->memberPointers )
+        {
+            return;
+        }
+        if( kindIs( t, "namespace_alias_definition" ) )
+        {
+            std::size_t up = m_anc.size();   // m_anc.back() is the parent; CR-1224: an `#if` / `#ifdef` / `#else` wrapper is no scope
+            while( up > 0 && std::string_view( m_anc[ up - 1 ].kind ).starts_with( "preproc_" ) )
+            {
+                --up;
+            }
+            const bool inBlock = up > 0 && kindIs( m_anc[ up - 1 ].kind, "compound_statement" );
+            m_nsAliases.note( n, m_src, inBlock ? &m_anc[ up - 1 ].node : nullptr,
+                                inBlock ? std::string() : vrEnclosingScopePath( m_anc, m_anc.size(), m_src ) );
+            return;
+        }
+        if( !kindIs( t, "using_declaration" ) )
         {
             return;
         }
@@ -4436,6 +4712,7 @@ private:
     std::vector<std::pair<std::string, std::string_view>> m_callableFields;   // IX-1: (struct, function-pointer field) this file declares
     VrAliases                                             m_aliases;          // IX-1: this file's typedef / using alias → struct type key
     VrUsings                                              m_usings;           // FN-SLOT S2 fix 1: this file's `using` declarations and directives so far (C++)
+    VrNsAliases                                           m_nsAliases;        // CU-1: this file's namespace aliases (expandAlias)
     VrScalarTypedefs                                      m_scalarTypedefs;   // IX-1: this file's typedefs of scalar types
     std::uint32_t                  m_fileId;
     std::string_view               m_src;

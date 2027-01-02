@@ -1368,6 +1368,7 @@ for _g in \
     tiercallerscheck \
     timsortcheck \
     tinyshapecheck \
+    tmplvaluecheck \
     tokenbudgetcheck \
     tomllangcheck \
     toolcallroutecheck \
