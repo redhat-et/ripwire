@@ -192,5 +192,16 @@ if [ "$( unindexed_of "$o" )" = "1" ]; then ok "(Q) --not= sees a forbidden term
 sup="$( printf '%s' "$o" | grep -oE 'terms_suppressed="[0-9]+"' | head -1 | grep -o '[0-9]*')"
 if [ -n "$sup" ] && [ "$sup" -ge 1 ]; then ok "(Q) terms_suppressed counts RAW HITS: $sup for a 1-occurrence row"; else no "(Q) terms_suppressed absent or zero: ${sup:-absent}"; fi
 
+# ── (R) a folded-only row on the FILE'S FIRST LINE still counts as case-only (the forward cursor starts
+# pending: npos meant "not looked up yet", and 0 also meant "never searched", so offset 0 was skipped)
+R="$WORK/auxfirst"; mkdir -p "$R/src"
+printf 'def ok():\n    return 1\n' > "$R/src/ok.py"
+printf 'FOO\n' > "$R/src/first.py"
+rrun(){ ( cd "$R" && HOME="$H" TMPDIR="$WORK/" "$BIN" "$R" --no-cache "$@" < /dev/null 2>/dev/null ); }
+o="$( rrun --grep=foo )"
+if [ "$( printf '%s' "$o" | grep -oE 'case_only="[0-9]+"' | head -1 | grep -o '[0-9]*' )" = "1" ]; then
+    ok "(R) a folded-only row at offset 0 is counted case-only"
+else no "(R) the offset-0 row was not classified case-only: $( printf '%s' "$o" | grep -oE 'case_only=\"[0-9]+\"|hits=\"[0-9]+\"' | head -2 | tr '\n' ' ' )"; fi
+
 [ "$fail" -eq 0 ] && echo 'grepcasecheck: PASS' || echo 'grepcasecheck: FAILURES ABOVE'
 exit "$fail"
