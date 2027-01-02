@@ -11,7 +11,9 @@
 # on stdin and asserts each of those properties, plus the installer's idempotency.
 #
 # Section (15) reaches past ripwire-nudge.sh: it sweeps EVERY hook under hooks/ and asserts none of them answers a
-# permission decision (a PreToolUse "allow" skips the user's permission prompt), in any mode or meter arm.
+# permission decision (a PreToolUse "allow" skips the user's permission prompt), in any mode or meter arm. The one
+# exception is the Codex legend-seen adapter's allow beside a rewritten simple ripwire command; legendseenportcheck.sh
+# gates that path and its unsafe-command refusals, which this sweep's payloads do not reach.
 #
 # Usage:  test/hookcheck.sh
 # Exits non-zero on any failure; prints PASS/FAIL per check and ALL PASS on success. Never touches the
@@ -2396,6 +2398,11 @@ fi
 # compound Bash command whose FIRST segment was one (`grep -rn X src/ && <anything>`), ran without the prompt the
 # user had configured. Exit 2 is the other way a PreToolUse hook takes the decision away (it blocks), so it is
 # asserted here too.
+#
+# THE ONE EXCEPTION is hooks/ripwire-codex-legend-seen.sh: Codex needs permissionDecision:"allow" beside an
+# updatedInput for a rewritten command to apply. The adapter answers it only when the whole Bash command is one simple
+# ripwire command and refuses shell control/expansion characters outright. test/legendseenportcheck.sh gates both
+# sides, including `ripwire . && touch x`; this sweep has no stateful rewritten Codex call, so PD1 stays decision-free.
 #
 # THE SWEEP. Every executable hooks/*.sh, with no argument and with each `--mode` the file itself compares "${1:-}"
 # against (a wrapper that forwards "$@" to a sibling inherits the sibling's modes), under the meter arms treatment,
