@@ -535,6 +535,14 @@ PY
     else no "L1 the clause misses a page attribute ($(basename "$f"))"; fi
 done
 
+# ── Z: the plain-word anchor is OPT-IN — an unused-symbols question must not grow an unused_in_file table ───────────────
+# The two file-page callers pass plainStems=true; renderForUnusedTable does not. Without that, an ordinary word that is a
+# unique source stem turns "which functions are unused in <word>" into a file table (measured on the branch before the fix).
+run py --for="which functions are unused in decoything" > "$T/z1.xml"
+if answered "$T/z1.xml" 'route=' && ! has "$T/z1.xml" 'unused_in_file'; then
+    ok "Z1 an unused-symbols question with a plain stem word carries no unused_in_file table"
+else no "Z1 the unused-symbols answer grew a file table"; fi
+
 # ── X: determinism, well-formedness, no "--" in the legend ─────────────────────────────────────────────────────────────────
 run bash --for=document-remind > "$T/x1.xml"
 if cmp -s "$T/a1.xml" "$T/x1.xml"; then ok "X1 deterministic"; else no "X1 two runs differ"; fi
