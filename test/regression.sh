@@ -1063,6 +1063,7 @@ for _g in \
     pymodcallsitescheck \
     pymodulealiascheck \
     pyoverloadcheck \
+    pyprotocolcheck \
     pyreexportcheck \
     pyreturnrecvcheck \
     pyscopechaincheck \

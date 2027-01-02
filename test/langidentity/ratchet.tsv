@@ -85,5 +85,9 @@ perlang	pyscopepin.h
 # gomethodset.h (lane go-dispatch, BRIEF-5 PR2): Go method sets and Go signature reading (GoMethodSets, GoSigReader), reached only
 #   through langFacts(lang).methodSetDispatch; its five `Lang::Go` symbol filters are the file's point. Shared files add none.
 perlang	gomethodset.h
+# pymethodset.h (#386): a typing.Protocol's method set and Python signature reading (PyProtocolSets, PyClassReader), reached only
+#   through langFacts(lang).methodSetDispatch, as gomethodset.h is; its three `Lang::Python` symbol filters are the file's point.
+#   Shared files add none.
+perlang	pymethodset.h
 perlang	ruby_groupself.h
 perlang	ruby_frameworks.h

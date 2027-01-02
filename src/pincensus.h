@@ -75,7 +75,8 @@ enum class PinMech : std::uint8_t
                         // existing reading of `binding=` means — the silent-redefinition failure this instrument
                         // exists to end. It is not `ReceiverRule` either: no receiver, no type, no include graph.
     Dispatch     = 11   // GO-DISPATCH: >1 non-self targets, NOT a split — a Go interface-typed receiver reaches the interface's
-                        // method and every in-tree implementor's (gomethodset.h GoMethodSets), each one proven by the method-set rule
+                        // method and every in-tree implementor's (gomethodset.h GoMethodSets), each one proven by the method-set rule;
+                        // PY-PROTOCOL: a Python Protocol-typed one the same (pymethodset.h PyProtocolSets)
 };
 constexpr std::uint8_t kPinMechCount = 12;   // one past Dispatch — the census trailer's per-mechanism counter width
 
