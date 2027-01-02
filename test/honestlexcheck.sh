@@ -264,7 +264,8 @@ o="$( g --grep='hlxa' --legend=full )"
 if printf '%s' "$o" | grep -q 'pattern_meta= (present only'; then no "B16 the pattern_meta clause rides without the attribute"; else ok "B16 the clause is present-only"; fi
 
 echo "── (B) grep: one row per line, occ= ──"
-o="$( g --grep='hlxa' --grep-in=any )"
+# #1203: --grep's smart case folds an all-lowercase pattern; these arms pin the occ= mechanism byte-exact.
+o="$( g --grep='hlxa' --grep-in=any --case=sensitive )"
 if printf '%s' "$o" | root | grep -q 'hits="3"'; then ok "B17 hits= counts LINES (3 lines hold hlxa, 4 occurrences)"; else no "B17 $( printf '%s' "$o" | root )"; fi
 if printf '%s' "$o" | grep -q '<hit l="2"[^>]* occ="2"'; then ok "B18 the line holding hlxa twice is ONE row with occ=2"; else no "B18 no occ=2 row"; fi
 if [ "$( printf '%s' "$o" | grep -o '<hit l="2"' | wc -l | tr -d ' ' )" = 1 ]; then ok "B19 …printed once"; else no "B19 line 2 printed more than once"; fi
@@ -277,7 +278,7 @@ else no "B22 unindexed row: $( printf '%s' "$o" | grep -o '<unindexed.*' | head 
 
 echo "── (B) MCP twin ──"
 mcp() { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
-    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"path":"'"$R"'","pattern":"'"$1"'","in":"any"}}}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"path":"'"$R"'","pattern":"'"$1"'","in":"any","case":"sensitive"}}}' \
     | "$BIN" --mcp 2>/dev/null | tail -1 | python3 -c 'import sys,json; r=json.load(sys.stdin); print(r["result"]["content"][0]["text"] if "result" in r else "__ERROR__")'; }
 j="$( mcp 'hlxa|hlxb' )"
 if printf '%s' "$j" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("pattern_meta")=="|" and "--regex=" in d.get("next","") else 1)'; then

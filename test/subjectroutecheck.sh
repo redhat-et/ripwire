@@ -58,7 +58,7 @@ W	Where is `render` defined, for each backend?	where-defined	--defs=render	-
 W	Where is `Store` defined?	where-defined	--defs=Store	-
 W	Where is `layout_fix` defined, and what is its signature?	-	-	-
 W	Where is `Req.parseBody` defined?	-	-	-
-L	Where is the string "connection refused" produced?	find-literal	--grep='connection refused'	-
+L	Where is the string "connection refused" produced?	find-literal	--grep='connection refused' --case=sensitive	-
 L	Where is the error text "no such message anywhere" raised?	-	-	-
 L	Where is the error text "socket.refused" raised?	-	-	-
 X	How many re-export hops from web/index.ts reach where `createStore` is defined?	-	-	transitive

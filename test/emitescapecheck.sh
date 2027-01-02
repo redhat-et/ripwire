@@ -462,7 +462,7 @@ SKIP = {
     "--signatures-only": R_MOD, "--auto-bodies": R_MOD, "--given": R_MOD, "--no-route": R_MOD, "--adaptive": R_MOD, "--explain-rank": R_MOD,
     "--no-mention-boost": R_MOD, "--no-doc-mention": R_MOD, "--html": R_WRITES, "--color-by": R_MOD, "--order": R_MOD,
     "--no-stable": "modifier of --mcp/--listen only (the MCP tools are swept below)",
-    "--and": R_MOD, "--not": R_MOD, "--grep-scope": R_MOD, "--grep-in": R_MOD, "--handles": R_MOD, "--detail": R_MOD, "--compress": R_MOD, "--no-redact": R_MOD,
+    "--and": R_MOD, "--not": R_MOD, "--grep-scope": R_MOD, "--grep-in": R_MOD, "--case": R_MOD, "--handles": R_MOD, "--detail": R_MOD, "--compress": R_MOD, "--no-redact": R_MOD,
     "--naming-locals": R_MOD, "--cochange-recur": R_MOD, "--cochange-groups": R_MOD, "--since": R_MOD, "--include-bots": R_MOD,
     "--arch": "needs a layering rules FILE the sweep does not author", "--arch --baseline": R_WRITES, "--arch --baseline-update": R_WRITES,
     "--lint-rules": "needs a user rule YAML directory the sweep does not author", "--lint-select": R_MOD, "--lint-ignore": R_MOD,

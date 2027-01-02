@@ -868,6 +868,8 @@ add(S2B, f"{BIN} . --pattern='x'", "A pattern that collapses to a bare token is 
 add(S2B, f"{BIN} . --grep=DISCLOSE --and=cache", "Boolean grep: hits where BOTH literals share the matched line (--grep-scope=line is the default).")
 add(S2B, f"{BIN} . --grep=DISCLOSE --not=test --grep-scope=file", "Drop every hit in a file that ALSO contains the --not literal anywhere (file scope).")
 add(S2B, f"{BIN} . --grep=DISCLOSE --grep=cache", "A second --grep= REFUSES and names --and= as the AND spelling — no silent overwrite.")
+add(S2B, f"{BIN} . --grep=pageoffset", "Smart case (the default): an all-lowercase pattern finds the camelCase spelling \u2014 pageOffset is a hit here, where a byte-exact scan would answer 0.")
+add(S2B, f"{BIN} . --grep=pageoffset --case=sensitive", "--case=sensitive is the byte-exact reading: the same all-lowercase pattern answers only its exact spelling (hits= drops from the folded answer's 282 to 9), and case_only= on that folded answer said 273 rows matched only through the fold.")
 add(S2B, f"{BIN} . --grep=DISCLOSE --grep-in=any", "Span tiers off: the exhaustive view — the comment and string hits the default tier held back (suppressed_comment=96 / suppressed_string=29 in the plain --grep block above) now print alongside the code hits; hits= grows accordingly.")
 add(S2B, f"{BIN} . --grep=deterministic", "A literal whose classified hits are all prose: the answer serves tier=\"comment+string\" rather than an empty code tier, and tier_unclassified= says how many hits the fixed parse budget never classified.")
 add(S2B, f"{BIN} . --grep=DISCLOSE --handles", "h= on each editable enclosing-symbol row: a freshness-pinned identity an edit verb can target and must refuse on after any file change.")
