@@ -609,7 +609,21 @@ std::string grepCaseZeroAttr( const rw::Config& cfg, const rw::IngestResult& ing
                                      /*useMemo=*/!cfg.noCache, cfg.grepRegex ? std::string_view() : std::string_view( pat ) );
     folded = rw::grepFoldLines( std::move( folded ) );   // one row per line, as hits= counts
     const std::size_t foldedHits = folded.raw.size();
-    if( foldedHits == 0 )
+    // #1203: the folded re-run also scans the unindexed files (grepCollectAux), and its rows live beside hits=
+    // as unindexed_hits= — never inside it. So the probe reports them in their own attribute: a zero-hit answer
+    // whose ONLY folded match is off-index would otherwise say nothing at all.
+    rw::GrepAuxCollection foldedAux = grepCollectAux( ing.crawlSkips, std::string( pat ), cfg.grepRegex,
+                                                      cfg.maxFileBytes == 0 ? rw::kDefaultMaxFileBytes : cfg.maxFileBytes,
+                                                      rw::kGrepScanStackBytes, ing.skippedOversize, /*caseFold=*/true );
+    if( !terms.empty() )
+    {
+        std::uint32_t auxSuppressed = 0;
+        foldedAux = rw::grepApplyBooleanTermsAux( std::move( foldedAux ), std::span<const rw::GrepTerm>( terms ),
+                                                 cfg.grepScope == "file" ? rw::GrepScope::File : rw::GrepScope::Line, auxSuppressed,
+                                                 /*caseFold=*/true );
+    }
+    const std::size_t foldedAuxHits = foldedAux.hits.size();
+    if( foldedHits == 0 && foldedAuxHits == 0 )
     {
         return {};
     }
@@ -617,8 +631,11 @@ std::string grepCaseZeroAttr( const rw::Config& cfg, const rw::IngestResult& ing
     // say so beside the number (the house counts_floor rule) rather than printing it as the folded answer's hits=.
     // `regexLinesSkipped` is the fourth cause: a line too long for the engine's stack was never searched, and it
     // does NOT set `degraded` (GrepCollection says nonzero makes hits= a floor), so it has to be read here.
-    const bool floor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded || folded.regexLinesSkipped > 0;
-    return " case_hits=\"" + std::to_string( foldedHits ) + "\"" + ( floor ? " case_hits_floor=\"1\"" : "" );
+    const bool floor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded || folded.regexLinesSkipped > 0
+                       || foldedAux.filesUnreadable > 0 || foldedAux.filesSkippedBinary > 0 || foldedAux.filesSkippedOversize > 0;
+    return ( foldedHits == 0 ? std::string() : " case_hits=\"" + std::to_string( foldedHits ) + "\"" )
+           + ( foldedAuxHits == 0 ? std::string() : " case_hits_unindexed=\"" + std::to_string( foldedAuxHits ) + "\"" )
+           + ( floor ? " case_hits_floor=\"1\"" : "" );
 }
 
 // #1064: the full-legend clause for hint=, present only on the answer that carries it (grepMetaZeroHint).
@@ -641,6 +658,8 @@ std::string grepCaseOnlyAttr( const rw::Config& cfg, const rw::IngestResult& ing
 
 // #1203: the full-legend clause for case_only=, present only on the folded answer that carries it.
 inline constexpr std::string_view kGrepCaseOnlyClause =
+    "case_hits_unindexed= (present when it is not zero) is the unindexed half of that folded reading: the rows the off-index "
+    "scan found, the same split unindexed_hits= makes against hits=. "
     "case_only= (a folded scan only, present when it is not zero) is how many of this answer's rows match ONLY through "
     "the fold: the pattern does not occur byte-exact on that row's line. case_only_unread=N names rows whose file could "
     "not be read back: those are UNKNOWN, never counted case-only, so case_only= is a floor when it is present. ";

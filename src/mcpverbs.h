@@ -1426,16 +1426,18 @@ inline std::string grepCaseFromArg( std::string_view typed )
 // Lifted out of grepHitsJson so that function's own branch count does not carry the four disclosures.
 struct GrepCaseJsonFacts
 {
-    std::size_t   zeroHits   = 0;      // the folded re-run's hits= (a zero-hit answer only)
-    bool          zeroFloor  = false;  // that probe was cut, so its count is a floor
-    std::uint32_t onlyRows   = 0;      // rows that match ONLY through the fold
-    std::uint32_t onlyUnread = 0;      // rows whose file could not be read back (UNKNOWN, never counted)
+    std::size_t   zeroHits      = 0;   // the folded re-run's hits= (a zero-hit answer only)
+    std::size_t   zeroUnindexed = 0;   // ... and its unindexed_hits=, reported separately as on the CLI root
+    bool          zeroFloor     = false;  // that probe was cut, so its count is a floor
+    std::uint32_t onlyRows      = 0;   // rows that match ONLY through the fold
+    std::uint32_t onlyUnread    = 0;   // rows whose file could not be read back (UNKNOWN, never counted)
 };
 inline std::string grepHitsCaseJson( const GrepCaseJsonFacts& f )
 {
     // in the order the CLI prints them; a zero value is absent, as on the CLI root
     const std::pair<const char*, std::string> rows[] = {
         { "case_hits", f.zeroHits > 0 ? std::to_string( f.zeroHits ) : std::string() },
+        { "case_hits_unindexed", f.zeroUnindexed > 0 ? std::to_string( f.zeroUnindexed ) : std::string() },
         { "case_hits_floor", f.zeroFloor ? "true" : std::string() },
         { "case_only", f.onlyRows > 0 ? std::to_string( f.onlyRows ) : std::string() },
         { "case_only_unread", f.onlyUnread > 0 ? std::to_string( f.onlyUnread ) : std::string() },
@@ -1486,6 +1488,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                                                   caseFold );   // #1203: the unindexed list reads under the same case mode
     // #1203: the CLI's case_hits= twin — the hits= the folded re-run answers (a zero-hit answer only).
     std::size_t                caseZeroHits = 0;
+    std::size_t                caseZeroUnindexed = 0;   // #1203: the off-index half of that folded reading (CLI case_hits_unindexed=)
     bool                       caseZeroFloor = false;   // #1203: the probe was cut, so its count is a floor (CLI twin)
     if( collected.raw.empty() && aux.hits.empty() && !pattern.empty() && !caseFold )
     {
@@ -1495,6 +1498,15 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                                                                                         grepInMode, probeTier, /*useMemo=*/true, pattern ) );
         caseZeroHits  = folded.raw.size();
         caseZeroFloor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded || folded.regexLinesSkipped > 0;
+        // #1203: the folded re-run also scans the unindexed files; its rows are unindexed_hits=, never hits=,
+        // so the CLI twin reports them in their own attribute and the probe must not read zero there either.
+        const GrepAuxCollection foldedAux = grepCollectAux( ing.crawlSkips, pattern, /*regex=*/false, kDefaultMaxFileBytes,
+                                                           kGrepScanStackBytes, ing.skippedOversize, /*caseFold=*/true );
+        caseZeroUnindexed = foldedAux.hits.size();
+        if( foldedAux.filesUnreadable > 0 || foldedAux.filesSkippedBinary > 0 || foldedAux.filesSkippedOversize > 0 )
+        {
+            caseZeroFloor = true;
+        }
     }
     // #1203: the CLI's case_only= twin — on a folded scan, how many rows match ONLY through the fold.
     std::uint32_t              caseOnlyRows   = 0;
@@ -1578,7 +1590,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                     + textFieldOrEmpty( "pattern_meta", mcpdetail::jsonEscape( grepPatternMeta( pattern ) ), /*json=*/true )   // honest-lex
                     + textFieldOrEmpty( "hint", !grepPatternMeta( pattern ).empty() && collected.raw.empty() && aux.hits.empty() ? kGrepMetaZeroHint : std::string_view(),
                                         /*json=*/true )   // #1064: the CLI hint= twin
-                    + grepHitsCaseJson( GrepCaseJsonFacts{ caseZeroHits, caseZeroFloor, caseOnlyRows, caseOnlyUnread } )   // #1203: the CLI case_hits=/case_only= twins
+                    + grepHitsCaseJson( GrepCaseJsonFacts{ caseZeroHits, caseZeroUnindexed, caseZeroFloor, caseOnlyRows, caseOnlyUnread } )   // #1203: the CLI case_hits=/case_only= twins
                     + ",\"files\":" + std::to_string( filesMatched )
                     + ( isPaging ? std::string{} : ( ",\"total\":" + std::to_string( collected.raw.size() ) ) )
                     + pageDisclosure( pagebuf, sizeof( pagebuf ), rowCount, collected.raw.size(), grepPage.end,
