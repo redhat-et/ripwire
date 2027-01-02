@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2027-01-02, #1182 (Swift flag after an order comparison, merged with main 61a6f3e77): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 498 -> 510 (PLACEHOLDER above the open PRs' 508; rich 511; the landing renumbers): the Swift steering walk reads what follows `a < b &&`.
+#   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 899cb7e047…f0af4da01a.
 # 2026-12-31, lane/qd-kinds-8, rebased on main ef90f654e (QD-KINDS step 8, refactor only): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
 #   per-symbol tangle call, recordTangleOf( snap, key, ing, s ) -> tangle_kind::record( ing, s, key, snap ). The recorder (and the
 #   recordTangle / tangleRecorded it calls) moved word for word into src/qdkind_tangle.h; the packed record and its I/O stay in

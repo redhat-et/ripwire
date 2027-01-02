@@ -1,0 +1,3 @@
+### Fixed — `steer=` reads a Swift flag that stands after an order comparison (#1182)
+
+`if total < 9 && !seen { … }` did not count `seen` as a steering local, while `if !seen && total < 9 { … }` did. The Swift grammar parses the first one as `total < (9 && !seen)`, and the walk skips an order comparison because its operands are bounds. Now only the operands of the comparison itself are skipped, and what follows the `&&` or `||` is read. The same holds in `while`, `guard` and `repeat`-`while` conditions, after `>`, and when the bound has a `??` default. A cursor that is only compared, as in `pos < 9 && flag`, still does not count. The arms are s23-s24c in `test/steerswiftcheck.sh`.

@@ -2137,6 +2137,29 @@ inline bool steer_dartRead( TSNode c, const char* t, rw::SmallVec<TSNode, 64>& s
     return kindIs( t, "function_expression" ) && !ts_node_is_null( firstChildOfType( c, "function_expression_body" ) );
 }
 
+// tree-sitter-swift reads `a < b && !seen` as `a < (b && !seen)`, and `a < b ?? c && !seen` as `a < (b ?? (c && !seen))`: the
+// comparison holds the rest of the condition. Only the first operand after the operator is a bound, the rest is read (#1182).
+inline void steer_swiftAfterComparison( TSNode comparison, rw::SmallVec<TSNode, 64>& stack )
+{
+    const auto lastOperand = []( TSNode n ) {
+        const std::uint32_t kids = ts_node_named_child_count( n );
+        return kids > 1 ? ts_node_named_child( n, kids - 1 ) : TSNode{};
+    };
+    TSNode right = lastOperand( comparison );
+    while( !ts_node_is_null( right ) && kindIs( ts_node_type( right ), "nil_coalescing_expression" ) )
+    {
+        right = lastOperand( right );
+    }
+    if( ts_node_is_null( right ) || ( !kindIs( ts_node_type( right ), "conjunction_expression" ) && !kindIs( ts_node_type( right ), "disjunction_expression" ) ) )
+    {
+        return;
+    }
+    if( const TSNode rest = lastOperand( right ); !ts_node_is_null( rest ) )
+    {
+        stack.push_back( rest );
+    }
+}
+
 // Every pending node is kept: 64 inline slots, the heap past them. A fixed array of 64 dropped the first arguments of a
 // 70-argument call, so a flag passed first was not read and the same flag passed last was (CodeRabbit on #1052).
 // `hidden`: names an earlier Swift clause binds, which are no reads of an outer local (steer_swiftCondition).
@@ -2176,6 +2199,10 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
         }
         if( steer_isOrderComparison( c, t, src ) )
         {
+            if( acc.steerDecl == SteerDecl::Swift )
+            {
+                steer_swiftAfterComparison( c, stack );
+            }
             continue;   // a bound, not a decision (steer_isOrderComparison)
         }
         if( kindIs( t, "variable_declaration" ) && kindIs( ts_node_type( parentOf( c ) ), "when_subject" ) )
