@@ -552,7 +552,7 @@ inline PathRouteChains pathRouteChains( const IngestResult& ing, const Graph& g,
 // The root attributes the verdict adds ("" when it neither hedges nor refuses). A refused answer, and a hedge of kPathRouteRefuseNameHops
 // or more by-name hops (unlikely, printed), names from='s callees in next= unless the root already carries a next= (`hasNext`).
 inline std::string pathRouteVerdictAttrs( const IngestResult& ing, const PathRouteVerdict& v, NodeId from, bool hasNext, bool singleRoot,
-                                          std::string_view rootPrefix )
+                                          std::string_view rootPrefix, std::string_view crawlScope = {} )
 {
     if( !v.proven.empty() )
     {
@@ -566,7 +566,7 @@ inline std::string pathRouteVerdictAttrs( const IngestResult& ing, const PathRou
     out += " route_by_name=\"" + std::to_string( v.byName ) + "\" route_cands=\"" + std::to_string( v.cands ) + "\"" + ( v.cands >= kPathRouteCandsCeiling ? " route_cands_capped=\"1\"" : "" );
     if( ( v.refused || v.unproven() >= kPathRouteRefuseNameHops ) && !hasNext && from < ing.symbols.size() )
     {
-        out += nextAttrXml( nextFlag( "--callees=", pathPairSelector( ing, from, singleRoot, rootPrefix ) ) );   // shell-safe: a path with a space is quoted
+        out += nextAttrXml( nextFlag( "--callees=", pathPairSelector( ing, from, singleRoot, rootPrefix ) ) + std::string( crawlScope ) );   // #1202: the callees page reads the same corpus
     }
     return out;
 }
@@ -588,9 +588,9 @@ inline std::string pathFewestRootAttrs( const PathRouteVerdict& v )
 }
 
 inline std::string pathRouteRootAttrs( const IngestResult& ing, const PathRouteVerdict& v, NodeId from, bool hasNext, bool singleRoot,
-                                       std::string_view rootPrefix )
+                                       std::string_view rootPrefix, std::string_view crawlScope = {} )
 {
-    return pathRouteVerdictAttrs( ing, v, from, hasNext, singleRoot, rootPrefix ) + pathFewestRootAttrs( v );
+    return pathRouteVerdictAttrs( ing, v, from, hasNext, singleRoot, rootPrefix, crawlScope ) + pathFewestRootAttrs( v );
 }
 
 // present-only (the full dialect's spelling; compactlegend.h carries the compact one). No `--` inside: it rides in an XML comment.

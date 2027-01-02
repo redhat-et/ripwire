@@ -72,6 +72,7 @@ struct PathAnswerSurface
     std::span<const NodeId> served;              // bodies the enclosing answer already carries (the CLI --for block); a middle hop among them prints none
     bool                    inForBlock = false;  // inside a --for graph-verb block: no BODY-ON-ROUTE (the --for answer serves its own)
     bool                    mcp        = false;  // the unreached hint names "the connect verb" / "uses/impact" instead of the CLI flags
+    std::string_view        crawlScope;          // #1202: crawlScopeFlags( cfg ) — the pair continuations replay the corpus
 };
 
 // Writes the <path> answer for endpoints that bound (ep.srcDefs and ep.dstDefs non-empty) to `out`. valueIndex() returns the
@@ -172,21 +173,25 @@ inline void writePathAnswer( std::FILE* out, const IngestResult& ing, const Grap
     // the bodies of the route it names (bridge rows, handler_rule readers), every one a hedge. ONE printer for both.
     const std::string_view   pthBodyRoot  = sf.bodyRoot;
     const bool               pthBodiesOn  = !pthRows.empty() && hopBodiesOn();
-    const RouteBodiesXml pthHopBodyEl = pthBodiesOn ? pathHopBodiesXml( ing, pathMiddleHops( ing, g, pthShown, sf.served ), pthBodyRoot, sf.redact ) : RouteBodiesXml{};
+    const RouteBodiesXml pthHopBodyEl = pthBodiesOn
+        ? pathHopBodiesXml( ing, pathMiddleHops( ing, g, pthShown, sf.served ), pthBodyRoot, sf.redact, sf.crawlScope )   // #1202
+        : RouteBodiesXml{};
     // GAIN GATE (fix1 fire table): never inside a --for graph-verb block — the --for answer serves its own bodies, and the one
     // in-sample fire there (LARGE-DEV vscode-03, +7.7 KB) named nothing its question asked for
     const RouteBodiesXml pthRouteEl   = path.empty() && !sf.inForBlock && hopBodiesOn()
-                                                ? pathRouteBodies( ing, g, pthBridge, pthHandler, pthBodyRoot, sf.redact ) : RouteBodiesXml{};
+                                                ? pathRouteBodies( ing, g, pthBridge, pthHandler, pthBodyRoot, sf.redact, sf.crawlScope ) : RouteBodiesXml{};   // #1202
     const std::string&       pthHopBodies = pthHopBodyEl.xml;
     // D2 part 5 (defslookup.h): the other definitions of an endpoint whose pick is not provably unique, inline — after the bodies, so a
     // definition a <bodies> element printed is not listed again
     std::vector<NodeId>  pthBodyIds   = pthHopBodyEl.ids;
     pthBodyIds.insert( pthBodyIds.end(), pthRouteEl.ids.begin(), pthRouteEl.ids.end() );
-    const PathAlts       pthAlts      = pathAltsOf( ing, g, ep.src, ep.dst, srcGlob, dstGlob, pthBound.from ? srcUsed : kNoNode, pthBound.to ? dstUsed : kNoNode, pthPairs, pthBodyIds );
-    std::string              pthRootAttrs = pathTestTwinRootAttrs( ing, pathPairsRootAttrs( ing, pthPairs, sf.singleRoot, sf.rootPrefix ).rootAttrs, pthTwin, sf.singleRoot, sf.rootPrefix );
-    const std::string        pthHopNext   = pthBodiesOn && pthRootAttrs.find( " next=\"" ) == std::string::npos ? pathMiddleHopNext( ing, pthShown, pthBodyRoot ) : std::string();
+    const PathAlts       pthAlts      = pathAltsOf( ing, g, ep.src, ep.dst, srcGlob, dstGlob, pthBound.from ? srcUsed : kNoNode, pthBound.to ? dstUsed : kNoNode, pthPairs, pthBodyIds,
+                                                   sf.crawlScope );   // #1202: the <alts> continuation reads the same corpus
+    std::string              pthRootAttrs = pathTestTwinRootAttrs( ing, pathPairsRootAttrs( ing, pthPairs, sf.singleRoot, sf.rootPrefix, sf.crawlScope ).rootAttrs,
+                                                                    pthTwin, sf.singleRoot, sf.rootPrefix, sf.crawlScope );
+    const std::string        pthHopNext   = pthBodiesOn && pthRootAttrs.find( " next=\"" ) == std::string::npos ? pathMiddleHopNext( ing, pthShown, pthBodyRoot, sf.crawlScope ) : std::string();
     pthRootAttrs += pthHopNext.empty() ? std::string() : nextAttrXml( pthHopNext );
-    pthRootAttrs += pathRouteRootAttrs( ing, pthRoute, srcUsed, pthRootAttrs.find( " next=\"" ) != std::string::npos, sf.singleRoot, sf.rootPrefix );
+    pthRootAttrs += pathRouteRootAttrs( ing, pthRoute, srcUsed, pthRootAttrs.find( " next=\"" ) != std::string::npos, sf.singleRoot, sf.rootPrefix, sf.crawlScope );
     emitTo( out, "<!-- ripwire path: one DIRECTED call path from= to to= (each <s> a hop); reachable= is 0 and hops= 0 when the "
                  "graph holds none. {}{}{}{}-->{}", ( defAltsLegend( pthAlts ) + unprovenDefsVerbLegend( UnprovenDefsVerb::Path, unprovenDefs > 0 ) + viaNameLegend( pthHasVia )
                                                      + viaLinkLegend( pthHasLink ) + anchorMissLegend( pthHasMiss )
@@ -219,10 +224,10 @@ inline void writePathAnswer( std::FILE* out, const IngestResult& ing, const Grap
                                        : PathHintSpelling{ "--connect=" + ep.src + "," + ep.dst, "--uses/--impact",
                                                            ( srcDefs.size() > 1 || dstDefs.size() > 1 ) ? "; several defs share these names — qualify as file:name to pick one" : "",
                                                            pathDocEndpoints( ing, srcDefs, dstDefs ) },
-                                pthSinkCallers )
+                                pthSinkCallers, sf.crawlScope )   // #1202
         : PathGapsXml{};
     emitTo( out, "{}>{}{}{}{}", pthUnreached.rootAttrs, pthUnreached.rows, pathBridgeXml( ing, g, pthBridge, sf.singleRoot, sf.rootPrefix ),
-                 pathNearSinkXml( ing, pthNear, sf.singleRoot, sf.rootPrefix ),
+                 pathNearSinkXml( ing, pthNear, sf.singleRoot, sf.rootPrefix, sf.crawlScope ),   // #1202
                  path.empty() ? pathHandlerRuleXml( ing, pthBackHops->names(), pthHandler, sf.singleRoot, sf.rootPrefix ) : std::string() );
     // FE-B via="name", #409 via="link"/anchor="missing", attrib-multidef prov="split", PATH-OWNERS n="Owner.name": one emitter, shared with MCP path_between
     emitPathAnswerRows( out, ing, g, pthPairs, pthRows, pthOwners, sf.singleRoot, sf.rootPrefix, pthHops, pthRoute.declinedCands );   // TRACE-EP: pairs or today's rows, shared with MCP

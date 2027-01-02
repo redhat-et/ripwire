@@ -611,12 +611,12 @@ struct MainDispatch
 // change family calls the for family's computeLensRanking; everything may call the promoted domain
 // helpers re-exported at the top of this file).
 #define RIPWIRE_MAIN_TU 1
+#include "crawlscopeflags.h"   // crawlScopeFlags: the crawl-scope flags a pasted next= replays (every verb family's next= reads it)
 #include "verbs_doctor.h"
 #include "verbs_lint.h"
 #include "verbs_for.h"
 #include "mappages.h"   // CL1: the flagless map, paged under the output ceiling (runDefaultMapPaged)
 #include "forlegendentries.h"   // LS1: verbs_for.h's --for legend clauses as legend-dictionary entries (legenddict::kForDocEntries)
-#include "crawlscopeflags.h"   // crawlScopeFlags: the crawl-scope flags a pasted next= replays
 #include "verbs_navigate.h"
 #include "verbs_quality.h"
 #include "verbs_change.h"
@@ -1672,7 +1672,7 @@ struct UnservedDefs
 };
 
 inline UnservedDefs unservedDefsOf( const rw::IngestResult& ing, const std::vector<rw::NodeId>& requested, std::vector<rw::NodeId> served,
-                                    std::string_view verbFlag, std::string_view rootArg )
+                                    std::string_view verbFlag, std::string_view rootArg, std::string_view crawlScope )
 {
     UnservedDefs u;
     std::sort( served.begin(), served.end() );
@@ -1706,7 +1706,7 @@ inline UnservedDefs unservedDefsOf( const rw::IngestResult& ing, const std::vect
         // unserved_listed= only when the guard cut the list: unserved_next= then serves the first `listed`, not all of them.
         u.attrs = " unserved_total=\"" + std::to_string( u.unserved ) + "\""
             + ( listed < u.unserved ? " unserved_listed=\"" + std::to_string( listed ) + "\"" : std::string() )
-            + rw::nextAttrXml( rw::nextFlag( std::string( verbFlag ) + "=", selectors ), "unserved_next" );
+            + rw::nextAttrXml( rw::nextFlag( std::string( verbFlag ) + "=", selectors ) + std::string( crawlScope ), "unserved_next" );
     }
     return u;
 }
@@ -2679,7 +2679,7 @@ int runDefaultMap( const MainDispatch& d )
         { expandRecord = EmittedBodies{};   // a re-render starts from empty: the record is what THIS render emitted
           packBodies( f, ing, expandNodes, budget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                       expandRangesPtr, d.notesPtr, /*outEmitted=*/&expandRecord,
-                      /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {}, /*bodyLineCap=*/0, expandWindowOn ); },   // V1: octocode F2 sibs=/inc=
+                      /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {}, /*bodyLineCap=*/0, expandWindowOn, crawlScopeFlags( cfg ) ); },   // V1: octocode F2 sibs=/inc=
         rw::kBytesPerTokenBody );
         return bodiesSection;
     };
@@ -2721,7 +2721,7 @@ int runDefaultMap( const MainDispatch& d )
         }
         const UnservedDefs un = expandPrefixEnd > 0 ? unservedByOffset( ing, expandRest, cfg, expandPrefixEnd )
                                                     : unservedDefsOf( ing, cfg.expand.empty() ? outlineNodes : expandNodes, std::move( served ),
-                                                                      cfg.expand.empty() ? "--outline" : "--expand", mapRootArg );
+                                                                      cfg.expand.empty() ? "--outline" : "--expand", mapRootArg, crawlScopeFlags( cfg ) );
         if( un.requested > 0 )
         {
             mapTopK      = 0;
@@ -2875,7 +2875,7 @@ int runDefaultMap( const MainDispatch& d )
             {
                 expandArg += ( expandArg.empty() ? "" : "," ) + e;
             }
-            wholeFileNext = rw::nextAttrXml( "--expand=" + expandArg + " --legend=full" );
+            wholeFileNext = rw::nextAttrXml( rw::nextFlag( "--expand=", expandArg ) + " --legend=full" + crawlScopeFlags( cfg ) );   // #1202: the whole-file page reads the same corpus
             bundleDoc.rootAttrBytes += wholeFileNext.size();
         }
         if( cfg.legend == "compact" && !cfg.json )
@@ -3067,7 +3067,7 @@ int runDefaultMap( const MainDispatch& d )
             emitSection( bodiesSection, [ & ]{ packBodies( out, ing, expandNodes, expandBudget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                                                            expandRangesPtr, d.notesPtr, /*outEmitted=*/nullptr,
                                                            /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {},
-                                                           /*bodyLineCap=*/0, expandWindowOn ); } );
+                                                           /*bodyLineCap=*/0, expandWindowOn, crawlScopeFlags( cfg ) ); } );
             bodiesEmittedEarly = true;
         }
         // T3: fill-aware auto important-last — ONLY on this, the default map emission. --no-auto-order opts
@@ -3141,7 +3141,7 @@ int runDefaultMap( const MainDispatch& d )
         emitSection( bodiesSection, [ & ]{ packBodies( out, ing, expandNodes, expandBudget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                                                        expandRangesPtr, d.notesPtr, /*outEmitted=*/nullptr,
                                                        /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {},
-                                                       /*bodyLineCap=*/0, expandWindowOn ); } );   // L3: --expand bodies surface notes; V1: sibs=/inc=
+                                                       /*bodyLineCap=*/0, expandWindowOn, crawlScopeFlags( cfg ) ); } );   // L3: --expand bodies surface notes; V1: sibs=/inc=
     }
     if( !outlineNodes.empty() )
     { // resolved (and refused on a miss) above, before the first stdout byte

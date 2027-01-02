@@ -361,7 +361,7 @@ inline std::string_view pathDocEndpoints( const IngestResult& ing, std::span<con
 // `sinkCallers` (HOP1 #6): to='s "file:name" selector when to= has backward hops (pathGapsLegend's callers form); the root
 // next= is then `--callers=` on it, else the gap rows' bodies as before.
 inline PathGapsXml pathUnreachedXml( const IngestResult& ing, const PathSearchGaps& gaps, bool singleRoot, std::string_view rootPrefix,
-                                     const PathHintSpelling& say, std::string_view sinkCallers = {} )
+                                     const PathHintSpelling& say, std::string_view sinkCallers = {}, std::string_view crawlScope = {} )
 {
     std::vector<char> esc;
     const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
@@ -393,7 +393,8 @@ inline PathGapsXml pathUnreachedXml( const IngestResult& ing, const PathSearchGa
                   + std::to_string( gaps.syms.size() ) + "\"" + ( gaps.syms.size() > shown ? " gap_syms_capped=\"1\"" : "" )
                   + " hint=\"no path through resolved call edges, but the search is incomplete: it met calls or hand-offs it could not follow in full (gaps=) — read the gap rows, or try "
                   + ex( say.connect ) + " (undirected: finds a shared caller)" + std::string( say.tail ) + "\""
-                  + nextAttrXml( sinkCallers.empty() ? nextFlag( "--expand=", nextSelectors ) : nextFlag( "--callers=", sinkCallers ) );
+                  + nextAttrXml( ( sinkCallers.empty() ? nextFlag( "--expand=", nextSelectors ) : nextFlag( "--callers=", sinkCallers ) )
+                                + std::string( crawlScope ) );   // #1202
     return out;
 }
 
@@ -1073,7 +1074,8 @@ inline std::string nearSinkLegend( const PathNearSink& ns )
 }
 
 // The <near_sink> block (empty string when there is no row). `rootPrefix` empty ⇒ p= stays as indexed (multi-root).
-inline std::string pathNearSinkXml( const IngestResult& ing, const PathNearSink& ns, bool singleRoot, std::string_view rootPrefix )
+inline std::string pathNearSinkXml( const IngestResult& ing, const PathNearSink& ns, bool singleRoot, std::string_view rootPrefix,
+                                     std::string_view crawlScope = {} )
 {
     if( ns.rows.empty() )
     {
@@ -1108,7 +1110,7 @@ inline std::string pathNearSinkXml( const IngestResult& ing, const PathNearSink&
     const Symbol& first = ing.symbols[ ns.rows.front().id ];
     return "<near_sink depth=\"" + std::to_string( kNearSinkDepth ) + "\" callers=\"" + std::to_string( ns.callers ) + "\" rows=\""
          + std::to_string( ns.rows.size() ) + "\"" + ( ns.rows.size() > shown ? " rows_capped=\"1\"" : "" )
-         + nextAttrXml( nextFlag( "--callers=", std::string( rel( first.fileId ) ) + ":" + first.name ) ) + ">" + rows + "</near_sink>";
+         + nextAttrXml( nextFlag( "--callers=", std::string( rel( first.fileId ) ) + ":" + first.name ) + std::string( crawlScope ) ) + ">" + rows + "</near_sink>";   // #1202
 }
 
 // ── GLOB ENDPOINT (lane ix2-slice, commit 4: IX-2 P4) ────────────────────────────────────────────────────────────────
@@ -1822,7 +1824,7 @@ inline constexpr std::size_t kRouteBodyMax     = 4;   // spew guard: bodies per 
 
 // The route's <bodies of="route" proven="0"> element (routeBodiesXml, the one printer); "" when the answer names no route body.
 inline RouteBodiesXml pathRouteBodies( const IngestResult& ing, const Graph& g, const PathBridge& br, const PathHandlerRule& hrule, std::string_view rootArg,
-                                       RedactCounts* redact )
+                                       RedactCounts* redact, std::string_view crawlScope = {} )
 {
     std::vector<RouteBody> out;
     std::vector<NodeId>    seen;
@@ -1870,7 +1872,7 @@ inline RouteBodiesXml pathRouteBodies( const IngestResult& ing, const Graph& g, 
             add( reader.fn, " via=\"name-key\"" );
         }
     }
-    return routeBodiesXml( ing, out, "route", " proven=\"0\"", kRouteBodyMax, rootArg, redact );
+    return routeBodiesXml( ing, out, "route", " proven=\"0\"", kRouteBodyMax, rootArg, redact, /*bodyLineCap=*/0, crawlScope );
 }
 static_assert( kRouteBodyMaxHops == 2 && kRouteBodyMax == 4 && kHopBodyCapBytes == 4000, "the route clause spells the bounds: re-word it with the knobs" );
 inline std::string_view pathRouteBodiesLegend( bool on ) noexcept
