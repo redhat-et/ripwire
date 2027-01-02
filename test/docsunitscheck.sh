@@ -287,6 +287,38 @@ printf '<html><body><main>\n<p>zqjentity line one&#10;still line two of the file
 if recall "$TMP/j/ent" "zqjentlater" "$TMP/j_ent"; then
     arm "J a decoded &#10; adds no line: the served unit ends on the file's line 4, not 5" grep -qF 'lines="1-4"' <<<"$( sep_of "$TMP/j_ent" site/p.html )"
 fi
+# a bare '&' is no entity: the page's whole-text reading (docparse.h extractHtmlFlat, the file node's statistics for --for, --query
+# and pack-task) read "& Jerry;" as one entity whenever a ';' came within 8 bytes, and dropped the words between them. The reading is
+# not served by any answer on its own, so the arm compiles the header and asks it; the twin keeps the named and numeric entities.
+. "$ROOT/scripts/cxxstd.sh"
+FCXX="${CXX:-c++}"
+if command -v "$FCXX" >/dev/null 2>&1; then
+    cat >"$TMP/flat.cpp" <<'CPP'
+#include "docparse.h"
+#include <cstdio>
+int main( int argc, char** argv )
+{
+    for( int a = 1; a < argc; ++a )
+    {
+        std::printf( "%s\n", rw::docparse::extractHtmlFlat( argv[a] ).c_str() );
+    }
+}
+CPP
+    if "$FCXX" "$( ripwire_cxx_std_flag "$FCXX" )" -O1 -I"$ROOT/src" -I"$ROOT/src/infra" -I"$ROOT/third_party" "$TMP/flat.cpp" \
+        "$ROOT/src/infra/diagnostics.cpp" -o "$TMP/flat" 2>"$TMP/flat.log"; then
+        if "$TMP/flat" '<p>Tom & Jerry; fun</p>' '<p>if a && run(); then</p>' '<p>a &amp; b &lt;c &#39;d&nbsp;e</p>' >"$TMP/flat.out"; then
+            arm "J a bare '&' and a near ';' keep the words between them" \
+                test "$( sed -n 1,2p "$TMP/flat.out" )" = "$( printf 'Tom & Jerry; fun\nif a && run(); then' )"
+            arm "J twin: named and numeric entities still decode" test "$( sed -n 3p "$TMP/flat.out" )" = "a & b <c 'd e"
+        else
+            no "J the extractHtmlFlat probe exited non-zero"
+        fi
+    else
+        no "J the extractHtmlFlat probe did not compile with $FCXX: $( head -c 600 "$TMP/flat.log" )"
+    fi
+else
+    echo "  SKIP  J no C++ front end ($FCXX): extractHtmlFlat's bare '&' is not probed on this runner"
+fi
 {
     printf '<html><body><main>\n<section id="api"><h2>api</h2><p>api member prose</p></section>\n<h3>Chapter one</h3>\n'
     for n in 1 2 3 4 5 6 7 8; do printf '<p>Filler prose about unrelated matters number %s.</p>\n' "$n"; done
