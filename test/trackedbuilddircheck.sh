@@ -14,6 +14,7 @@
 #      ignored target/, tracked vendor/, TRACKED web/dist/ (dist/ is not falsifiable), an untracked lib/build/, an
 #      ignored file INSIDE the tracked build/ and an untracked-NOT-ignored file inside it (build/scratch.c: inside a
 #      crawled build/ only what git tracks is indexed) all stay OUT.
+#   1b. the same map, byte for byte, with GIT_LITERAL_PATHSPECS=1 exported (the probe's :(glob) pathspecs still parse).
 #   2. --skipped rows out/ target/ vendor/ web/dist lib/build as pruned-dir, no longer rows build/ sub/build, and rows
 #      build/scratch.c as why="untracked-build" under untracked_build="1"; the map header carries untracked_build=1.
 #   3. CONTROL for every "stays out" arm: the same tree with the four dirs RENAMED indexes every symbol, so an absent
@@ -87,9 +88,17 @@ run(){ "$BIN" "$@" --top-k=400 --no-cache 2>>"$TMP/err"; }
 syms(){ grep -oE 'rwTb[A-Za-z]+' "$1" | sort -u | tr '\n' ' '; }
 
 # ── 1. the default map
+unset GIT_LITERAL_PATHSPECS   # arm 1b compares this map against one with it set
 run "$R" >"$TMP/def"
+defrc=$?
 for s in $IN;  do if grep -q "\b$s\b" "$TMP/def"; then ok "1: indexed $s"; else no "1: $s is MISSING from the default map (indexed: $( syms "$TMP/def" ))"; fi; done
 for s in $OUT; do grep -q "\b$s\b" "$TMP/def" && no "1: $s is indexed — the prune is gone where git does not vouch" || ok "1: kept out $s"; done
+# 1b. LITPATH: the probe's :(glob) pathspecs survive an exported GIT_LITERAL_PATHSPECS=1 (some agent harnesses and CI
+#     scripts set it; git then parses no magic). RED on main f5c5bb7bc: the probe matched nothing, build/ stayed pruned.
+GIT_LITERAL_PATHSPECS=1 run "$R" >"$TMP/deflit"
+litrc=$?
+if [ "$defrc" = 0 ] && [ "$litrc" = 0 ] && grep -q '\brwTbBuildFn\b' "$TMP/deflit" && cmp -s "$TMP/def" "$TMP/deflit"; then ok "1b: the default map is byte-identical with GIT_LITERAL_PATHSPECS=1"
+else no "1b: GIT_LITERAL_PATHSPECS=1 changed the map (rc=$defrc/$litrc, indexed: $( syms "$TMP/deflit" ))"; fi
 
 # ── 2. --skipped
 "$BIN" "$R" --skipped --no-cache >"$TMP/sk" 2>>"$TMP/err"
