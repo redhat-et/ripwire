@@ -102,7 +102,25 @@ w("py/tools/sync_ledger.py", "import sys\nSTATE = {}\n\ndef emit(x):\n    print(
   + "".join("for k%d in range(3):\n    STATE[k%d] = k%d\n" % (i, i, i) for i in range(12))
   + "if __name__ == '__main__':\n    emit(STATE)\n")
 w("py/tools/test_sync_ledger.py", "from sync_ledger import emit\n\ndef test_sync_ledger_emit():\n    emit(1)\n")
-w("py/src/decoy.py", "LEDGER_SYNC_TAGS = ['sync', 'ledger']\n\ndef sync_tags():\n    return LEDGER_SYNC_TAGS\n")
+w("py/src/decoything.py", "LEDGER_SYNC_TAGS = ['sync', 'ledger']\n\ndef sync_tags():\n    return LEDGER_SYNC_TAGS\n")
+# S4's fixture: a 5-character single-word stem that is a unique source file with no symbol of that name
+w("py/src/notesx.py", "def helper_two():\n    return 2\n")
+# S2's fixture: an 8+ char single-word stem that IS a symbol's name, so the symbol rule is what stops the anchor
+w("py/src/widgetprobe.py", "def widgetprobe():\n    return 4\n")
+# S5's fixtures: an 8+ char stem carried by TWO SOURCE-tier files. They must stay source tier: the tier rule
+# would reject a test-tier pair before the uniqueness rule could, and the arm would pass with the rule broken.
+w("py/src/dupealpha.py", "def h_a():\n    return 1\n")
+w("py/src/dupealpha.cpp", "int h_b() { return 2; }\n")
+# S6's fixtures: an 8+ char stem carried only by a bench/fixture directory (pathTierOf TestOrBench,
+# which isTestPath alone does not see)
+w("bench/fixtureprobe/fixture/fixtureprobe.cpp", "int h_c() { return 3; }\n")
+# a single-word stem that only a TEST-tier file carries: review round 2 measured that a common English word
+# colliding with such a fixture (`writes` -> test/bashenvfix/writes.sh) turned a name-exact high-confidence
+# answer into a low-confidence one about a fixture, so a single-word stem anchors a source-tier file only.
+w("py/tests/notes.py", "def helper_one():\n    return 1\n")
+# S3's fixture: an 8+ char single-word stem that only a TEST-tier file carries, so the tier rule is the only
+# thing that can stop the anchor (the 8-char floor rejects a shorter one before plainWordAnchors is reached)
+w("py/tests/notesbody.py", "def helper_three():\n    return 3\n")
 w("py/pkg_a/util.py", "def a_helper():\n    return 1\n")
 w("py/pkg_b/util.py", "def b_helper():\n    return 2\n")
 w("py/tools/run_all.py", "def run_all():\n    return 0\n\nrun_all()\n")
@@ -419,6 +437,48 @@ else no "H1 no <hdr> partner row for the bare basename widget.c"; fi
 run py --for=run_all > "$T/e2.xml"
 if answered "$T/e2.xml" '<sigs' && ! has "$T/e2.xml" '<named-file' && ! has "$T/e2.xml" 'file subject:'; then ok "E2 a stem that is a symbol's name stays a name"
 else no "E2 run_all (a function's name) was read as a file stem (or the run printed no answer)"; fi
+# S1 [P] (#1204): a SINGLE-WORD stem resolves under resolveStemFile's own two conditions (one code file with
+# that stem, no symbol of that name). extractStemTokens only ever emitted a token with an interior '-' or '_',
+# so the legend's "a file stem" answered nothing for `decoything` (py/src/decoything.py, no def named
+# decoything). The stem is 11 characters: the plain-word path takes 8+. That floor is a HEURISTIC — it keeps
+# `quality` (7), `version` (7), `writes` (6), `lists` (5) and `check` (5) off the file page, and this tree still
+# has longer English words that are unique source stems (`platform`, `ensemble`, `readability`), which it cannot
+# separate from a real file reference.
+run py --for=decoything > "$T/s1.xml"
+if has "$T/s1.xml" '<named-file p="src/decoything.py"' && has "$T/s1.xml" 'def sync_tags'; then
+    ok "S1 single-word stem: py/src/decoything.py gets its page"
+else no "S1 single-word stem decoything: no page for src/decoything.py (a bare word stem is still not a file anchor)"; fi
+# S2 [G] the negative twin: an 8+ char single-word stem that IS a symbol's name stays a name (resolveStemFile's
+# own symbol condition), so the symbol rule is reachable from the plain-word path too.
+run py --for=widgetprobe > "$T/s2.xml"
+if answered "$T/s2.xml" '<sigs' && ! has "$T/s2.xml" '<named-file'; then ok "S2 a single-word stem that is a symbol's name stays a name"
+else no "S2 widgetprobe (a symbol's name, 11 chars) was read as a file stem"; fi
+# S3 [G] (#1204 review round 2): a single-word stem that only a TEST-tier file carries does not anchor.
+# py/tests/notes.py is the only file with stem `notes`, and no symbol is named notes; on this tree the
+# colliding common words (writes, lists, bad, get, check) are all test-tier fixtures, and anchoring one
+# turned a name-exact high-confidence answer into a low-confidence one about a fixture.
+run py --for=notesbody > "$T/s3.xml"
+if answered "$T/s3.xml" '<sigs' && ! has "$T/s3.xml" '<named-file p="tests/notesbody.py"'; then ok "S3 a test-tier single-word stem does not anchor"
+else no "S3 notesbody (test-tier only, 10 chars) was read as a file anchor"; fi
+# S4 [G] (#1204 review round 2): the plain-word path takes an 8-character stem or longer. py/src/notesx.py is
+# the only file with stem `notesx` (6 chars) and no symbol is named notesx. The floor is a heuristic, not a rule
+# (see S1): it excludes the short common words (quality 7, writes 6, lists 5) and lets longer ones through.
+run py --for=notesx > "$T/s4.xml"
+if answered "$T/s4.xml" '<sigs' && ! has "$T/s4.xml" '<named-file p="src/notesx.py"'; then ok "S4 a short (under 8 chars) single-word stem does not anchor"
+else no "S4 notesx (6 chars) was read as a file anchor"; fi
+# S5 [G] (#1204 review round 4, tightened in CI): a plain word anchors only a UNIQUE code file. anchorOfStem's
+# total>1 branch (list every code file with that stem) is the deliberate shape for a hyphen/snake stem token; a
+# plain word that repeats as a file stem is a word, not a reference to a file. `--for=scheduler` on this tree got
+# a <named-files> block of four test fixtures, and `--for=geometry` in compactlegendcheck's corpus got one too.
+run py --for=dupealpha > "$T/s5.xml"
+if answered "$T/s5.xml" '<sigs' && ! has "$T/s5.xml" '<named-file'; then ok "S5 a multi-file plain-word stem does not anchor"
+else no "S5 dupealpha (two source-tier files) was read as a named-file anchor"; fi
+# S6 (#1204 CI): the tier rule must read pathTierOf, not isTestPath alone. `bench/`, `benches/`, `fixture/`,
+# `fixtures/` and `testdata/` are TestOrBench there; `--for=geometry` on this tree got a <named-files> block
+# of seven fixture files and tripped compactlegendcheck's for/v1 legend pin.
+run . --for=fixtureprobe > "$T/s6.xml"
+if answered "$T/s6.xml" '<sigs' && ! has "$T/s6.xml" '<named-file'; then ok "S6 a bench/fixture-tier single-word stem does not anchor"
+else no "S6 fixtureprobe (bench/fixture) was read as a file anchor"; fi
 
 # ── F / R / K: honesty ─────────────────────────────────────────────────────────────────────────────────────────────────────
 if grep -qE '<s t="fn" n="unused_helper" l="7" e="8" in="0">' "$T/b1.xml" && grep -qE '<s t="fn" n="emit" [^>]*by="[^"]*tools/test_sync_ledger.py' "$T/b1.xml" \
@@ -474,6 +534,14 @@ PY
     then ok "L1 the clause defines every page attribute ($(basename "$f"))"
     else no "L1 the clause misses a page attribute ($(basename "$f"))"; fi
 done
+
+# ── Z: the plain-word anchor is OPT-IN — an unused-symbols question must not grow an unused_in_file table ───────────────
+# The two file-page callers pass plainStems=true; renderForUnusedTable does not. Without that, an ordinary word that is a
+# unique source stem turns "which functions are unused in <word>" into a file table (measured on the branch before the fix).
+run py --for="which functions are unused in decoything" > "$T/z1.xml"
+if answered "$T/z1.xml" 'route=' && ! has "$T/z1.xml" 'unused_in_file'; then
+    ok "Z1 an unused-symbols question with a plain stem word carries no unused_in_file table"
+else no "Z1 the unused-symbols answer grew a file table"; fi
 
 # ── X: determinism, well-formedness, no "--" in the legend ─────────────────────────────────────────────────────────────────
 run bash --for=document-remind > "$T/x1.xml"
