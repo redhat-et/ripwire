@@ -226,6 +226,24 @@ inline EditCheckSignature editCheckSignatureOf( EditCheckSources& sources, const
 // `int (*cb)(int)`, `int (*fn)(int)` and `int (*)(int)` read alike. `()` and `(void)` are both no parameter. Two lists
 // that compare equal here spell one parameter-type list; an unequal pair may still be one function (the inner list's own
 // parameter names, a typedef), so a caller reads inequality as "not proven the same", never as "different".
+//
+// One written parameter's tokens: a parsed one by editCheckTypeTokens, an unparsed one less its pointer/reference name.
+inline std::vector<std::string> editCheckWrittenParamTokens( std::string_view param )
+{
+    if( param.find( '(' ) == std::string_view::npos )
+    {
+        return editCheckTypeTokens( param );
+    }
+    std::vector<std::string> toks = editCheckTokens( param );
+    for( std::size_t t = 1; t + 1 < toks.size(); ++t )
+    {
+        if( ( toks[ t - 1 ] == "*" || toks[ t - 1 ] == "&" ) && toks[ t + 1 ] == ")" && namesplit::isIdentChar( toks[t][0] ) )
+        {
+            toks.erase( toks.begin() + std::ptrdiff_t( t ) );   // the declarator's own name
+        }
+    }
+    return toks;
+}
 inline std::optional<std::vector<std::vector<std::string>>> editCheckWrittenParams( EditCheckSources& sources, const Symbol& s )
 {
     const EditCheckFileText& source = sources.text( s.fileId );
@@ -244,21 +262,7 @@ inline std::optional<std::vector<std::vector<std::string>>> editCheckWrittenPara
     std::vector<std::vector<std::string>> params;
     for( std::size_t k = 0; k < raw.text.size(); ++k )
     {
-        const std::string_view param = raw.defaulted[k] ? raw.text[k].substr( 0, raw.text[k].find( '=' ) ) : raw.text[k];
-        if( param.find( '(' ) == std::string_view::npos )
-        {
-            params.push_back( editCheckTypeTokens( param ) );
-            continue;
-        }
-        std::vector<std::string> toks = editCheckTokens( param );
-        for( std::size_t t = 1; t + 1 < toks.size(); ++t )
-        {
-            if( ( toks[ t - 1 ] == "*" || toks[ t - 1 ] == "&" ) && toks[ t + 1 ] == ")" && namesplit::isIdentChar( toks[t][0] ) )
-            {
-                toks.erase( toks.begin() + std::ptrdiff_t( t ) );   // the declarator's own name
-            }
-        }
-        params.push_back( std::move( toks ) );
+        params.push_back( editCheckWrittenParamTokens( raw.defaulted[k] ? raw.text[k].substr( 0, raw.text[k].find( '=' ) ) : raw.text[k] ) );
     }
     if( params.size() == 1 && ( params[0].empty() || params[0] == std::vector<std::string>{ "void" } ) )
     {
