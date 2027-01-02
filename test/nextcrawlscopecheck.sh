@@ -243,7 +243,9 @@ def runin(d, argv):
 HUB = hubcorpus()
 rc, clean_xml, _ = runin(HUB, ["--impact=sink"])
 rc2, lossy_xml, _ = runin(HUB, [b"--impact=sink", b"--exclude=bad\xff"])   # a RAW byte: chr(0xff) would encode to valid UTF-8
-if "next_scope_scrubbed" in clean_xml:
+if rc != 0 or rc2 != 0:
+    no("(Q1) the fixture commands failed (rc=%s, rc=%s) — the arm would prove nothing" % (rc, rc2))
+elif "next_scope_scrubbed" in clean_xml:
     no("(Q1) a clean scope carried the scrub disclosure")
 elif "next_scope_scrubbed=\"1\"" not in lossy_xml:
     no("(Q1) an --exclude byte the scrub rewrites was not disclosed in XML: %r" % lossy_xml[:200])
@@ -253,7 +255,9 @@ else:
     seen["lossy"] += 1; ok("(Q1) XML discloses a scope the scrub rewrites, and is well-formed")
 rc3, clean_json, _ = runin(HUB, ["--impact=sink", "--json"])
 rc4, lossy_json, _ = runin(HUB, [b"--impact=sink", b"--exclude=bad\xff", b"--json"])
-if "next_scope_scrubbed" in clean_json:
+if rc3 != 0 or rc4 != 0:
+    no("(Q1) the JSON fixture commands failed (rc=%s, rc=%s) — the arm would prove nothing" % (rc3, rc4))
+elif "next_scope_scrubbed" in clean_json:
     no("(Q1) the JSON twin disclosed a clean scope")
 elif "\"next_scope_scrubbed\":true" not in lossy_json:
     no("(Q1) the JSON twin did not disclose the scrubbed scope: %r" % lossy_json[:200])
@@ -280,17 +284,24 @@ with open(os.path.join(TF, "internal", "lang", "functions.go"), "w") as f:
             "\t}\n\treturn baseFunctions\n}\n")
 TASK = "--for=add a new function; use `abspath` as the model"
 rc, plain, _ = runin(TF, [TASK, b"--token-budget=1000000"])
-if "shape=\"table\"" not in plain:
+if rc != 0:
+    no("(Q2) the fixture command failed (rc=%s) — the arm would prove nothing" % rc)
+elif "shape=\"table\"" not in plain:
     no("(Q2) the fixture task did not reach the table walk — the arm would prove nothing")
 else:
-    rc2, big, _ = runin(TF, [TASK, b"--token-budget=1000000", b"--exclude=" + b"z" * 39000])
-    sizes = [len(m.group(0)) for m in re.finditer(r"<lit [^>]*>.*?</lit>", big, re.S)]
-    if not wf(big):
-        no("(Q2) the scoped table answer is not well-formed")
-    elif sizes and max(sizes) > 40000:
-        no("(Q2) a table element is %d bytes — the scope was appended outside the budget" % max(sizes))
+    # 41,000 bytes of scope: WITHOUT the reserve the element prints at ~40,411 bytes, past the 40,000 cap, so
+    # this arm goes red when the reserve is removed (39,000 was too short — 39,411 still passed the cap check).
+    rc2, big, _ = runin(TF, [TASK, b"--token-budget=1000000", b"--exclude=" + b"z" * 41000])
+    if rc2 != 0:
+        no("(Q2) the scoped fixture command failed (rc=%s) — the arm would prove nothing" % rc2)
     else:
-        seen["forbudget"] += 1; ok("(Q2) a scope that would bust the cap skips the element instead (%d printed)" % len(sizes))
+        sizes = [len(m.group(0)) for m in re.finditer(r"<lit [^>]*>.*?</lit>", big, re.S)]
+        if not wf(big):
+            no("(Q2) the scoped table answer is not well-formed")
+        elif sizes and max(sizes) > 40000:
+            no("(Q2) a table element is %d bytes — the scope was appended outside the budget" % max(sizes))
+        else:
+            seen["forbudget"] += 1; ok("(Q2) a scope that would bust the cap skips the element instead (%d printed)" % len(sizes))
 
 # ── (D) determinism ────────────────────────────────────────────────────────────────────────────────────────
 _, a, _ = run(["--grep=DISCLOSE", "--exclude=test", "--limit=20"])
