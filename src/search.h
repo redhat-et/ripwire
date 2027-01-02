@@ -2658,6 +2658,21 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
 // therefore evaluate terms against uncapped text, which is what makes `--grep=X --and=X` the identity the
 // G3 header claims it is. `suppressedOut` receives the count of raw hits the filter removed — disclosed as suppressed= on
 // the root, a DIFFERENT honesty axis from hits_capped= (a budget ceiling, not a term rejection).
+// The line-start index both boolean filters (and the case-only probe) need: one shared builder so the three
+// copies of the same four-line loop cannot drift.
+inline void grepFillLineStarts( std::string_view text, std::vector<std::size_t>& lineStarts )
+{
+    lineStarts.clear();
+    lineStarts.push_back( 0 );
+    for( std::size_t i = 0; i < text.size(); ++i )
+    {
+        if( text[ i ] == '\n' )
+        {
+            lineStarts.push_back( i + 1 );
+        }
+    }
+}
+
 inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollection collected,
                                              std::span<const GrepTerm> terms, GrepScope scope,
                                              std::uint32_t& suppressedOut, bool caseFold = false )
@@ -2682,15 +2697,7 @@ inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollec
         }
         loadedFileId = f;
         fileText     = docparse::detail::readWholeFile( diskPath( ing, f ) ).value_or( std::string() );   // degrade: an unreadable file satisfies nothing rather than crashing
-        lineStarts.clear();
-        lineStarts.push_back( 0 );
-        for( std::size_t i = 0; i < fileText.size(); ++i )
-        {
-            if( fileText[i] == '\n' )
-            {
-                lineStarts.push_back( i + 1 );
-            }
-        }
+        grepFillLineStarts( fileText, lineStarts );
         if( scope == GrepScope::File )
         {
             fileOk = grepTextSatisfiesTerms( fileText, terms, caseFold );
@@ -2755,15 +2762,7 @@ inline GrepAuxCollection grepApplyBooleanTermsAux( GrepAuxCollection aux, std::s
             fileText     = std::string();
             fileReadable = false;
         }
-        lineStarts.clear();
-        lineStarts.push_back( 0 );
-        for( std::size_t i = 0; i < fileText.size(); ++i )
-        {
-            if( fileText[ i ] == '\n' )
-            {
-                lineStarts.push_back( i + 1 );
-            }
-        }
+        grepFillLineStarts( fileText, lineStarts );
         if( scope == GrepScope::File )
         {
             fileOk = fileReadable && grepTextSatisfiesTerms( fileText, terms, caseFold );
