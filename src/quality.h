@@ -9463,6 +9463,13 @@ namespace tangle_kind
 {
 inline void record( const IngestResult& ing, const Symbol& s, std::uint64_t key, Snapshot& part );   // defined in qdkind_tangle.h (a section below Origin)
 }
+namespace constructs_kind
+{
+inline constexpr std::string_view kMaskName        = "error-masking";   // the module's two names; one pass and one loop make both
+inline constexpr std::string_view kPlaceholderName = "placeholder";
+inline constexpr bool selected( KindMask kinds ) noexcept { return ( kinds & ( kindBit( kMaskName ) | kindBit( kPlaceholderName ) ) ) != 0; }
+inline void record( const IngestResult& ing, std::string_view root, Facts& facts, Snapshot& part );   // defined in qdkind_constructs.h (a section below Origin)
+}
 
 // The snapshot's whole-file passes, each only for the kinds it feeds (see computeSnapshot): clone groups, construct
 // counts, defect sites, body hashes. `facts`: the caller's, shared when the delta side reads the same ingest.
@@ -9477,16 +9484,9 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
         snap.cloneGroups                     = baselineCloneGroupHashes( ing, root, fileInBaseline, { exact, type3 } );
         snap.blockGroups                     = baselineBlockGroupHashes( ing, root, fileInBaseline, block );
     }
-    // §D#4 error-masking + placeholder baseline: per-canonId counts (the SUMs the delta compares), from one pass.
-    if( ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) ) ) != 0 )
+    if( constructs_kind::selected( scope.kinds ) )
     {
-        ConstructCounts counts = facts.constructCounts( ing, root );   // a copy: a shared value is read again by the delta
-        snap.maskBySym         = std::move( counts.mask );
-        snap.maskReportBySym   = std::move( counts.maskReport );
-        snap.failureDefaultBySym = std::move( counts.failureDefault );
-        snap.placeholderBySym  = std::move( counts.placeholder );
-        snap.debugBySym        = std::move( counts.debug );
-        snap.debugKnown        = true;
+        constructs_kind::record( ing, root, facts, snap );   // qdkind_constructs.h: error-masking + placeholder, one pass
     }
     if( kindSelected( scope.kinds, "perf-shape" ) )
     {
@@ -14747,6 +14747,7 @@ inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts&
 #include "qdkind_superlinear.h"   // the super-linear kind: its loop reader, record, judge, its legend
 #include "qdkind_deadcode.h"      // the dead-code kind: record, judge with its moved/renamed marks, its root-attribute legends
 #include "qdkind_tangle.h"        // the tangle kind: record, judge (with the D4 ratchet facet), its legends
+#include "qdkind_constructs.h"    // the constructs module: error-masking + placeholder from one pass and one loop, their legends
 
 namespace rw
 {
@@ -15803,81 +15804,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     notes.api.unread     = apiUnread;
     notes.api.reportOnly = apiReportOnly;
 
-    // ── §D#4-1 error-masking (GitClear +47%) ──────────────────────────────────────────────────────────────
-    // NEW error-masking constructs vs baseline, per symbol: aggregate the current side to a per-canonId COUNT
-    // (SUM over overloads, mirroring computeSnapshot's constructCountsBySym), and flag a symbol whose count
-    // GREW vs the baseline count (was 0 for a symbol/mask absent from the baseline). No bar — any NEW masking
-    // construct is the regression; the count magnitude is the was/now signal. A pre-existing empty catch in an
-    // UNTOUCHED symbol keeps the same count on both sides → not flagged (the quality-delta contract).
-    //
-    // REPORT-ONLY SHAPES (noise control). The widened handler shapes (log-only / rethrow-only) gate only in a
-    // language kHandlerShapeGates lists; elsewhere they are counted in maskReportBySym as well. A row whose
-    // growth is entirely report-only shapes — the GATING part of the count (total minus report-only) did not
-    // grow — is still printed, as sev="minor", so it never fires exit 2. One row per symbol either way, so the
-    // ack identity (kind, key) and the magnitude it ratchets on stay what they were.
-    //
-    // PLACEHOLDER (the eleventh kind) rides the same pass: a stub or TODO the change ADDED, per symbol, the same
-    // grew-vs-baseline count. It never gates: the finding is the added placeholder itself, a statement about
-    // unfinished code, not something that worked getting worse. ORIGIN is the symbol's own, like every kind:
-    // origin="new-symbol" only when the symbol is new; in a symbol that existed the row is sev="minor" instead,
-    // which is what keeps it from gating (the minor tier, as the report-only defect-shape facets use it).
+    if( constructs_kind::selected( scope.kinds ) )
     {
-        // qd-memory-degrade: the construct pass only for its two kinds — without them every count reads 0 and no row is made
-        const ConstructCounts  noCounts;
-        const ConstructCounts& nowCounts = ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) ) ) != 0
-                                         ? facts.constructCounts( ing, root ) : noCounts;
-        const auto countIn = []( const gtl::btree_map<std::uint64_t, std::uint32_t>& m, std::uint64_t key )
-        {
-            const auto it = m.find( key );
-            return ( it == m.end() ) ? 0u : it->second;
-        };
-        // report each canonId once, at its first defining symbol (a mask count is a per-canonId magnitude).
-        ScratchMap<std::uint8_t> maskSeen( ing.symbols.size() );
-        for( NodeId i = 0; i < ing.symbols.size(); ++i )
-        {
-            if( i >= g.canonId.size() || g.canonId[i].empty() )
-            {
-                continue;
-            }
-            const std::uint64_t key     = keyByNode[i];
-            const std::uint32_t nowMask = countIn( nowCounts.mask, key );
-            // the placeholder count holds the debug-leftover prints too (constructCountsBySym); a baseline that took no debug count
-            // (an older sidecar: debugKnown false) is compared without them, so its existing prints never read as added
-            const std::uint32_t nowDbgAll = countIn( nowCounts.debug, key );
-            const std::uint32_t nowDbg    = base.debugKnown ? nowDbgAll : 0u;
-            const std::uint32_t nowStub   = countIn( nowCounts.placeholder, key ) - ( base.debugKnown ? 0u : nowDbgAll );
-            if( ( nowMask == 0 && nowStub == 0 ) || !insertScratchSeen( maskSeen, key ) )
-            {
-                continue; // nothing here now, or already reported at an earlier overload of this id
-            }
-            const std::uint32_t wasMask   = countIn( base.maskBySym, key );
-            const std::uint32_t nowGating = nowMask - std::min( nowMask, countIn( nowCounts.maskReport, key ) );
-            const std::uint32_t wasGating = wasMask - std::min( wasMask, countIn( base.maskReportBySym, key ) );
-            // a report-only handler turned gating (a failure-default catch made empty) grows the gating count, not the total
-            // (CodeRabbit 4577036262, #662): either growth is a row
-            if( nowMask > wasMask || nowGating > wasGating )
-            {
-                // facet="failure-default" when that facet's own count grew: the row's growth includes a site it names
-                const bool failureDefault = countIn( nowCounts.failureDefault, key ) > countIn( base.failureDefaultBySym, key );
-                regs.push_back( { "error-masking", g.canonId[i], wasMask, nowMask, key, nowGating <= wasGating,
-                                  failureDefault ? std::string( kShapeFailureDefault ) : std::string(), !origin.existed( key ) } );
-                origin.stamp( regs, i );
-            }
-            // facet="debug-leftover" (placeholder's one facet): a native debug print the change ADDED, outside the exempt files and
-            // symbols (debugPrintExemptPath / debugPrintExemptName). It is part of the placeholder count, the way failure-default is
-            // part of error-masking's, so a symbol keeps ONE placeholder row and one ack identity; the facet names that the row's
-            // growth includes a print. A row needs the TOTAL to grow (now > was, like every placeholder row): a TODO removed while
-            // a print was added holds the total and makes no row — a stated miss, never a row whose was= is not below its now=.
-            const std::uint32_t wasStub  = countIn( base.placeholderBySym, key );
-            const bool          debugGrew = nowDbg > countIn( base.debugBySym, key );
-            if( nowStub > wasStub )
-            {
-                const bool existed = origin.existed( key );   // origin tells the truth; an existing symbol's row is minor so it never gates
-                regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, existed,
-                                  debugGrew ? std::string( kPlaceholderDebugFacet ) : std::string(), !existed } );
-                origin.stamp( regs, i );
-            }
-        }
+        constructs_kind::judge( ing, g, origin, root, facts, regs );   // error-masking + placeholder, one loop (qdkind_constructs.h)
     }
 
     if( kindSelected( scope.kinds, defectshape_kind::kName ) )
