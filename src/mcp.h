@@ -1786,6 +1786,8 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
             // grep arm, a non-string `in:5` decoded to "" after the shape gate had run, its refusal was dropped, and the arm then
             // answered the default tier as if nothing had been sent. test/greptiercheck.sh (9e).
             const std::string grepInArg  = strArg( "in" );
+            // #1203: case (the CLI --case= twin), read here for the same reason `in` is.
+            const std::string grepCaseArg = strArg( "case" );
             const std::string from    = strArg( "from" );     // path verb: source symbol
             const std::string to      = strArg( "to" );       // path verb: destination symbol
             const std::string trace   = strArg( "trace" );    // L4 from_trace: the raw trace TEXT
@@ -2610,13 +2612,18 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                     // read the value through grepInModeFromArg, so they cannot disagree about the set.
                     rw::GrepIn        grepInMode = rw::GrepIn::Code;
                     const std::string inRefusal  = rw::grepInModeFromArg( grepInArg, grepInMode );
+                    const std::string caseRefusal = rw::grepCaseFromArg( grepCaseArg );   // #1203: closed value set, the CLI --case= spellings
                     if( !inRefusal.empty() )
                     {
                         resp = errResultMsg( -32602, inRefusal );
                     }
+                    else if( !caseRefusal.empty() )
+                    {
+                        resp = errResultMsg( -32602, caseRefusal );
+                    }
                     else
                     {
-                        resp = pagedResult( [ & ]( McpPageArgs pg ) { return textResult( grepHitsJson( path, pattern, pg, grepInMode ) ); } );
+                        resp = pagedResult( [ & ]( McpPageArgs pg ) { return textResult( grepHitsJson( path, pattern, pg, grepInMode, grepCaseArg ) ); } );
                     }
                 }
                 else if( name == "cochange" && !path.empty() && !file.empty() )

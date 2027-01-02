@@ -82,6 +82,8 @@ inline constexpr McpFieldSpec kMcpRequiredFields[] = {
     // R-H span tiers: the MCP spelling of the CLI's --grep-in. Optional, and the hatch has to exist on THIS
     // surface too — an MCP-only agent that sees suppressed_comment= has no CLI to re-ask from.
     { "grep",                    "in",        "which span tier to serve: code (default) or any",                    "in=\"any\"", FieldRule::Optional },
+    // #1203: the CLI --case= twin. Optional, default smart; both surfaces read the SAME predicate.
+    { "grep",                    "case",      "how a pattern's letters compare: smart (default), sensitive or insensitive", "case=\"insensitive\"", FieldRule::Optional },
     { "cochange",                "file",      "a file path (a path SUFFIX is enough)",                              "file=\"src/main.cpp\"" },
     { "memory_recall",           "task",      "the task in plain words",                                           "task=\"how does the cache key work\"" },
     { "mentions",                "symbol",    "a code symbol name to find in doc backticks",                        "symbol=\"parseArgs\"",
@@ -338,6 +340,7 @@ inline constexpr McpValueSpec kMcpValueFields[] = {
     // twin refuses an unknown --grep-in= value and says why (a typo would read as "code" and quietly
     // suppress the very rows the caller asked to see); both MCP dialects now refuse through this row.
     { "in",            "a STRING span tier: code (the default) or any",                               "in=\"any\"" },
+    { "case",          "a STRING case mode: smart (the default), sensitive or insensitive",          "case=\"insensitive\"" },
     // lane/tc-sliceat: slice's own knobs — var picks the variable (omit it for the inventory, or to let an
     // @FILE:LINE seed line pre-pick), flow is a CLOSED direction set so the sentence names it.
     { "var",           "a STRING variable name inside the resolved definition (omit it to list the sliceable locals)", "var=\"out\"" },
@@ -1071,7 +1074,7 @@ inline constexpr McpVerbFields kMcpVerbFields[] = {
     // that pages on one surface and is pinned to page 1 on the other is the parity gap this closed.
     { "find_symbol",              "path paths symbol limit offset" },
     { "find_referencing_symbols", "path paths symbol limit offset" },
-    { "grep",                     "path paths pattern in limit offset" },
+    { "grep",                     "path paths pattern in case limit offset" },
     // M13 (capture-audit 2026-09-04): every verb whose CLI twin sits in cli.h's honorsPaging set now
     // declares limit+offset here, and every verb whose CLI twin honors --token-budget declares
     // budget_tokens. Before this, only grep/impact/uses/whereis paged over MCP while their CLI twins all
@@ -1251,6 +1254,8 @@ inline constexpr std::string_view kBatchSubQueryFields[] = {
     // on the live MCP verb — an MCP-only agent that reads suppressed_comment= has no CLI to re-ask from —
     // applies verbatim here, and this was the surface that had NO fallback at all.
     "in",
+    // #1203: `case` rides the batch grep sub-query for the same reason `in` does.
+    "case",
     // RT2 MCP parity (2026-11-19): the batch `for` item routes like the live verb, so its opt-out rides here too.
     "no_verb_route",
 };

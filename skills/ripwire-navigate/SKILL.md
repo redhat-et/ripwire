@@ -25,7 +25,7 @@ question; if it is not the one you meant, re-ask with that name alone in backtic
 |---|---|
 | what X calls | `ripwire <dir> --callees=SYM --legend=compact` |
 | X's full body + its callees' signatures | `ripwire <dir> --expand=SYM` |
-| an exact literal: error text, config key, emitted string | `ripwire <dir> --grep=STR --legend=compact` (literal + enclosing symbol) |
+| an exact literal: error text, config key, emitted string | `ripwire <dir> --grep=STR --legend=compact` (literal + enclosing symbol; smart case by default, `--case=sensitive\|insensitive` to force) |
 | a regex, or a code shape | `ripwire <dir> --regex=PAT --legend=compact` · `ripwire <dir> --pattern='foo($X, ...)'` |
 | how A reaches B | `ripwire <dir> --path=SRC,DST --legend=compact` |
 | how three or more symbols relate | `ripwire <dir> --connect=A,B,C` |

@@ -121,6 +121,8 @@ printf 'module example.com/acme/outsider\n\ngo 1.22\n' >"$TMP/outside/go.mod"
 # is keyed into the snapshot's options); nocache = --no-cache. stdout/stderr/rc into $TMP/TAG.{out,err,rc}.
 run(){
     local tag="$1" mode="$2"; shift 2
+    # #1203: a folded --grep cannot use the byte-exact grep sieve this gate exercises, so read byte-exact.
+    case " $* " in *" --grep="*) set -- "$@" --case=sensitive ;; esac
     case "$mode" in
         warm)    ( cd "$FIX" && "$BIN" "$FIX" --cache="$TMP/c.bin" "$@" </dev/null >"$TMP/$tag.out" 2>"$TMP/$tag.err" ) ;;
         novfs)   ( cd "$FIX" && RIPWIRE_NO_VERBFS=1 "$BIN" "$FIX" --cache="$TMP/n.bin" "$@" </dev/null >"$TMP/$tag.out" 2>"$TMP/$tag.err" ) ;;
@@ -373,11 +375,11 @@ else
             # itself in the fwd pass (why=ok) and the arm failed a correct build
             kf="$TMP/kb-$kdir-fix"; rm -rf "$kf"; cp -R "$FIX" "$kf"
             sleep 3   # the copies' fresh ctimes leave the 2 s racy window before the recording runs (CR #1030: none was settled)
-            for kp in 1 2; do ( cd "$kf" && "$kr" "$kf" --cache="$kc" --grep=connection </dev/null >/dev/null 2>&1 ); done
-            ( cd "$kf" && RIPWIRE_STATS=1 "$kr" "$kf" --cache="$kc" --grep=connection </dev/null >"$TMP/kbp.out" 2>"$TMP/kbp.err" )
+            for kp in 1 2; do ( cd "$kf" && "$kr" "$kf" --cache="$kc" --grep=connection --case=sensitive </dev/null >/dev/null 2>&1 ); done
+            ( cd "$kf" && RIPWIRE_STATS=1 "$kr" "$kf" --cache="$kc" --grep=connection --case=sensitive </dev/null >"$TMP/kbp.out" 2>"$TMP/kbp.err" )
             if [ "$( field kbp grep why )" != ok ]; then no "KB ($kdir) VACUOUS: the recording build never served its own record (why='$( field kbp grep why )')"; continue; fi
-            ( cd "$kf" && RIPWIRE_STATS=1 "$ks" "$kf" --cache="$kc" --grep=connection </dev/null >"$TMP/kbs.out" 2>"$TMP/kbs.err" ); echo $? >"$TMP/kbs.rc"
-            ( cd "$kf" && "$ks" "$kf" --no-cache --grep=connection </dev/null >"$TMP/kbf.out" 2>/dev/null ); echo $? >"$TMP/kbf.rc"
+            ( cd "$kf" && RIPWIRE_STATS=1 "$ks" "$kf" --cache="$kc" --grep=connection --case=sensitive </dev/null >"$TMP/kbs.out" 2>"$TMP/kbs.err" ); echo $? >"$TMP/kbs.rc"
+            ( cd "$kf" && "$ks" "$kf" --no-cache --grep=connection --case=sensitive </dev/null >"$TMP/kbf.out" 2>/dev/null ); echo $? >"$TMP/kbf.rc"
             kw="$( field kbs grep why )"
             if [ "$kw" = absent ] || [ "$kw" = shape ]; then ok "KB ($kdir) the other build does not serve the record (why=$kw: its own layout's path)"; else no "KB ($kdir) the other build's record was not refused as another build's: why='${kw:-absent}'"; fi
             if same kbs kbf; then ok "KB ($kdir) ...and its answer == its own --no-cache"; else no "KB ($kdir) the answer differs from the serving build's --no-cache"; fi
@@ -392,14 +394,16 @@ fi
 # read every file. The path now carries the layout key: after each configuration's first recording run, every later run of
 # either is served (why=ok), there are two grep records, and each answer equals the default --no-cache answer.
 # The other layout is RIPWIRE_BIN_OTHER when given (another build), else this binary under RIPWIRE_VERBFS_BLOOM=10x7.
-keA(){ ( cd "$FIX" && RIPWIRE_STATS=1 "$BIN" "$FIX" --cache="$TMP/ke-a.bin" "$@" </dev/null >"$TMP/kea.out" 2>"$TMP/kea.err" ); }
+# #1203: the same byte-exact read as the `run` helper above.
+kecase(){ case " $* " in *" --grep="*) set -- "$@" --case=sensitive ;; esac; printf '%s\n' "$@"; }
+keA(){ local a; a="$( kecase "$@" )"; ( cd "$FIX" && RIPWIRE_STATS=1 "$BIN" "$FIX" --cache="$TMP/ke-a.bin" $a </dev/null >"$TMP/kea.out" 2>"$TMP/kea.err" ); }
 if [ -n "$OTHER" ] && [ -x "$OTHER" ]; then
-    keB(){ ( cd "$FIX" && RIPWIRE_STATS=1 "$OTHER" "$FIX" --cache="$TMP/ke-b.bin" "$@" </dev/null >"$TMP/keb.out" 2>"$TMP/keb.err" ); }; kelab="RIPWIRE_BIN_OTHER"
+    keB(){ local a; a="$( kecase "$@" )"; ( cd "$FIX" && RIPWIRE_STATS=1 "$OTHER" "$FIX" --cache="$TMP/ke-b.bin" $a </dev/null >"$TMP/keb.out" 2>"$TMP/keb.err" ); }; kelab="RIPWIRE_BIN_OTHER"
 else
-    keB(){ ( cd "$FIX" && RIPWIRE_STATS=1 RIPWIRE_VERBFS_BLOOM=10x7 "$BIN" "$FIX" --cache="$TMP/ke-b.bin" "$@" </dev/null >"$TMP/keb.out" 2>"$TMP/keb.err" ); }; kelab="RIPWIRE_VERBFS_BLOOM=10x7"
+    keB(){ local a; a="$( kecase "$@" )"; ( cd "$FIX" && RIPWIRE_STATS=1 RIPWIRE_VERBFS_BLOOM=10x7 "$BIN" "$FIX" --cache="$TMP/ke-b.bin" $a </dev/null >"$TMP/keb.out" 2>"$TMP/keb.err" ); }; kelab="RIPWIRE_VERBFS_BLOOM=10x7"
 fi
 keA --grep=connection; keB --grep=connection          # each configuration records once (the fixture is long out of the racy window)
-( cd "$FIX" && "$BIN" "$FIX" --no-cache --grep=unique_token_37 </dev/null >"$TMP/keref.out" 2>/dev/null )
+( cd "$FIX" && "$BIN" "$FIX" --no-cache --grep=unique_token_37 --case=sensitive </dev/null >"$TMP/keref.out" 2>/dev/null )
 kewhys=""; keok=1
 for ke in 1 2 3; do
     keA --grep=unique_token_37; kewhys="$kewhys A:$( field kea grep why )"; [ "$( field kea grep why )" = ok ] || keok=0; cmp -s "$TMP/kea.out" "$TMP/keref.out" || keok=0

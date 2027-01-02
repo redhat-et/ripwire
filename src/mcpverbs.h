@@ -1242,7 +1242,7 @@ inline std::string grepUnindexedKeys( const GrepAuxCollection& aux )
 // `floorAlreadyEmitted` (N2): the CLI grepTierAttrs twin — tier_budget floors the root unless hits_capped already did.
 // BX2 step 2: the CLI grepHeldAttrs twin (this verb is literal-only): the files whose every hit the tier held back.
 template<class PathFor>
-inline std::string grepHeldKeys( const GrepTierReport& tier, const std::string& pattern, PathFor&& pathFor )
+inline std::string grepHeldKeys( const GrepTierReport& tier, const std::string& pattern, PathFor&& pathFor, std::string_view caseFlag = {} )
 {
     if( tier.heldFiles == 0 )
     {
@@ -1253,7 +1253,7 @@ inline std::string grepHeldKeys( const GrepTierReport& tier, const std::string& 
     {
         keys += ( k == 0 ? "\"" : ",\"" ) + mcpdetail::jsonEscape( std::string( pathFor( tier.heldFileIds[k] ) ) ) + "\"";
     }
-    return keys + "],\"held_next\":\"" + mcpdetail::jsonEscape( nextFlag( "--grep=", pattern ) + " --grep-in=any" ) + "\"";
+    return keys + "],\"held_next\":\"" + mcpdetail::jsonEscape( nextFlag( "--grep=", pattern ) + " --grep-in=any" + std::string( caseFlag ) ) + "\"";   // #1203: and the case mode
 }
 
 inline std::string grepTierKeys( const GrepTierReport& tier, bool floorAlreadyEmitted )
@@ -1333,10 +1333,11 @@ inline std::string grepOccJson( std::uint32_t occ )
 // The root's next for this literal-only verb: the CLI grepRootNext twin. A regex-shaped pattern → the regex run first
 // (when the regex verb accepts it), else the caller's three-way rule.
 template <class FallbackFn>
-inline std::string grepMetaNextOr( std::string_view pattern, FallbackFn&& fallback )
+inline std::string grepMetaNextOr( std::string_view pattern, FallbackFn&& fallback, std::string_view caseFlag = {} )
 {
     const std::string metaRegex = grepPatternMeta( pattern ).empty() ? std::string() : grepMetaRegex( pattern );
-    return metaRegex.empty() ? fallback() : nextFlag( "--regex=", metaRegex );
+    // #1203: the regex run inherits this answer's case mode (the CLI grepRootNext twin does the same).
+    return metaRegex.empty() ? fallback() : nextFlag( "--regex=", metaRegex ) + std::string( caseFlag );
 }
 
 inline std::string grepAuxJson( const std::vector<GrepAuxHit>& hits, const PageWindow& window, bool singleRoot,
@@ -1374,14 +1375,29 @@ inline std::string grepAuxJson( const std::vector<GrepAuxHit>& hits, const PageW
 // Absent reads as the default, as an OPTIONAL field must; only a PRESENT unknown spelling refuses.
 // `listing` on whereis — the CLI --whereis-listing= twin, the same closed set (defs|refs|all; absent = the page listing more definitions, else the shorter of defs and all), refused on
 // any other value through the shared sentence so a typo never reads as the default listing.
-inline std::string whereisListingFromArg( std::string_view typed, bool isPresent, crossref::WhereisListing& out )
+// ONE closed-value reader for the optional string arguments that spell a set (listing, case): an accepted
+// spelling returns empty, anything else refuses through the shared sentence.
+inline std::string closedArgRefusal( std::string_view field, std::string_view typed, std::initializer_list<std::string_view> allowed )
 {
-    out = crossref::whereisListingOf( typed );
-    if( !isPresent || typed == "defs" || typed == "refs" || typed == "all" )
+    bool accepted = false;
+    for( const std::string_view v : allowed )
+    {
+        accepted = accepted || typed == v;
+    }
+    if( VALIDATE( accepted, "a closed-set MCP argument takes one of its listed spellings" ) )
     {
         return {};
     }
-    return mcprefuse::badValueRefusal( "listing", typed );
+    return mcprefuse::badValueRefusal( field, typed );
+}
+inline std::string whereisListingFromArg( std::string_view typed, bool isPresent, crossref::WhereisListing& out )
+{
+    out = crossref::whereisListingOf( typed );
+    if( !isPresent )
+    {
+        return {};
+    }
+    return closedArgRefusal( "listing", typed, { "defs", "refs", "all" } );
 }
 
 inline std::string grepInModeFromArg( std::string_view typed, GrepIn& out )
@@ -1399,17 +1415,57 @@ inline std::string grepInModeFromArg( std::string_view typed, GrepIn& out )
     return mcprefuse::badValueRefusal( "in", typed );
 }
 
-inline std::string grepHitsJson( const std::string& root, const std::string& pattern, McpPageArgs page = {}, GrepIn grepInMode = GrepIn::Code )
+// #1203: the MCP `case` argument's closed set — the CLI --case= spellings verbatim; absent is accepted.
+inline std::string grepCaseFromArg( std::string_view typed )
+{
+    return closedArgRefusal( "case", typed, { "", "smart", "sensitive", "insensitive" } );
+}
+
+// #1203: `grepCase` (the CLI --case= twin) reads through the SAME predicate, rw::grepCaseInsensitive.
+// #1203: the CLI's case_hits=/case_hits_floor=/case_only=/case_only_unread= twins as one JSON fragment.
+// Lifted out of grepHitsJson so that function's own branch count does not carry the four disclosures.
+struct GrepCaseJsonFacts
+{
+    std::size_t   zeroHits      = 0;   // the folded re-run's hits= (a zero-hit answer only)
+    std::size_t   zeroUnindexed = 0;   // ... and its unindexed_hits=, reported separately as on the CLI root
+    bool          zeroFloor     = false;  // that probe was cut, so its count is a floor
+    std::uint32_t onlyRows      = 0;   // rows that match ONLY through the fold
+    std::uint32_t onlyUnread    = 0;   // rows whose file could not be read back (UNKNOWN, never counted)
+};
+inline std::string grepHitsCaseJson( const GrepCaseJsonFacts& f )
+{
+    // in the order the CLI prints them; a zero value is absent, as on the CLI root
+    const std::pair<const char*, std::string> rows[] = {
+        { "case_hits", f.zeroHits > 0 ? std::to_string( f.zeroHits ) : std::string() },
+        { "case_hits_unindexed", f.zeroUnindexed > 0 ? std::to_string( f.zeroUnindexed ) : std::string() },
+        { "case_hits_floor", f.zeroFloor ? "true" : std::string() },
+        { "case_only", f.onlyRows > 0 ? std::to_string( f.onlyRows ) : std::string() },
+        { "case_only_unread", f.onlyUnread > 0 ? std::to_string( f.onlyUnread ) : std::string() },
+    };
+    std::string out;
+    for( const auto& [ name, value ] : rows )
+    {
+        if( !value.empty() ) { out += ",\"" + std::string( name ) + "\":" + value; }
+    }
+    return out;
+}
+
+inline std::string grepHitsJson( const std::string& root, const std::string& pattern, McpPageArgs page = {}, GrepIn grepInMode = GrepIn::Code,
+                                 std::string_view grepCase = {} )
 {
     const McpIndex&            ix        = getIndex( root );
     const IngestResult&        ing       = ix.ing;
     GrepTierReport             tierReport;
+    const bool                 caseFold  = rw::grepCaseInsensitive( grepCase, pattern );   // #1203: smart at the default, as the CLI
+    // #1203: the --case= a continuation replays — the CLI grepCaseNextFlag's twin (empty at the default).
+    const std::string          caseFlag  = ( grepCase.empty() || grepCase == "smart" ) ? std::string() : " " + nextFlag( "--case=", grepCase );
     // R-H span tiers: the SAME filter, in the SAME position (after collection), as the CLI verb applies —
     // search.h owns the policy precisely so these two surfaces cannot answer differently. `grepInMode` is
     // the MCP `in` argument (the CLI --grep-in twin): the escape hatch has to exist here too, because an
     // MCP-only agent that reads suppressed_comment= has no CLI to re-ask from. Counters ride the payload
     // below under the CLI's own key names.
-    const GrepCollection       collected = grepFoldLines( grepApplySpanTiers( ing, grepCollect( ing, pattern, /*regex=*/false, /*noPrefilter=*/false ),
+    const GrepCollection       collected = grepFoldLines( grepApplySpanTiers( ing, grepCollect( ing, pattern, /*regex=*/false, /*noPrefilter=*/false,
+                                                                                                kGrepScanStackBytes, caseFold ),
                                                                               grepInMode, tierReport, /*useMemo=*/true, pattern ) );   // honest-lex: one row per line
     const int                  grepRowCap   = tierReport.servedString > 0 ? kGrepLiftRowCap : 100;   // the CLI's default window (idea #5; ranked lifts only)
     const PageWindow           grepPage  = pageWindow( collected.raw.size(), effectiveRowCap( page.limit, grepRowCap ), page.offset );
@@ -1428,7 +1484,37 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     // §R-J: the CLI's unindexed_files_scanned=/unindexed block twin (search.h grepCollectAux) — literal-only,
     // matching this verb. No --max-file-size equivalent on the MCP surface, so this uses the same
     // kDefaultMaxFileBytes ceiling the CLI falls back to when --max-file-size was never passed.
-    const GrepAuxCollection aux = grepCollectAux( ing.crawlSkips, pattern, /*regex=*/false, kDefaultMaxFileBytes, kGrepScanStackBytes, ing.skippedOversize );
+    const GrepAuxCollection aux = grepCollectAux( ing.crawlSkips, pattern, /*regex=*/false, kDefaultMaxFileBytes, kGrepScanStackBytes, ing.skippedOversize,
+                                                  caseFold );   // #1203: the unindexed list reads under the same case mode
+    // #1203: the CLI's case_hits= twin — the hits= the folded re-run answers (a zero-hit answer only).
+    std::size_t                caseZeroHits = 0;
+    std::size_t                caseZeroUnindexed = 0;   // #1203: the off-index half of that folded reading (CLI case_hits_unindexed=)
+    bool                       caseZeroFloor = false;   // #1203: the probe was cut, so its count is a floor (CLI twin)
+    if( collected.raw.empty() && aux.hits.empty() && !pattern.empty() && !caseFold )
+    {
+        GrepTierReport             probeTier;   // grepApplySpanTiers RESETS the report it is given: its own, not the answer's
+        const GrepCollection folded = grepFoldLines( grepApplySpanTiers( ing, grepCollect( ing, pattern, /*regex=*/false, /*noPrefilter=*/true,
+                                                                                              kGrepScanStackBytes, /*caseFold=*/true ),
+                                                                                        grepInMode, probeTier, /*useMemo=*/true, pattern ) );
+        caseZeroHits  = folded.raw.size();
+        caseZeroFloor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded || folded.regexLinesSkipped > 0;
+        // #1203: the folded re-run also scans the unindexed files; its rows are unindexed_hits=, never hits=,
+        // so the CLI twin reports them in their own attribute and the probe must not read zero there either.
+        const GrepAuxCollection foldedAux = grepCollectAux( ing.crawlSkips, pattern, /*regex=*/false, kDefaultMaxFileBytes,
+                                                           kGrepScanStackBytes, ing.skippedOversize, /*caseFold=*/true );
+        caseZeroUnindexed = foldedAux.hits.size();
+        if( foldedAux.filesUnreadable > 0 || foldedAux.filesSkippedBinary > 0 || foldedAux.filesSkippedOversize > 0 )
+        {
+            caseZeroFloor = true;
+        }
+    }
+    // #1203: the CLI's case_only= twin — on a folded scan, how many rows match ONLY through the fold.
+    std::uint32_t              caseOnlyRows   = 0;
+    std::uint32_t              caseOnlyUnread = 0;
+    if( caseFold && !pattern.empty() && !collected.raw.empty() )
+    {
+        caseOnlyRows = rw::grepCountCaseOnlyRows( ing, collected, pattern, &caseOnlyUnread );
+    }
 
     // §B6 M12: the two disclosures the CLI legend carries and this payload did not. `files` is the
     // DENOMINATOR (how many distinct files the hits come from — hits sorted by file, so one pass counts
@@ -1495,7 +1581,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     {
         return singleRootJ ? sarif::rootRelativeUri( ing.files[ fileId ], rootPrefixJ ) : std::string_view( ing.files[ fileId ] );
     };
-    tierKeys += grepHeldKeys( tierReport, pattern, pathForJ );   // BX2 step 2: the CLI held_files= / held= / held_next= twin
+    tierKeys += grepHeldKeys( tierReport, pattern, pathForJ, caseFlag );   // BX2 step 2: the CLI held_files= / held= / held_next= twin
 
     std::string out = "{\"pattern\":\"" + mcpdetail::jsonEscape( pattern )
                     // G1: mirrors the CLI <grep root="…"> — same condition (singleRootJ), same fact, right
@@ -1504,6 +1590,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                     + textFieldOrEmpty( "pattern_meta", mcpdetail::jsonEscape( grepPatternMeta( pattern ) ), /*json=*/true )   // honest-lex
                     + textFieldOrEmpty( "hint", !grepPatternMeta( pattern ).empty() && collected.raw.empty() && aux.hits.empty() ? kGrepMetaZeroHint : std::string_view(),
                                         /*json=*/true )   // #1064: the CLI hint= twin
+                    + grepHitsCaseJson( GrepCaseJsonFacts{ caseZeroHits, caseZeroUnindexed, caseZeroFloor, caseOnlyRows, caseOnlyUnread } )   // #1203: the CLI case_hits=/case_only= twins
                     + ",\"files\":" + std::to_string( filesMatched )
                     + ( isPaging ? std::string{} : ( ",\"total\":" + std::to_string( collected.raw.size() ) ) )
                     + pageDisclosure( pagebuf, sizeof( pagebuf ), rowCount, collected.raw.size(), grepPage.end,
@@ -1514,12 +1601,12 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                     + grepGrade
                     // P3 (L7): the CLI grep root's next= — the same three-way rule (verbs_grep.h), mcpclidiffcheck LENS2
                     + nextFieldJson( grepMetaNextOr( pattern, [ & ] { return ( grepPage.end < collected.raw.size() || collected.isBudgetReached )
-                                         ? nextFlag( "--grep=", pattern ) + " --offset=" + std::to_string( grepPage.end ) + " --legend=compact"
+                                         ? nextFlag( "--grep=", pattern ) + " --offset=" + std::to_string( grepPage.end ) + " --legend=compact" + caseFlag
                                      : !carrierNextJ.empty()
                                          ? carrierNextJ
                                      : !collected.raw.empty() && grepPage.begin < collected.raw.size()
                                          ? nextFlag( "--at=", std::string( pathForJ( collected.raw[ grepPage.begin ].fileId ) ) + ":" + std::to_string( collected.raw[ grepPage.begin ].line ) )
-                                         : nextFlag( "--for=", pattern ); } ) )
+                                         : nextFlag( "--for=", pattern ); }, caseFlag ) )
                     + tierKeys
                     // G4 (2026-08-15 harvest, report-ugrep §F6): the CLI's corpus_excluded=/corpus_oversize=
                     // twins — present only when non-zero, same condition as the CLI emitter.
@@ -6520,6 +6607,7 @@ inline BatchSub runBatchSub( const std::string& root, const std::string& obj, in
     const std::string handle  = strArg( "handle" );
     const std::string kind    = strArg( "kind" );
     const std::string grepInTyped = strArg( "in" );   // P3-4: the grep sub-query's span-tier hatch
+    const std::string grepCaseTyped = strArg( "case" );   // #1203: the grep sub-query's case mode (the CLI --case= twin)
     const std::string var     = strArg( "var" );      // P17: the slice sub-query's variable half
     const std::string flow    = strArg( "flow" );     // P17: back|fwd|both — validated inside sliceText
     const std::string from    = strArg( "from" );
@@ -6659,7 +6747,11 @@ inline BatchSub runBatchSub( const std::string& root, const std::string& obj, in
         {
             return bad( inRefusal );
         }
-        r.payload = grepHitsJson( root, pattern, pageParse.page, batchGrepIn );   // N8: the batch arm pages grep too
+        if( const std::string caseRefusal = grepCaseFromArg( grepCaseTyped ); !caseRefusal.empty() )   // #1203: same set as the live arm
+        {
+            return bad( caseRefusal );
+        }
+        r.payload = grepHitsJson( root, pattern, pageParse.page, batchGrepIn, grepCaseTyped );   // N8: the batch arm pages grep too
     }
     else if( r.verb == "find_symbol" || r.verb == "callees" )
     {

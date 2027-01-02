@@ -134,7 +134,8 @@ inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteK
         case rw::forroute::RouteKind::WhereUsed:    c.usesSym   = spelling; break;
         case rw::forroute::RouteKind::Transitive:   c.impactSym = spelling; break;
         case rw::forroute::RouteKind::WhereDefined: c.defsSpec  = spelling; break;   // S2: the definitions page
-        case rw::forroute::RouteKind::FindLiteral:  c.grep      = spelling; break;   // S2: the literal scan
+        // #1203: --for's OWN internal literal scan stays byte-exact (a folded scan skips the grep sieve).
+        case rw::forroute::RouteKind::FindLiteral:  c.grep      = spelling; c.grepCase = "sensitive"; break;   // S2: the literal scan
         case rw::forroute::RouteKind::None:         return {};
     }
     MainDispatch vd = routeDispatch( d, c );
@@ -208,6 +209,7 @@ inline std::optional<rw::partialwarn::RouteEvidence> routeEvidence( const MainDi
     rw::Config gc = d.cfg;
     gc.forTask    = {};
     gc.grep       = last;
+    gc.grepCase   = "sensitive";   // #1203: the evidence reads are byte-exact like the routed scan itself
     MainDispatch gd         = routeDispatch( d, gc );
     gd.grepEncEveryRow      = true;   // GREP-SLIM: rt2Evidence reads <enc callers_floor=> rows the slim tail leaves out
     const RouteRender  grep = renderRouteCaptured( [ & ] { return runGrep( gd ).value_or( 1 ); } );
@@ -254,7 +256,9 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
     std::string       x = "<route from=\"for\" kind=\"";
     x += rw::forroute::kindName( kind );
     x += "\" verb=\"";
-    x += rw::escapeXml( rw::nextFlag( rw::forroute::verbFlag( kind ), spelling ), esc );
+    const std::string routeVerb = rw::nextFlag( rw::forroute::verbFlag( kind ), spelling )
+                                + ( kind == rw::forroute::RouteKind::FindLiteral ? " --case=sensitive" : "" );   // #1203: the routed scan is byte-exact
+    x += rw::escapeXml( routeVerb, esc );
     x += "\" task=\"";
     x += rw::escapeXml( rw::taskinput::echoSpelling( cfg.forTask ), esc );
     x += "\" complete=\"not-proven\"";
