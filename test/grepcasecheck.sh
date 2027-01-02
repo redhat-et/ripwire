@@ -156,8 +156,12 @@ if [ -z "$( only_of "$o" )" ]; then ok "(N) a byte-exact answer carries no case_
 # rather than hand the engine a bomb. The sensitive control keeps its old verdict.
 o="$( runerr --regex='^(a|A)+z$' --case=insensitive )"
 if printf '%s' "$o" | grep -q 'PROVE are disjoint'; then ok "(O) the folded screen refuses an alternation it can no longer prove disjoint"; else no "(O) a folded ^(a|A)+z\$ was not screened folded: $( printf '%s' "$o" | head -c 160 )"; fi
-o="$( runerr --regex='^(a|A)+z$' --case=sensitive )"
-if ! printf '%s' "$o" | grep -q 'PROVE are disjoint'; then ok "(O) the sensitive control keeps its verdict (a|A is still two characters)"; else no "(O) the sensitive screen changed verdict"; fi
+# the control must SUCCEED: a refusal carrying any other sentence would otherwise pass this arm
+so="$( run --regex='^(a|A)+z$' --case=sensitive )"; src=$?
+se="$( runerr --regex='^(a|A)+z$' --case=sensitive )"
+if [ "$src" = "0" ] && [ -n "$( root_of "$so" )" ] && ! printf '%s' "$se" | grep -q 'PROVE are disjoint'; then
+    ok "(O) the sensitive control answers a real grep root and is not screened folded"
+else no "(O) the sensitive control did not answer a grep root (rc=$src) or changed verdict: $( printf '%s' "$se" | head -c 120 )"; fi
 
 # ── (P) the terms apply to the UNINDEXED rows too: an off-index text file holding FOO BAR must not
 # survive a --not=BAR, and the positive control shows the row is really there to be filtered.
@@ -169,6 +173,24 @@ o="$( auxrun --grep=foo --case=insensitive )"
 if [ "$( unindexed_of "$o" )" = "1" ]; then ok "(P) the positive control finds the off-index row (unindexed_hits=$( unindexed_of "$o" ))"; else no "(P) the positive control found nothing: the arm below would prove nothing"; fi
 o="$( auxrun --grep=foo --not=BAR --case=insensitive )"
 if [ "$( unindexed_of "$o" )" = "0" ]; then ok "(P) --not= filters the unindexed row too"; else no "(P) an off-index row survived --not=BAR: unindexed_hits=$( unindexed_of "$o" )"; fi
+
+# ── (Q) the unindexed term filter reads the WHOLE line, not the 512-byte display cap, and counts its
+# suppression in raw hits (terms_suppressed='s own unit)
+Q="$WORK/auxlong"; mkdir -p "$Q/src"
+printf 'def ok():\n    return 1\n' > "$Q/src/ok.py"
+python3 -c "
+open('$Q/data.xyz','w').write('foo ' + '.' * 600 + ' BAR\n')
+open('$Q/twice.xyz','w').write('foo foo baz\n')
+"
+qrun(){ ( cd "$Q" && HOME="$H" TMPDIR="$WORK/" "$BIN" "$Q" --no-cache "$@" < /dev/null 2>/dev/null ); }
+o="$( qrun --grep=foo --case=insensitive )"
+if [ "$( unindexed_of "$o" )" = "2" ]; then ok "(Q) the positive control finds both long and repeated rows (unindexed_hits=2)"; else no "(Q) the positive control found $( unindexed_of "$o" ) rows — the arms below would prove nothing"; fi
+o="$( qrun --grep=foo --and=BAR --case=insensitive )"
+if [ "$( unindexed_of "$o" )" = "1" ]; then ok "(Q) --and= sees a term past the 512-byte display cap"; else no "(Q) --and=BAR past byte 512 dropped the row: unindexed_hits=$( unindexed_of "$o" )"; fi
+o="$( qrun --grep=foo --not=BAR --case=insensitive )"
+if [ "$( unindexed_of "$o" )" = "1" ]; then ok "(Q) --not= sees a forbidden term past byte 512"; else no "(Q) --not=BAR past byte 512 kept the row: unindexed_hits=$( unindexed_of "$o" )"; fi
+sup="$( printf '%s' "$o" | grep -oE 'terms_suppressed="[0-9]+"' | head -1 | grep -o '[0-9]*')"
+if [ -n "$sup" ] && [ "$sup" -ge 1 ]; then ok "(Q) terms_suppressed counts RAW HITS: $sup for a 1-occurrence row"; else no "(Q) terms_suppressed absent or zero: ${sup:-absent}"; fi
 
 [ "$fail" -eq 0 ] && echo 'grepcasecheck: PASS' || echo 'grepcasecheck: FAILURES ABOVE'
 exit "$fail"
