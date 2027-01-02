@@ -1062,9 +1062,12 @@ GrepScanPhases collectGrepScanPhases( const rw::Config& cfg, const rw::IngestRes
         if( !phases.terms.empty() )
         {
             std::uint32_t auxSuppressed = 0;
+            std::uint32_t auxUnread     = 0;
             phases.aux = grepApplyBooleanTermsAux( std::move( phases.aux ), std::span<const GrepTerm>( phases.terms ), phases.scope, auxSuppressed,
-                                                   grepTermsCaseInsensitive( cfg.grepCase, cfg.grep, cfg.grepRegex ) );
+                                                   grepTermsCaseInsensitive( cfg.grepCase, cfg.grep, cfg.grepRegex ), &auxUnread );
             phases.termsSuppressed += auxSuppressed;
+            // a row whose file could not be read back is UNKNOWN, so it is disclosed rather than counted as a rejection
+            phases.aux.filesUnreadable += auxUnread;
         }
     }
     phases.valid = true;

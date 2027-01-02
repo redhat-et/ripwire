@@ -2592,6 +2592,7 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
     bool                     fileReadable = false;
     std::string              fileText;
     std::vector<std::size_t> lineStarts;
+    std::size_t              cursor = 0;       // the next byte-exact occurrence; only ever moves forward
     for( const GrepRawHit& r : collected.raw )
     {
         if( r.fileId != loadedFileId )
@@ -2616,6 +2617,7 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
                     lineStarts.push_back( i + 1 );
                 }
             }
+            cursor = 0;
         }
         if( !fileReadable )
         {
@@ -2630,11 +2632,18 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
             if( unreadOut != nullptr ) { ++*unreadOut; }   // the file changed under us: UNKNOWN, not case-only
             continue;
         }
+        // The scan searches the whole file, so a pattern may span lines (`foo\nbar`): ask whether a byte-exact
+        // occurrence STARTS on that row's line. `cursor` is monotone: it only ever moves forward, so the whole
+        // loop is one pass over the file. A fresh text.find( pat, lineStart ) per row is O(rows x file) —
+        // measured 6.45 s on a 400k-row file, on the default smart-case path.
         const std::size_t lineStart = lineStarts[ r.line - 1 ];
         const std::size_t lineEnd   = ( r.line < lineStarts.size() ) ? lineStarts[ r.line ] : fileText.size();
         const std::string_view text( fileText );
-        const std::size_t exactAt = text.find( pat, lineStart );
-        if( exactAt == std::string_view::npos || exactAt >= lineEnd )
+        while( cursor != std::string_view::npos && cursor < lineStart )
+        {
+            cursor = text.find( pat, cursor + 1 );
+        }
+        if( cursor == std::string_view::npos || cursor >= lineEnd )
         {
             ++count;
         }
@@ -2709,39 +2718,70 @@ inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollec
 
 // #1203: the aux twin of grepApplyBooleanTerms. The unindexed scan never ran the boolean terms at all — on main
 // the omission only showed for a pattern whose byte-exact spelling the file happened to hold; the folded default
-// makes it visible (`--grep=foo --not=BAR` on an off-index file holding `FOO BAR` returned the row). LINE scope
-// tests the aux hit's own matched text, FILE scope the whole file, exactly as the indexed filter does.
+// makes it visible (`--grep=foo --not=BAR` on an off-index file holding `FOO BAR` returned the row).
+// Both scopes read the file back, exactly as the indexed filter does, because `h.text` is the 512-byte DISPLAY
+// cap and a term past it would be missed (or a forbidden one go unseen). `unreadOut` counts the rows whose file
+// could not be read: those rows are UNKNOWN, never a term rejection.
 inline GrepAuxCollection grepApplyBooleanTermsAux( GrepAuxCollection aux, std::span<const GrepTerm> terms, GrepScope scope,
-                                                   std::uint32_t& suppressedOut, bool caseFold = false )
+                                                   std::uint32_t& suppressedOut, bool caseFold = false,
+                                                   std::uint32_t* unreadOut = nullptr )
 {
     suppressedOut = 0;
     if( terms.empty() || aux.hits.empty() )
     {
         return aux;
     }
-    std::vector<GrepAuxHit> kept;
+    std::vector<GrepAuxHit>  kept;
     kept.reserve( aux.hits.size() );
-    std::string loadedPath;
-    bool        fileOk = true;
-    for( const GrepAuxHit& h : aux.hits )
+    std::string              loadedPath;
+    bool                     fileReadable = false;
+    std::string              fileText;
+    std::vector<std::size_t> lineStarts;
+    bool                     fileOk = true;
+    const auto loadFile = [ & ]( const std::string& path )
     {
-        bool keep = true;
-        if( scope == GrepScope::File )
+        if( path == loadedPath )
         {
-            if( h.path != loadedPath )
-            {
-                loadedPath = h.path;
-                const std::optional<std::string> text = docparse::detail::readWholeFile( loadedPath );
-                fileOk = text.has_value() && grepTextSatisfiesTerms( *text, terms, caseFold );   // unreadable ⇒ satisfies nothing
-            }
-            keep = fileOk;
+            return;
+        }
+        loadedPath = path;
+        if( const std::optional<std::string> text = docparse::detail::readWholeFile( loadedPath ); text.has_value() )
+        {
+            fileText     = *text;
+            fileReadable = true;
         }
         else
         {
-            keep = grepTextSatisfiesTerms( h.text, terms, caseFold );
+            fileText     = std::string();
+            fileReadable = false;
         }
+        lineStarts.clear();
+        lineStarts.push_back( 0 );
+        for( std::size_t i = 0; i < fileText.size(); ++i )
+        {
+            if( fileText[ i ] == '\n' )
+            {
+                lineStarts.push_back( i + 1 );
+            }
+        }
+        if( scope == GrepScope::File )
+        {
+            fileOk = fileReadable && grepTextSatisfiesTerms( fileText, terms, caseFold );
+        }
+    };
+    for( const GrepAuxHit& h : aux.hits )
+    {
+        loadFile( h.path );
+        if( !fileReadable || h.line == 0 || h.line > lineStarts.size() )
+        {
+            if( unreadOut != nullptr ) { ++*unreadOut; }   // UNKNOWN: neither kept nor counted as a rejection
+            continue;
+        }
+        const bool keep = ( scope == GrepScope::File )
+                        ? fileOk
+                        : grepTextSatisfiesTerms( grepWholeLine( fileText, lineStarts, h.line ), terms, caseFold );
         if( keep ) { kept.push_back( h ); }
-        else       { ++suppressedOut; }
+        else       { suppressedOut += h.occ; }   // the counter's unit is raw HITS, and one aux row stands for occ of them
     }
     aux.hits = std::move( kept );
     return aux;
