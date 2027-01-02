@@ -49,6 +49,14 @@ def attr(t, n):
     m = re.search(r'\s' + n + r'="([^"]*)"', t or ""); return m.group(1) if m else None
 def unesc(s): return (s or "").replace("&quot;", '"').replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
 def wf(doc): return subprocess.run(["xmllint", "--noout", "-"], input=doc.encode(), capture_output=True).returncode == 0
+def has_exclude_arg( nx ):
+    """True only when --exclude=test is an EXACT argument: a substring test accepts --exclude=tests,
+    which excludes a different path (review finding)."""
+    try:
+        return "--exclude=test" in shlex.split( nx or "" )
+    except ValueError:
+        return False
+
 def next_of(argv, tag):
     rc, doc, err = run(argv)
     if rc != 0 or not doc: return rc, doc, None
@@ -58,7 +66,7 @@ def next_of(argv, tag):
 rc, doc, nx = next_of(["--grep=DISCLOSE", "--exclude=test", "--limit=20"], "grep")
 if nx:
     seen["grep"] += 1
-    if "--exclude=test" not in nx: no("(G) --grep next= dropped --exclude: %r" % nx)
+    if not has_exclude_arg( nx ): no("(G) --grep next= dropped --exclude: %r" % nx)
     else: ok("(G) --grep next= carries --exclude=test: %r" % nx)
     r1 = root(doc, "grep"); f1, h1 = attr(r1, "files"), attr(r1, "hits")
     rc2, doc2, _ = run(shlex.split(nx))   # a raw paste of the bytes printed
@@ -81,7 +89,7 @@ rc, doc, _ = run(["--grep=DISCLOSE", "--exclude=test"])
 m = re.search(r'held_next="([^"]*)"', doc or "")
 if m:
     held = unesc(m.group(1))
-    if "--exclude=test" not in held: no("(H) held_next= dropped --exclude: %r" % held)
+    if not has_exclude_arg( held ): no("(H) held_next= dropped --exclude: %r" % held)
     else: seen["held"] += 1; ok("(H) held_next= carries --exclude=test: %r" % held)
 else:
     no("(H) premise: no held_next= on this tree (the arm saw nothing)")
@@ -98,8 +106,13 @@ for argv, tag, key, label in (
     rc, doc, nx = next_of(argv, tag)
     if not nx:
         no("(T) premise: %s was not a cut page (no next=) — the arm saw nothing" % label); continue
-    if "--exclude=test" not in nx: no("(T) %s next= dropped --exclude: %r" % (label, nx))
-    else: seen[key] += 1; ok("(T) %s next= carries --exclude=test: %r" % (label, nx))
+    # EVERY continuation in the answer, not only the root's: a scoped root with an unscoped child next=
+    # used to pass this arm (review finding).
+    attrs = re.findall(r'\b([a-z_]*next)="([^"]*)"', doc or "")
+    missing = [(n, unesc(v)) for n, v in attrs if not has_exclude_arg( unesc(v) )]
+    if missing:
+        no("(T) %s dropped --exclude from %s" % (label, ", ".join("%s=%s" % (n, v[:80]) for n, v in missing[:3])))
+    else: seen[key] += 1; ok("(T) %s: all %d *next= attributes carry --exclude=test" % (label, len(attrs)))
 
 # ── (S) the two SECONDARY continuation attributes: --doc-drift's next= and --lint's findings_next= ───────────
 # Neither is the paging next=; both name a re-run of the same question (--detail lifts the per-doc anchor cap,
@@ -111,7 +124,7 @@ dd = root(doc, "doc-drift")
 ddnx = unesc(attr(dd, "next"))
 if not ddnx:
     no("(S) premise: --doc-drift --exclude=test emitted no next= — the arm saw nothing")
-elif "--exclude=test" not in ddnx:
+elif not has_exclude_arg( ddnx ):
     no("(S) --doc-drift next= dropped --exclude: %r" % ddnx)
 else:
     seen["docdrift"] += 1
@@ -129,7 +142,7 @@ rc, doc, _ = run(["--lint", "--exclude=test", "--limit=3"])
 fn = unesc(attr(root(doc, "lint"), "findings_next"))
 if not fn:
     no("(S) premise: --lint --exclude=test --limit=3 emitted no findings_next= — the arm saw nothing")
-elif "--exclude=test" not in fn:
+elif not has_exclude_arg( fn ):
     no("(S) --lint findings_next= dropped --exclude: %r" % fn)
 else:
     seen["lintfn"] += 1
@@ -169,7 +182,7 @@ for argv, key in (
     attrs = re.findall(r'\b([a-z_]*next)="([^"]*)"', doc or "")
     if not attrs:
         no("(C) premise: %s printed no *next= attribute — the arm saw nothing" % argv[0]); continue
-    missing = [(n, unesc(v)) for n, v in attrs if "--exclude=test" not in unesc(v)]
+    missing = [(n, unesc(v)) for n, v in attrs if not has_exclude_arg( unesc(v) )]
     if missing:
         no("(C) %s dropped --exclude from %s" % (argv[0], ", ".join("%s=%s" % (n, v[:80]) for n, v in missing[:3])))
     else:
@@ -197,7 +210,7 @@ if rc != 0 or not wf(doc or ""):
 elif len(budgetNexts) < 3:
     no("(B) premise: a budgeted --for answer emitted only %d next= value(s) — the arm saw nothing" % len(budgetNexts))
 else:
-    missing = [n for n in budgetNexts if "--exclude=test" not in n]
+    missing = [n for n in budgetNexts if not has_exclude_arg( n )]
     if missing: no("(B) a budgeted --for continuation dropped --exclude: %r" % missing[:2])
     else: seen["budget"] += 1; ok("(B) all %d budgeted --for continuations carry --exclude=test" % len(budgetNexts))
 
