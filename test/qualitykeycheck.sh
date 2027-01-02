@@ -5,7 +5,7 @@
 # quality.h's computeSnapshot and computeDelta both key on `fnv1a64( baselineCanonId(...) )`, and
 # resolve.h::canonicalId DEGRADES TO THE BARE NAME when a symbol has no scope. The key for a scope-less
 # symbol is therefore `fnv1a64(name)` — completely PATH-INDEPENDENT — so every scope-less `helper()` in
-# the tree collapses into ONE identity, and perSymbolKind aggregates that fold with max().
+# the tree collapses into ONE identity, and metric_kind::judge aggregates that fold with max().
 #
 # This is not a cosmetic id problem. The fold SILENTLY HIDES REAL REGRESSIONS, which is what arm (A)
 # pins: two files each define a scope-less `helper`. b.cpp's is complex (ccx 23) and never changes.

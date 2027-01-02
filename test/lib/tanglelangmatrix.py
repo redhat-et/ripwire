@@ -38,7 +38,7 @@
 
   tanglelangmatrix.py drift REPO_ROOT
       src/tanglelang.h is the one list of the Minor languages and of the languages whose steering locals are read. Every prose
-      copy must name the same set: the --quality-delta help (src/verbs_quality.h), the steer= legend row (src/compactlegend.h)
+      copy must name the same set: the tangle legend (src/qdkind_tangle.h), the steer= legend row (src/compactlegend.h)
       and the unreleased changelog fragment, while it exists.
 """
 import html

@@ -3050,10 +3050,10 @@ void acceptFinding( gtl::btree_map<std::string, rw::quality::AckRecord>& acks, c
     // tolerant token parsing, splitAckLocator, the takeAckNamedToken family) at all — that half of
     // the contract is what qackconcurrencycheck.sh's grammar arm (2) and byte-identity arm (7) pin
     // instead, over the actual file. What THIS catches: rescoreNumericMajor's kMaterialityBars
-    // lookup (by kind name) silently drifting from the kMaterialityBars row perSymbolKind is handed
-    // by index (computeDelta; the static_assert beside the table pins the order) — two ways
+    // lookup (by kind name) silently drifting from the kMaterialityBars row metric_kind::judge takes
+    // by index (qdkind_metric.h; the static_assert beside the table pins the order) — two ways
     // to reach the same constants that a future edit could break in only one place. A drift there means the live
-    // formula (numericRegressionIsMajor, via perSymbolKind) and the re-score formula
+    // formula (numericRegressionIsMajor, via metric_kind::judge) and the re-score formula
     // (rescoreNumericMajor) have silently diverged — see quality.h's MaterialityBar table, the one
     // place both are meant to agree. ENSURES, not ASSUME: this is this function's OWN postcondition
     // on the row it just built, not a fact something else already guarantees.

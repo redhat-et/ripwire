@@ -22,7 +22,7 @@
 //   * No kind holds two roles in one row (static_assert below).
 //   * `status` says what the walk reads: On = every input; Partial = some input is not read yet (the 12-15 coverage audit names
 //     which); Off = no structured control flow, or not code.
-//   * `gate` says whether a gating tangle row gates there (quality.h tangleGateOf). It may say Gates only for an On row
+//   * `gate` says whether a gating tangle row gates there (qdkind_tangle.h tangle_kind::tangleGateOf). It may say Gates only for an On row
 //     (static_assert below): a language gates once its row is whole AND a real repository shows no real tangle lost. A Minor
 //     row states its own reason (`minorWhy`, the tail of the row's why=). THIS TABLE IS THE ONE LIST of the Minor languages:
 //     the help text, the docs and the gate's fixtures are checked against it (test/tanglelangcheck.sh arm (d)).
