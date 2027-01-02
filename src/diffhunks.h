@@ -11,8 +11,8 @@
 //
 // Extracted from quality.h (2026-09-27) when --situ grew the symbol-granular change set: situ.h could not
 // include quality.h (a late, heavy header), and a second hunk parser beside the churn lens's is exactly the
-// clone the house rules exist to prevent. quality.h now includes THIS header; its churnEditWindowCommitCount
-// consumes these types unchanged.
+// clone the house rules exist to prevent. quality.h now includes THIS header; its churn kind's churnEditWindowCommitCount
+// (qdkind_churn.h, a section of quality.h's translation unit) consumes these types unchanged.
 //
 // THE CONTRACT, both shapes: degrade-only. No git, no HEAD, spawn failure, an unparseable header → an empty
 // result, which every caller reads as "no evidence" and falls back to its conservative superset — never as
