@@ -36,11 +36,18 @@
 // id) — the sha's tree never changes — so it is cached under the per-user cache dir keyed by exactly that triple: a
 // warm run whose target files are unchanged since the last run starts NO git child (RIPWIRE_STATS=1 git_spawns=,
 // test/notestalecheck.sh). --no-cache reads and writes no record.
+//
+// PARTIAL CLONE. The old blob of a changed file is the one a `--filter=blob:none` clone lacks, and the batch must not be asked
+// for it: before git 2.45 git parses every object of the promisor pack and dies (gitmine.h PARTIAL CLONE), so no verdict was
+// recorded and every run paid the scan again; from 2.45 git answers "missing", which reads as "the path did not exist at the
+// sha", a wrong stale=. There each open note first asks for the blob's NAME (askOldBlobName: trees only, no scan, no fetch).
+// The name settles a file target. A symbol target in a changed file needs the bytes, so it stays Unchecked.
 
 #include "notes.h"
 #include "crossref.h"          // streamBlobs — the one `git cat-file --batch` of the run; isBlobSha — the object-name gate
 #include "cachedir.h"          // cacheDirLadder — the per-user cache dir
 #include "quality.h"           // cacheRootKeyHex / atomicWriteFile
+#include "gitmine.h"           // gitIsPartialClone / gitCommandLines
 #include "mcpindex.h"           // gitHeadMoveToken / statOf — the spawn-free ref-state token for "sha unknown" rows
 #include "infra/gitblob.h"     // blobOid — git's blob id of the CURRENT bytes, computed without a git child
 #include "infra/sortutil.h"    // lowerBound — the house ordered search (searchcallcheck)
@@ -79,7 +86,7 @@ struct StaleProbe
     bool                                                     open = false; // asked of git this run (the record had no row)
 };
 
-inline constexpr std::string_view kStaleCacheHeader = "# ripwire notestale v3: <sha>\\t<target>\\t<path>\\t<current blob id>\\t<0 fresh|1 stale|2 sha unknown here>";
+inline constexpr std::string_view kStaleCacheHeader = "# ripwire notestale v4: <sha>\\t<target>\\t<path>\\t<current blob id>\\t<0 fresh|1 stale|2 sha unknown here>";
 inline constexpr std::size_t      kStaleCacheMaxRows = 4096;   // a blow-up guard: past it only this run's rows are kept
 
 inline std::string staleCachePath( const std::string& root )
@@ -97,7 +104,9 @@ inline StaleCacheRows readStaleCache( const std::string& path )
     std::string    line;
     if( !std::getline( in, line ) || line != kStaleCacheHeader )
     {
-        return rows;   // another version's record (v2 where rows carry no tree witness): unknown, every note is checked afresh
+        // another version's record: unknown, every note is checked afresh (v2 where rows carry no tree witness; a v3 row can say
+        // stale of a blob a partial clone only lacked)
+        return rows;
     }
     while( in && std::getline( in, line ) )
     {
@@ -237,15 +246,24 @@ inline void collectStaleSpans( std::vector<StaleProbe*>& want, const std::vector
 // A cheap, spawn-free token of the repository's ref state (mcpindex.h gitHeadMoveToken: HEAD, its branch ref, the reflog,
 // packed-refs) plus FETCH_HEAD, which every fetch rewrites. It keys ONLY the "sha unknown here" rows: a commit that is
 // absent today can arrive with the next fetch or pull, and that verdict must not outlive it. (A fetch in a linked
-// worktree, whose FETCH_HEAD this does not read, is seen at that worktree's next HEAD move.)
+// worktree, whose FETCH_HEAD and packs this does not read, is seen at that worktree's next HEAD move.) The pack directory is
+// folded in for a partial clone: reading an old version (`git show <sha>:<path>`) downloads its blob as a new pack and moves no ref.
 inline std::string refStateToken( const std::string& root )
 {
-    std::uint64_t h = gitHeadMoveToken( root );
-    const auto    st = mcpdetail::statOf( root + "/.git/FETCH_HEAD" );
-    h ^= static_cast<std::uint64_t>( st.mtimeNs );
-    h = hashutil::fnv1aMultiply( h );
-    h ^= static_cast<std::uint64_t>( st.sizeBytes );
-    h = hashutil::fnv1aMultiply( h );
+    std::string top = root;   // the analysis root may be a directory below the checkout's
+    for( int up = 0; up < 64 && mcpdetail::statOf( top + "/.git" ).mtimeNs == -1; ++up )
+    {
+        top += "/..";
+    }
+    std::uint64_t h = gitHeadMoveToken( top );
+    for( const char* const file : { "/.git/FETCH_HEAD", "/.git/objects/pack" } )
+    {
+        const auto st = mcpdetail::statOf( top + file );
+        h ^= static_cast<std::uint64_t>( st.mtimeNs );
+        h = hashutil::fnv1aMultiply( h );
+        h ^= static_cast<std::uint64_t>( st.sizeBytes );
+        h = hashutil::fnv1aMultiply( h );
+    }
     return std::format( "@{:016x}", h );
 }
 
@@ -506,6 +524,69 @@ private:
         newRows.emplace_back( have ? p.key : refKey( p ), p.verdict );
     }
 
+    // What `git rev-list` says of one path at the note's sha on a partial clone.
+    enum class OldBlobName : std::uint8_t
+    {
+        Unasked,      // git did not run to its end: no verdict, nothing to record
+        CommitAbsent, // the commit, or its root tree, is not in this clone
+        Here,         // nothing on the way to the path is absent: the blob batch can answer without a scan
+        Absent,       // the blob is named by its tree and not in this clone (`oid`)
+        Unreadable,   // something other than that one blob is absent (a tree, or files under a path that was a directory)
+    };
+
+    // `--missing=print` names an absent object as `?<oid>`, fetches nothing and does not scan the promisor pack. The tree is the
+    // tip, not the commit: a path limit prunes a commit that did not touch the path, and then nothing is listed.
+    OldBlobName askOldBlobName( const StaleProbe& p, std::string& oid )
+    {
+        const GitCommandLines listed = gitCommandLines( gitCmd( " --literal-pathspecs -C " ) + shSingleQuote( root ) + " rev-list --objects --no-walk --missing=print "
+                                                      + notes[ p.note ].sha + "^{tree} -- " + shSingleQuote( "./" + p.path ) + " 2>/dev/null" );
+        if( !listed.isStarted || listed.abandoned )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "notestale: git did not finish naming the old version of a file; the note is served without a stale= reading (absent = not checked)" );
+            return OldBlobName::Unasked;
+        }
+        if( listed.status != 0 )
+        {
+            return OldBlobName::CommitAbsent;
+        }
+        const auto isAbsentRow = []( const std::string& row ) { return row.starts_with( '?' ); };
+        const auto absent      = std::find_if( listed.lines.begin(), listed.lines.end(), isAbsentRow );
+        if( absent == listed.lines.end() )
+        {
+            return OldBlobName::Here;
+        }
+        // The absent object is the path's own blob only when every tree above it was listed: the root, then one per '/'.
+        const std::string    prefix = quality::gitOneLine( root, "rev-parse --show-prefix 2>/dev/null" );
+        const std::ptrdiff_t trees  = 1 + std::count( prefix.begin(), prefix.end(), '/' ) + std::count( p.path.begin(), p.path.end(), '/' );
+        if( std::ssize( listed.lines ) != trees + 1 || std::count_if( listed.lines.begin(), listed.lines.end(), isAbsentRow ) != 1 )
+        {
+            return OldBlobName::Unreadable;
+        }
+        oid = absent->substr( 1 );
+        return VALIDATE( crossref::isBlobSha( oid ), "an absent object is listed as ?<object id>" ) ? OldBlobName::Absent : OldBlobName::Unreadable;
+    }
+
+    // Partial clone only (the header's PARTIAL CLONE): true = this note is settled, or cannot be, without the old bytes.
+    bool settleWithoutBlob( StaleProbe& p )
+    {
+        std::string       oid;
+        const OldBlobName name = askOldBlobName( p, oid );
+        if( name == OldBlobName::Here )
+        {
+            return false;
+        }
+        const bool isNamed = name == OldBlobName::Absent && ( oid == p.curOid || !p.isSymbol );
+        if( isNamed )
+        {
+            p.verdict = oid == p.curOid ? StaleVerdict::Fresh : StaleVerdict::Stale;
+        }
+        if( name != OldBlobName::Unasked )
+        {
+            newRows.emplace_back( isNamed ? p.key : refKey( p ), p.verdict );   // not checkable here: re-asked once the refs or the packs move (refStateToken)
+        }
+        return true;
+    }
+
     // `<sha>:./<path>`: git resolves a `./` path from the -C directory (the analysis root), where a bare `<sha>:<path>`
     // resolves from the repository top and misses every note under a subdirectory root. A missing reply echoes this spelling.
     std::string gitObjectName( const StaleProbe& p ) const { return notes[ p.note ].sha + ":./" + p.path; }
@@ -516,6 +597,10 @@ private:
         for( StaleProbe& p : probes )
         {
             p.open = !p.curOid.empty() && p.verdict == StaleVerdict::Unchecked && ( !p.isSymbol || !p.spans.empty() ) && findStaleRow( cached, p.key ) == nullptr;
+            if( p.open && gitIsPartialClone( root ) && settleWithoutBlob( p ) )
+            {
+                p.open = false;
+            }
             if( p.open )
             {
                 ask.push_back( gitObjectName( p ) );

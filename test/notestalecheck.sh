@@ -30,6 +30,11 @@
 #   (Q) an unchanged tree walks no symbol (symbol_scans=0); an edit elsewhere walks once, the run after it does not
 #   (R) no tree witness (RIPWIRE_NO_WARMSNAP=1, a fresh record): the bare note is served unchecked with symbol_scans=0,
 #       never walked on every call (the MCP verbs take the same keyless path: notestale.h loadMarkedNoteIndex)
+#   (T) a blobless clone (`--filter=blob:none`), whose old blobs are absent: a changed file's note reads stale, a symbol whose
+#       definition did not change is NOT stale (red on git 2.45 and later, where the absent blob read as an absent path), a
+#       path absent at the sha reads stale, an unchanged file and a symbol git cannot settle stay unmarked; git starts no
+#       fetch (before 2.45 a refused fetch is the promisor pack scan), and the warm run asks git nothing (red on older git,
+#       which died mid-batch on every run); the same from a subdirectory root, and a path that was a directory is unchecked
 #   (S) a v2 record (no tree witness) is not trusted: a planted v2 row that would say stale="1" on the ambiguous tree
 #       is ignored, and the note is checked afresh
 #
@@ -301,6 +306,63 @@ else
     if [ "$nS" -lt 1 ]; then no "(S) v2 record: judged $nS stamped notes (want 1)"
     elif note_text "$S1" 'bare f witness note' | grep -q 'stale='; then no "(S) a v2 record's row was trusted: $( note_text "$S1" 'bare f witness note' )"
     else ok "(S) a planted v2 record is not trusted: the ambiguous name reads unchecked"; fi
+fi
+
+# (T) a blobless clone: the old blob of a changed file is absent, and git must not be asked to read it
+TS="$( newrepo partsrc )"; mkdir -p "$TS/d/e" "$TS/was.cpp"
+printf 'int keep( int a ) { return a; }\nint edit( int a ) { return a; }\n' > "$TS/d/e/a.cpp"
+printf 'int same( int a ) { return a; }\n' > "$TS/d/same.cpp"; printf 'int w0( int a ) { return a; }\n' > "$TS/was.cpp/w.cpp"
+ST="$( commit "$TS" init )"
+printf 'int keep( int a ) { return a; }\nint edit( int a ) { return a + 1; }\n' > "$TS/d/e/a.cpp"
+printf 'int late( int a ) { return a; }\n' > "$TS/d/late.cpp"; rm -r "$TS/was.cpp"; printf 'int w( int a ) { return a; }\n' > "$TS/was.cpp"
+# noteset PREFIX: the eight notes, with targets spelled from a root PREFIX deep in the tree
+noteset(){ printf '# ripwire field notes v1\n'
+    while IFS='|' read -r target text sha; do case "$target" in "$1"*) printf '%s\t2026-12-08\t%s\t%s\tmain\n' "${target#"$1"}" "$text" "$sha" ;; esac; done <<EOF
+d/e/a.cpp|T changed file|$ST
+d/e/a.cpp::::keep|T kept symbol|$ST
+d/e/a.cpp::::edit|T edited symbol|$ST
+keep|T kept bare symbol|$ST
+edit|T edited bare symbol|$ST
+d/same.cpp|T unchanged file|$ST
+d/late.cpp|T later file|$ST
+was.cpp|T was a directory|$ST
+d/e/a.cpp|T unknown commit|$UNKNOWN
+EOF
+}
+noteset "" > "$TS/.ripwire_notes"; noteset "d/" > "$TS/d/.ripwire_notes"; commit "$TS" edit >/dev/null
+TB="$WORK/part.git"; git clone -q --bare "$TS" "$TB"; git -C "$TB" config uploadpack.allowFilter true; git -C "$TB" config uploadpack.allowAnySHA1InWant true
+TP="$WORK/part"; git clone -q --filter=blob:none "file://$TB" "$TP" 2>/dev/null
+absentT="$( git -C "$TP" rev-list --objects --all --missing=print 2>/dev/null | grep -c '^?' )"
+if [ "$absentT" -lt 2 ]; then no "(T) the blobless clone lacks $absentT blobs (want 2 or more): the fixture is not live"
+else
+    # tcheck LABEL DIR ROOT WANTED-NOTES MODE...: who reads stale, and that no fetch was started
+    tcheck(){ label="$1"; dir="$2"; root="$3"; want="$4"; shift 4
+        rm -f "$WORK/trace"; doc="$( GIT_TRACE="$WORK/trace" rt "$dir" "$root" --notes "$@" )"; n="$( judged "$doc" )"; bad=""
+        for t in 'T changed file' 'T later file'; do note_text "$doc" "$t" | grep -qF "stale=\"1\" changed_since=\"${ST:0:7}\"" || bad="$bad; '$t' is not stale"; done
+        for t in 'T kept symbol' 'T kept bare symbol' 'T edited symbol' 'T edited bare symbol' 'T unchanged file' 'T was a directory' 'T unknown commit'; do
+            note_text "$doc" "$t" | grep -q 'stale=' && bad="$bad; '$t' is marked stale"; done
+        grep -qE 'git.* fetch ' "$WORK/trace" && bad="$bad; git started a fetch"
+        [ -s "$WORK/trace" ] || bad="$bad; no git ran"
+        if [ "$n" != "$want" ]; then no "(T) $label: judged $n stamped notes (want $want)"; elif [ -n "$bad" ]; then no "(T) $label$bad"
+        else ok "(T) $label: $n notes, only the changed and the later file are stale, no fetch started"; fi; }
+    tcheck "blobless clone, --no-cache" "$TP" . 9 --no-cache
+    names(){ grep -c 'rev-list --objects --no-walk --missing=print' "$WORK/trace"; }
+    tcheck "blobless clone, cold record" "$TP" . 9; cold="$( names )"
+    tcheck "blobless clone, warm record" "$TP" . 9; warm="$( names )"
+    if [ "$cold" -gt 0 ] && [ "$warm" -eq 0 ]; then ok "(T) blobless clone: the cold run asks $cold trees for a name, the warm run none"
+    else no "(T) blobless clone: trees asked for a name: cold $cold (want 1 or more), warm $warm (want 0)"; fi
+    tstats="$( nstats "$TP" )"
+    case "$tstats" in *" asked=0"*) ok "(T) blobless clone, warm: $tstats" ;; *) no "(T) blobless clone: the warm run asks git again: ${tstats:-no stats line}" ;; esac
+    tcheck "blobless clone, subdirectory root" "$TP" d 6 --no-cache
+    # reading the old file downloads its blob and moves no ref: the recorded "not checkable" must not outlive that
+    rt "$TP" d --notes >/dev/null   # the subdirectory root's own record, written before the download
+    git -C "$TP" show "$ST:d/e/a.cpp" >/dev/null 2>&1
+    for root in . d; do
+        doc="$( rt "$TP" "$root" --notes )"
+        if ! note_text "$doc" 'T edited symbol' | grep -qF "stale=\"1\""; then no "(T) root $root, the old blob has arrived: the edited symbol is still unmarked"
+        elif note_text "$doc" 'T kept symbol' | grep -q 'stale='; then no "(T) root $root, the old blob has arrived: the kept symbol is marked stale"
+        else ok "(T) root $root, the old blob has arrived: the edited symbol reads stale, the kept one does not"; fi
+    done
 fi
 
 if [ -s "$CRASH" ]; then no "a run exited non-zero: $( tr '\n' ';' < "$CRASH" )"; else ok "every run exited 0"; fi
