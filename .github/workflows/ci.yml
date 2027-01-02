@@ -671,6 +671,18 @@ jobs:
         if: matrix.flavor == 'plain'
         run: SVCHECK_EXPECT=on bash test/svhostilecheck.sh build/ripwire
 
+      - name: Optional SystemVerilog grammar — super binds the extends chain (plain flavour only)
+        if: matrix.flavor == 'plain'
+        run: SVCHECK_EXPECT=on bash test/svsupercheck.sh build/ripwire
+
+      - name: Optional SystemVerilog grammar — decisions in complexity (plain flavour only)
+        if: matrix.flavor == 'plain'
+        run: SVCHECK_EXPECT=on bash test/svdecisioncheck.sh build/ripwire
+
+      - name: Optional SystemVerilog grammar — the function LOC bar skips containers (plain flavour only)
+        if: matrix.flavor == 'plain'
+        run: SVCHECK_EXPECT=on bash test/svlocbarcheck.sh build/ripwire
+
   asan:
     needs: plan
     if: needs.plan.outputs.full == 'true'   # not part of the light set — see the header comment

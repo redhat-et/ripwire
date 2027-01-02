@@ -420,8 +420,8 @@ static_assert( kLangTagsUniqueAndRoundTrip, "every Lang has a unique short tag a
 //              handed it to the caller's OWN class — the one class `super()` by definition skips. Resolves
 //              through the enclosing class's BASES only (resolve.h Narrower::rule1BaseWalk); a miss is the
 //              `@external` veto, never a spray. APPENDED so no persisted value renumbers (RawRef rides the
-//              cache with recv as a u8). Python only: isMemberAccessNode classifies C++/Python receivers and
-//              C++ has no `super`.
+//              cache with recv as a u8). Python, and SystemVerilog's `super.m()` / `this.super.m()` (ingest_binds.h
+//              svSuperMethodCall, optional grammar): isMemberAccessNode classifies C++/Python receivers and C++ has no `super`.
 //   LitString / LitArray / LitRegex / LitNumber / LitBoolean — TS/JS member call whose receiver type the
 //              syntax already proves (a literal, or a chain of built-in methods that stay certain). APPENDED
 //              so the cache u8 does not renumber. isMemberAccessNode stays false for TS/JS; receiverOf

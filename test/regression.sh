@@ -1335,8 +1335,11 @@ for _g in \
     substrfiltercheck \
     subtokencheck \
     svcheck \
+    svdecisioncheck \
     svectorcheck \
     svhostilecheck \
+    svlocbarcheck \
+    svsupercheck \
     swiftcheck \
     swiftextownercheck \
     swiftmemberscheck \
