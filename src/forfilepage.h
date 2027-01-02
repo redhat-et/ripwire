@@ -28,6 +28,7 @@
 #include "resolve.h"     // trimWs — the one blank-trimmer
 #include "redact.h"      // redactInPlace — the top-level text is file text, redacted like any served body
 #include "infra/tablelookup.h"   // isOneOf — the one "is this word in the table" predicate
+#include "infra/strkern.h"       // lowerFoldedEquals — the house A-Z fold (a stem word that is also a symbol's name, any spelling)
 #include "serialize.h"   // escapeXml, appendCdataSafe, cleanSig, truncateUtf8WithEllipsis
 
 #include <algorithm>
@@ -247,6 +248,48 @@ inline FileAnchor anchorOfStem( const IngestResult& ing, std::string_view w )
 // a bare basename by RawMention::whole, a path by the longest suffix any file matches, a directory when a slash token names
 // no file but is the directory of indexed code files, and a stem by resolveStemFile's rule (a symbol of that exact name keeps
 // the token a name). A token that resolves to nothing is not an anchor.
+// #1204: a single-word stem (`cachelint` for src/cachelint.h) resolves under that same rule — the legend promises "a file
+// stem", and extractStemTokens only ever emitted a token with an interior '-' or '_'. The rule's two conditions do the
+// filtering: exactly one code file carries the stem, and no indexed symbol is named that (a plain word like `graph` stays a
+// symbol's name, and a word no file is named is not an anchor at all).
+// The one addition review round 2 required: a single-word stem anchors a SOURCE-tier file only. Every common English
+// word that collides with a unique stem on this tree (`writes`, `lists`, `bad`, `get`, `check`) is a test-tier fixture,
+// and anchoring one turns a name-exact high-confidence answer into a low-confidence one about a fixture.
+inline std::string_view tierLabelOf( std::string_view rel ) noexcept
+{
+    if( isTestPath( rel ) )             { return "test"; }
+    if( isDemoOrGeneratedPath( rel ) )  { return "generated"; }
+    // quality.h kBuiltinVendoredPrefixes' four names, at any depth (the crawler drops three of them; external/ is reached)
+    for( const std::string_view seg : { std::string_view( "third_party/" ), std::string_view( "vendor/" ), std::string_view( "node_modules/" ),
+                                        std::string_view( "external/" ) } )
+    {
+        if( rel.starts_with( seg ) || hasDirSegment( rel, seg ) ) { return "vendored"; }
+    }
+    if( isRootVendoredPath( rel ) )   { return "vendored"; }   // the ranking's root-vendored tier (filter.h kRootVendoredDirs)
+    return {};
+}
+
+// #1204 review round 4: the guard covers BOTH stem shapes anchorOfStem resolves — the one-file stem
+// (resolveStemFile) and the many-file one (its total>1 branch, which lists every code file with that stem).
+// Without the second arm a plain English word that repeats as a file stem (`scheduler`, `pipeline`, ...) got a
+// <named-files> block of test fixtures and turned a name-exact answer into a low-confidence file page.
+// Whether a PLAIN word (not a hyphen/snake stem token) is allowed to anchor. Two conditions, both from review:
+//  1. it must resolve to exactly ONE code file (resolveStemFile) — the many-file branch anchorOfStem takes for a
+//     hyphen/snake stem is a different, deliberate shape, and a plain word that repeats as a file stem is a word
+//     (`geometry` is `geometry.cpp` + `geometry.h` in a fixture corpus), not a reference to a file;
+//  2. that file must be SOURCE tier — pathTierOf counts bench/, benches/, fixture/, fixtures/ and testdata/ as
+//     TestOrBench beside isTestPath's test/ dirs, and anchoring a fixture turns a name-exact answer into a
+//     low-confidence file page.
+inline bool plainWordAnchors( const IngestResult& ing, std::string_view w )
+{
+    std::uint32_t f = 0, total = 0;
+    if( !mention_detail::resolveStemFile( ing, w, f, &total ) )
+    {
+        return false;
+    }
+    const std::string_view rel = rootRelPath( ing, f );
+    return tierLabelOf( rel ).empty() && pathTierOf( rel ) != PathTier::TestOrBench;   // pathTierOf also counts bench/fixture/testdata
+}
 inline std::vector<FileAnchor> resolveFileAnchors( const IngestResult& ing, std::string_view task )
 {
     std::vector<FileAnchor> out;
@@ -257,7 +300,29 @@ inline std::vector<FileAnchor> resolveFileAnchors( const IngestResult& ing, std:
             filepage::addAnchor( out, std::move( a ) );
         }
     }
-    for( const std::string_view w : mention_detail::extractStemTokens( task ) )
+    std::vector<std::string_view> stemWords = mention_detail::extractStemTokens( task );
+    for( const std::string_view raw : splitRouteWords( task ) )
+    {
+        const std::string_view w = filepage::trimWordPunct( raw );
+        if( w.size() < 8 || w.size() > 200 || isRouteStopword( routeLower( w ) ) || filepage::isFileNoun( routeLower( w ) ) )
+        {
+            continue;
+        }
+        // #1204: a plain word anchors only a UNIQUE SOURCE-tier stem (plainWordAnchors). The 8-character
+        // floor is a heuristic, not a rule: it keeps `quality` (7), `version` (7), `writes` (6), `lists` (5)
+        // and `check` (5) off the file page, and this tree still has longer English words that are unique
+        // source stems (`platform`, `ensemble`, `readability`, `columnar`), which the length cannot separate
+        // from a real file reference. The hyphen/snake tokens extractStemTokens yields keep their own rule.
+        if( !plainWordAnchors( ing, w ) )
+        {
+            continue;
+        }
+        if( std::find( stemWords.begin(), stemWords.end(), w ) == stemWords.end() )
+        {
+            stemWords.push_back( w );
+        }
+    }
+    for( const std::string_view w : stemWords )
     {
         if( FileAnchor a = filepage::anchorOfStem( ing, w ); a.total > 0 )
         {
@@ -341,20 +406,6 @@ inline CallerFacts callerFactsOf( const IngestResult& ing, const Graph& g, NodeI
     out.allByName = out.callers > 0 && !anyPlain;
     std::sort( out.byFile.begin(), out.byFile.end(), []( const auto& a, const auto& b ) { return a.first != b.first ? a.first > b.first : a.second < b.second; } );
     return out;
-}
-
-inline std::string_view tierLabelOf( std::string_view rel ) noexcept
-{
-    if( isTestPath( rel ) )             { return "test"; }
-    if( isDemoOrGeneratedPath( rel ) )  { return "generated"; }
-    // quality.h kBuiltinVendoredPrefixes' four names, at any depth (the crawler drops three of them; external/ is reached)
-    for( const std::string_view seg : { std::string_view( "third_party/" ), std::string_view( "vendor/" ), std::string_view( "node_modules/" ),
-                                        std::string_view( "external/" ) } )
-    {
-        if( rel.starts_with( seg ) || hasDirSegment( rel, seg ) ) { return "vendored"; }
-    }
-    if( isRootVendoredPath( rel ) )   { return "vendored"; }   // the ranking's root-vendored tier (filter.h kRootVendoredDirs)
-    return {};
 }
 
 // does the corpus have a non-test `main` a reachability closure can start from?
@@ -682,7 +733,7 @@ inline std::string renderForFilePage( const IngestResult& ing, const Graph& g, s
                 piece += "<f p=\"";
                 piece += escapeXml( rel, esc );
                 piece += std::format( "\" defs=\"{}\"", defs );
-                if( const std::string_view tier = filepage::tierLabelOf( rel ); !tier.empty() )
+                if( const std::string_view tier = tierLabelOf( rel ); !tier.empty() )
                 {
                     piece += std::format( " tier=\"{}\"", tier );
                 }
@@ -776,7 +827,8 @@ inline std::uint32_t applyFileSubjectLift( const IngestResult& ing, std::string_
 
 // The page's legend clauses, present-only beside it: the full and the compact dialect. No "--" inside (they ride in an XML comment).
 inline constexpr std::string_view kForFilePageLegend =
-    "; named-file p= lines= defs=: the file the task names (a basename, a file stem, a path, or a file of a named-dir), its defs in "
+    "; named-file p= lines= defs=: the file the task names (a basename, a file stem, a path, or a file of a named-dir; a bare "
+    "word counts as a stem only when it is 8+ characters, names exactly ONE code file and that file is source tier), its defs in "
     "line order; s t= n= l= e=: a def and its first/last line, in= its indexed callers (in=0: no caller in the index, NOT unused: a "
     "registration, a table, dynamic dispatch or code the index did not see may reach it), by= their files (by_total= all), via=name "
     "every caller bound by name alone; next= the graph query listing the file's defs that neither main nor the file's own top-level code "
