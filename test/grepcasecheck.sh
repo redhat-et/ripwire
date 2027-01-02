@@ -203,5 +203,19 @@ if [ "$( printf '%s' "$o" | grep -oE 'case_only="[0-9]+"' | head -1 | grep -o '[
     ok "(R) a folded-only row at offset 0 is counted case-only"
 else no "(R) the offset-0 row was not classified case-only: $( printf '%s' "$o" | grep -oE 'case_only=\"[0-9]+\"|hits=\"[0-9]+\"' | head -2 | tr '\n' ' ' )"; fi
 
+# ── (S) the case-only zero probe covers the UNINDEXED scan too: a zero-hit answer whose only folded
+# match sits in an off-index text file must not answer a silent zero. --regex is used because the
+# respell path would otherwise rewrite the pattern before the probe.
+S="$WORK/auxprobe"; mkdir -p "$S/src"
+printf 'def ok():\n    return 1\n' > "$S/src/ok.py"
+printf 'pageoffset here\n' > "$S/data.xyz"
+srun(){ ( cd "$S" && HOME="$H" TMPDIR="$WORK/" "$BIN" "$S" --no-cache "$@" < /dev/null 2>/dev/null ); }
+o="$( srun --regex=PageOffset --case=sensitive )"
+if [ "$( printf '%s' "$o" | grep -oE 'case_hits_unindexed="[0-9]+"' | head -1 | grep -o '[0-9]*' )" = "1" ]; then
+    ok "(S) a folded-only off-index row is counted case_hits_unindexed"
+else no "(S) the off-index folded match was not reported: $( printf '%s' "$o" | grep -oE 'case_hits[a-z_]*=\"[0-9]+\"|unindexed_hits=\"[0-9]+\"' | head -3 | tr '\n' ' ' )"; fi
+o="$( srun --regex=PageOffset --case=insensitive )"
+if ! printf '%s' "$o" | grep -q 'case_hits_unindexed='; then ok "(S) the folded control carries no case_hits_unindexed (it hit directly)"; else no "(S) a folded answer still carried the zero-hit probe attribute"; fi
+
 [ "$fail" -eq 0 ] && echo 'grepcasecheck: PASS' || echo 'grepcasecheck: FAILURES ABOVE'
 exit "$fail"
