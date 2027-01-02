@@ -137,6 +137,7 @@ struct BodyFoldInputs
     RedactCounts*           redact;       // no NoteIndex: a ranked row's note rides on its <d> row once, never again in the fold
     bool                    compress;     // --compress (the CLI only)
     const Graph*            g = nullptr;  // WRAPPER-FOLLOW (hopbody.h thinDelegate): nullptr = no body is followed
+    std::string_view        crawlScope;   // #1202: crawlScopeFlags( cfg ) — the follow-up this fold prints replays the corpus
 };
 
 struct BodyFoldRender
@@ -183,7 +184,8 @@ inline bool isConstructorName( std::string_view member, std::string_view cls ) n
 // front of the <b>. nullopt when the buffer failed or the span rendered nothing.
 inline std::optional<std::string> renderOneBody( const BodyFoldInputs& in, NodeId id )
 {
-    return renderBodyElement( in.ing, id, /*capBytes=*/0, in.compress, in.redact, in.rootArg, &in.lensRank );
+    return renderBodyElement( in.ing, id, /*capBytes=*/0, in.compress, in.redact, in.rootArg, &in.lensRank, /*bodyLineCap=*/0,
+                              in.crawlScope );   // #1202
 }
 
 inline std::string skipRow( const BodyFoldInputs& in, NodeId id, std::string& escapedNext )
@@ -194,7 +196,7 @@ inline std::string skipRow( const BodyFoldInputs& in, NodeId id, std::string& es
                                                       : std::string( rw::sarif::rootRelativeUri( in.ing.files[s.fileId], rootPrefix ) );
     std::vector<char> esc;
     escapedNext.clear();
-    appendNextValueXml( escapedNext, nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name ) );   // the one next= escaper
+    appendNextValueXml( escapedNext, nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name ) + std::string( in.crawlScope ) );   // the one next= escaper; #1202
     std::string x = "<skip p=\"";
     x += escapeXml( path, esc );
     x += "\" n=\"";
@@ -400,11 +402,12 @@ inline FollowRender renderFollows( const BodyFoldInputs& in, NodeId from, std::v
         {
             if( budget.cut++ == 0 )
             {
-                budget.firstCutNext = expandSelectorOf( in.ing, t, in.rootArg );
+                budget.firstCutNext = expandSelectorOf( in.ing, t, in.rootArg, in.crawlScope );
             }
             break;   // the spew guard: counted and named on <follow_cut>, never silent
         }
-        std::optional<std::string> b = renderBodyElement( in.ing, t, kHopBodyCapBytes, in.compress, in.redact, in.rootArg, &in.lensRank );
+        std::optional<std::string> b = renderBodyElement( in.ing, t, kHopBodyCapBytes, in.compress, in.redact, in.rootArg, &in.lensRank,
+                                                          /*bodyLineCap=*/0, in.crawlScope );   // #1202
         if( !b )
         {
             break;

@@ -575,7 +575,7 @@ struct FirstHopProof
 // `by`: empty on the name-exact route; "rank" (UPWARD-2HOP) the seed came from forRankedCallerHopTargets; "subject" (SUBJECT-ANCHOR) a
 // conceptual route's subject names it (subjectanchor.h). The element says so (by=, its own clause).
 inline CallerHopRender renderForCallerHop( const IngestResult& ing, const Graph& g, std::span<const NodeId> targets, std::string_view rootArg,
-                                           std::string_view by = {} )
+                                           std::string_view by = {}, std::string_view crawlScope = {} )
 {
     CallerHopRender out;
     if( targets.empty() )
@@ -619,7 +619,7 @@ inline CallerHopRender renderForCallerHop( const IngestResult& ing, const Graph&
     }
     // WINDOW-AWARE HAND-OFF (handoffwindow.h): the radius is counted for the definitions `--impact=sel` binds; a windowing one is
     // pointed at whole (windows="1" next_total= and the columnar complete call), any other is the bare call as before
-    x += handoffNextAttrsXml( "--impact=", sel, impactHandoffWindow( ing, g, sel ) );
+    x += handoffNextAttrsXml( "--impact=", sel, impactHandoffWindow( ing, g, sel ), crawlScope );   // #1202: the re-ask reads the same corpus
     x += '>';
     for( std::size_t i = 0; i < firstShown; ++i )
     {

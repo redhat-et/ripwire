@@ -3581,7 +3581,8 @@ inline std::uint32_t armHeadAbove( const std::string& text, const std::vector<st
 // <x> for the body [first, last] of `s` in `text`: the signature line and one window per site line (l= lists the ranges, of= the body,
 // next= the whole body); arm="1" when a window starts at the head of the match arm or case holding its site (armHeadAbove)
 inline std::string excerptElement( const std::string& text, const std::string& path, const Symbol& s, std::uint32_t first, std::uint32_t last,
-                                   const std::vector<std::uint32_t>& siteLines, RedactCounts* redact, bool* armWidened = nullptr )
+                                   const std::vector<std::uint32_t>& siteLines, RedactCounts* redact, bool* armWidened = nullptr,
+                                   std::string_view crawlScope = {} )
 {
     std::vector<char>      esc;
     const std::vector<std::size_t> starts = lineStartsOf( text );   // once per body: armHeadAbove reads lines by number, linesOfRanges slices them
@@ -3609,7 +3610,7 @@ inline std::string excerptElement( const std::string& text, const std::string& p
     redactInPlace( lines, redact );   // CR 4423843223: a window of raw source is a body-emission seam; redact BEFORE the cut so a key is never half-cut
     const bool  cut   = capLineBytes( lines, kForLiteralLineBytes );
     x += cut ? " cut=\"1\"" : "";
-    x += nextAttrXml( nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name ) );
+    x += nextAttrXml( nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name ) + std::string( crawlScope ) );   // #1202
     x += "><![CDATA[";
     appendCdataSafe( lines, x );
     x += "]]></x>";
@@ -4382,7 +4383,7 @@ inline void finishLiteralRender( ForLiteralRender& out, std::string_view inner, 
 // is not printed again. `useMemo` = the span-tier memo (false under --no-cache). `compactLegend` = the default --legend=compact dialect.
 inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLiteral& lit, std::string_view rootArg, std::string_view served,
                                           RedactCounts* redact, bool useMemo, bool compactLegend, const ForLiteralLimits& limits = {},
-                                          const LitAnchors& anchors = {} )
+                                          const LitAnchors& anchors = {}, std::string_view crawlScope = {} )
 {
     ForLiteralRender out;
     if( lit.text.empty() || ing.files.empty() )
@@ -4613,7 +4614,7 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
             }
         }
         bool        armed   = false;
-        std::string excerpt = lit_detail::excerptElement( text, path, s, first, last, siteLines, redact, &armed );
+        std::string excerpt = lit_detail::excerptElement( text, path, s, first, last, siteLines, redact, &armed, crawlScope );
         if( bodiesXml.size() + excerpt.size() > limits.byteCap )
         {
             ownerAbove.back() = 2;   // past the byte cap, as past the body cap: the row says body="held"
@@ -4785,7 +4786,7 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
     {
         x += " floor=\"1\"";
     }
-    x += nextAttrXml( nextFlag( "--grep=", lit.text ) );
+    x += nextAttrXml( nextFlag( "--grep=", lit.text ) + std::string( crawlScope ) );   // #1202
     const std::string inner = rowsXml + flag.writesXml + readers.xml + bodiesXml + callers.xml;
     lit_detail::finishLiteralRender( out, inner, scan.other.render( ing, relPath, esc ), policy.tableRows );
     return out;
@@ -4800,18 +4801,19 @@ inline bool namesIndexedFile( const IngestResult& ing, std::string_view name )
 
 // the first try of a message (forMessageTries) that has a string site, or nothing
 inline ForLiteralRender renderMessageTries( const IngestResult& ing, const ForLiteral& lit, std::string_view rootArg, std::string_view served,
-                                            RedactCounts* redact, bool useMemo, bool compactLegend, const LitAnchors& anchors )
+                                            RedactCounts* redact, bool useMemo, bool compactLegend, const LitAnchors& anchors,
+                                            std::string_view crawlScope = {} )
 {
     if( lit.verbatim )
     {
-        return renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, {}, anchors );   // MSG-VERBATIM: the whole text, no fragments
+        return renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, {}, anchors, crawlScope );   // MSG-VERBATIM: the whole text, no fragments
     }
     for( const std::string& t : forMessageTries( lit.text ) )
     {
         ForLiteral tried = lit;
         tried.text       = t;
         tried.frag       = t != lit.text;
-        ForLiteralRender r = renderForLiteral( ing, tried, rootArg, served, redact, useMemo, compactLegend, {}, anchors );
+        ForLiteralRender r = renderForLiteral( ing, tried, rootArg, served, redact, useMemo, compactLegend, {}, anchors, crawlScope );
         if( !r.xml.empty() )
         {
             return r;
@@ -4897,7 +4899,7 @@ struct TableLiteralOutput
 struct TableWalk
 {
     const IngestResult& ing;
-    std::string_view    rootArg, served;
+    std::string_view    rootArg, served, crawlScope;   // #1202: the walk's continuations replay the corpus
     RedactCounts*       redact;
     bool                useMemo, compactLegend;
     const LitAnchors&   anchors;
@@ -4930,7 +4932,7 @@ struct TableWalk
         ForLiteralLimits limits{ kForTableByteCap - output.used - kForTableElementBytes, output.count == 0, cue != TableCue::AnySite || !anchor.firm, shown.cutLegend, tail,
                                  cue == TableCue::StrongRowOnly, shown.tailLegend, shown.armLegend, shown.subLegend };
         ForLiteral lit{ word, "table" };
-        ForLiteralRender r = renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, limits, anchors );
+        ForLiteralRender r = renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, limits, anchors, crawlScope );
         if( r.noRoom || r.unread )
         {
             skip( word );   // scanned, and counted once more as skipped: it printed nothing
@@ -4970,7 +4972,8 @@ inline std::optional<TableAnchor> lateTableAnchor( const IngestResult& ing, cons
 // shape=table, the last try: every kept anchor with a site prints its own <lit>, all under one byte cap. `capped` = what the earlier shapes
 // left unscanned, which stays said. An anchor the cap left out is counted the way a literal past the scan cap is.
 inline ForLiteralRender renderForTableOfTask( const IngestResult& ing, std::string_view task, std::string_view rootArg, std::string_view served,
-                                              RedactCounts* redact, bool useMemo, bool compactLegend, const LitAnchors& anchors )
+                                              RedactCounts* redact, bool useMemo, bool compactLegend, const LitAnchors& anchors,
+                                              std::string_view crawlScope = {} )
 {
     const std::vector<TableAnchor> own = forTableAnchorsOf( task );
     if( own.empty() )
@@ -4978,7 +4981,7 @@ inline ForLiteralRender renderForTableOfTask( const IngestResult& ing, std::stri
         return {};   // no backticked span and no identifier-shaped word: nothing to scan (a bare-prose task costs no scan)
     }
     const TableCue cue = forTableCueOf( task );
-    TableWalk walk{ ing, rootArg, served, redact, useMemo, compactLegend, anchors, cue, {} };
+    TableWalk walk{ ing, rootArg, served, crawlScope, redact, useMemo, compactLegend, anchors, cue, {} };
     std::vector<std::pair<TableAnchor, bool>> later;   // (anchor, unindexed)
     for( const TableAnchor& anchor : own )
     {
@@ -4997,7 +5000,7 @@ inline ForLiteralRender renderForTableOfTask( const IngestResult& ing, std::stri
     if( walk.skipped > 0 && ( cue != TableCue::StrongRowOnly || !out.xml.empty() ) )   // a no-cue walk that listed no strong row leaves the answer as it was
     {
         out.xml += std::string( kForLiteralCapLegend ) + "<lit_capped scanned=\"" + std::to_string( walk.scanned ) + "\" skipped=\"" + std::to_string( walk.skipped )
-                   + "\"" + nextAttrXml( nextFlag( "--grep=", walk.firstSkipped ) ) + "/>";
+                   + "\"" + nextAttrXml( nextFlag( "--grep=", walk.firstSkipped ) + std::string( crawlScope ) ) + "/>";   // #1202
     }
     return out;
 }
@@ -5074,7 +5077,8 @@ inline std::vector<std::string> forLiteralScanPlan( const IngestResult& ing, std
 }
 
 inline ForLiteralRender renderForLiteralOfTask( const IngestResult& ing, std::string_view task, std::string_view rootArg, std::string_view served,
-                                                RedactCounts* redact, bool useMemo, bool compactLegend, const LitAnchors& anchors = {} )
+                                                RedactCounts* redact, bool useMemo, bool compactLegend, const LitAnchors& anchors = {},
+                                                std::string_view crawlScope = {} )
 {
     std::size_t scans = 0, skipped = 0;
     std::string firstSkipped;
@@ -5092,20 +5096,20 @@ inline ForLiteralRender renderForLiteralOfTask( const IngestResult& ing, std::st
             continue;
         }
         scans += message ? 0 : 1;
-        ForLiteralRender r = message ? renderMessageTries( ing, lit, rootArg, served, redact, useMemo, compactLegend, anchors )
-                                     : renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, {}, anchors );
+        ForLiteralRender r = message ? renderMessageTries( ing, lit, rootArg, served, redact, useMemo, compactLegend, anchors, crawlScope )
+                                     : renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, {}, anchors, crawlScope );
         if( !r.xml.empty() )
         {
             return litLegendPresentOnly( std::move( r ), compactLegend );
         }
     }
     // no earlier shape anchored: the last try, shape=table (it never prints beside them)
-    ForLiteralRender table = renderForTableOfTask( ing, task, rootArg, served, redact, useMemo, compactLegend, anchors );
+    ForLiteralRender table = renderForTableOfTask( ing, task, rootArg, served, redact, useMemo, compactLegend, anchors, crawlScope );
     if( skipped > 0 )
     {
         // the cap was hit and nothing scanned anchored: say so (no <lit>: no site was found, so the block's attributes would claim one)
         table.xml = std::string( kForLiteralCapLegend ) + "<lit_capped scanned=\"" + std::to_string( scans ) + "\" skipped=\"" + std::to_string( skipped )
-                    + "\"" + nextAttrXml( nextFlag( "--grep=", firstSkipped ) ) + "/>" + table.xml;
+                    + "\"" + nextAttrXml( nextFlag( "--grep=", firstSkipped ) + std::string( crawlScope ) ) + "/>" + table.xml;   // #1202
     }
     return litLegendPresentOnly( std::move( table ), compactLegend );
 }

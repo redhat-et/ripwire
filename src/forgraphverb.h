@@ -505,10 +505,11 @@ struct ConnectTerminalSpellings
 // self-closed with windows="1", next_total= and the complete call as next=; 0 = the verb's answer follows as before.
 struct GraphSubjectOpen
 {
-    bool        jsonDialect  = false;
-    bool        held         = false;
-    std::size_t nameTestHops = 0;
-    std::size_t windowTotal  = 0;
+    bool             jsonDialect  = false;
+    bool             held         = false;
+    std::size_t      nameTestHops = 0;
+    std::size_t      windowTotal  = 0;
+    std::string_view crawlScope;   // #1202: crawlScopeFlags( cfg ) — verb= replays the corpus the answer was read from
 };
 
 // The candidate combinations, in the order they are tried (at most kGraphSubjectAttempts). A two-endpoint form ranks (a,b) by
@@ -696,7 +697,7 @@ inline std::string graphSubjectOpenXml( const GraphSubjectArgs& a, const GraphSu
            : o.windowTotal > 0 ? "; verb= is the default call (that first page); the answer above is unchanged, and these bytes are not in est_tokens --><graph_verb endpoints=\"subject\""
                                : "; the verb's own legend follows; the answer above is unchanged, and these bytes are not in est_tokens --><graph_verb endpoints=\"subject\"";
     const auto [ flag, value ] = graphSubjectVerbFlag( a );
-    out += nextAttrXml( nextFlag( flag, value ), "verb" );
+    out += nextAttrXml( nextFlag( flag, value ) + std::string( o.crawlScope ), "verb" );
     out += graphSubjectSpanAttrs( a ) + graphSubjectTriedAttrs( a );
     out += o.jsonDialect ? " dialect=\"json\"" : "";
     out += o.held ? " held=\"budget\"" : "";
@@ -704,7 +705,7 @@ inline std::string graphSubjectOpenXml( const GraphSubjectArgs& a, const GraphSu
     out += narrowedAttrXml( a.narrowed );
     if( o.windowTotal > 0 )
     {
-        out += " counts_floor=\"1\"" + handoffNextAttrsXml( flag, value, HandoffWindow{ o.windowTotal, true } );
+        out += " counts_floor=\"1\"" + handoffNextAttrsXml( flag, value, HandoffWindow{ o.windowTotal, true }, o.crawlScope );
     }
     out += o.held || o.windowTotal > 0 ? "/>" : ">";
     return out;

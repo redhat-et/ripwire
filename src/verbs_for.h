@@ -848,6 +848,7 @@ struct ForLensJsonInputs
     const rw::Graph*                  graph;
     bool                              signaturesOnly;   // --signatures-only: no doc text rides the answer (the XML twin's rule)
     const std::vector<float>*         tailTermTieRank;  // TAIL-SYM-TERMS: the order fileTail's added names took (forpage.h tailTermTieRank)
+    std::string_view                  crawlScope;       // crawlScopeFlags( cfg ) (#1202): what this dialect's tail next= replays, "" at the defaults
 };
 
 // The lens bundle's opening keys. Every note is absent-unless-present — the same silence-means-nothing-
@@ -2350,7 +2351,8 @@ inline int emitForLensJsonPass( std::FILE* out, const std::string& header, const
     const ForSigsBudgets sigsBudgets = forSigsBudgets( in.tokenBudget > 0 ? bundleBudget : 0u, fixedBytes, fixedBytes, /*tierAtDefault=*/false );   // no bodies ride here
     const std::size_t    sigsBudget  = sigsBudgets.target;
     // knob-honesty-068: the cut's continuation — exempt in every regime now (the XML twin's rule: no byte promise to pay into)
-    const rw::SigsCutContinuation cutNext{ in.task, in.packTopN, in.rankFlags, fixedBytes, /*json=*/true,
+    const std::string           jsonRankFlags = std::string( in.rankFlags ) + std::string( in.crawlScope );   // #1202: the re-run ranks the same corpus
+    const rw::SigsCutContinuation cutNext{ in.task, in.packTopN, jsonRankFlags, fixedBytes, /*json=*/true,
                                            /*pasteHandle=*/true };
 
     const JsonSigLens lens{ /*metrics=*/true, in.fanIn, in.impure, in.churnPerFile, in.cloneMember,
@@ -2548,7 +2550,7 @@ inline int emitForLensJsonPass( std::FILE* out, const std::string& header, const
     // from what the rows AT THE CUT left of the bundle budget (the same share the refill above priced the rows against)
     // lane 2: the rank rows exclude the files of the rows emitted (after a refill: the rows it kept — the XML twin's rule)
     const std::size_t  jsonCutRows = jsonAtCutUndemoted.value_or( sigsJson.size() - std::min( sigsJson.size(), sigsCut.pastTargetBytes ) );
-    const rw::FileTail jsonTail    = rw::computeFileTail( in.ing, in.rank, *in.evidence, jsonShownIds, in.rootArg, in.task, false, in.tailTermTieRank );
+    const rw::FileTail jsonTail    = rw::computeFileTail( in.ing, in.rank, *in.evidence, jsonShownIds, in.rootArg, in.task, false, in.tailTermTieRank, in.crawlScope );
     std::size_t        jsonTailShown = 0;
     tailStanza = forLensJsonTailStanza( jsonTail, in.tokenBudget, forLensJsonTailShare( in.tokenBudget, bundleBudget, fixedBytes, jsonCutRows ), &jsonTailShown );
     const std::size_t bundleBytesBase   = header.size() + sigsJson.size() + notesStanza.size()
@@ -3162,6 +3164,7 @@ inline rw::HopOwners forHopOwners( const rw::Config& cfg, const rw::IngestResult
                                    std::size_t leftBytes, std::string_view rootArg )
 {
     rw::HopOwners owners;
+    owners.crawlScope  = crawlScopeFlags( cfg );   // #1202: an owner continuation replays the corpus
     owners.rows        = plan.rowIds.size();
     owners.words.assign( plan.rowWords.begin(), plan.rowWords.end() );
     owners.capCut      = plan.capCut;
@@ -3264,7 +3267,7 @@ inline std::string forSubjectNextFlag( const rw::Config& cfg );   // the spelled
 // --answer-grade= rides it, as on every other continuation (CodeRabbit #968)
 inline std::string forHopsCutNextAttr( const rw::Config& cfg )
 {
-    return rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + forGradeNextFlag( cfg ) );
+    return rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + forGradeNextFlag( cfg ) + crawlScopeFlags( cfg ) );   // #1202: the cut hops page reads the same corpus
 }
 rw::ChargedSection forHopsBudgetCutMarker( const rw::Config& cfg, const rw::IngestResult& ing, const std::vector<rw::NodeId>& hopIds )
 {
@@ -3444,7 +3447,7 @@ inline rw::CallerHopRender rankedCallerHop( const RankedHopPosture& p, const rw:
         return held;
     }
     const std::vector<rw::NodeId> ids = rw::forRankedCallerHopTargets( ing, g, shownSigIds, cfg.forTask );
-    return ids.empty() ? held : rw::renderForCallerHop( ing, g, ids, rootArg, "rank" );
+    return ids.empty() ? held : rw::renderForCallerHop( ing, g, ids, rootArg, "rank", crawlScopeFlags( cfg ) );
 }
 
 // SUBJECT-ANCHOR (subjectanchor.h): the conceptual route's answer stands and the callers of the function its subject names ride on
@@ -3469,7 +3472,7 @@ inline rw::CallerHopRender subjectCallerHop( const RankedHopPosture& p, const rw
         // where a member call with an unproven receiver may (the callers verb says so with its own hedges)
         if( !ids.empty() && !rw::oneHopCallerRows( ing, g, ids ).empty() )
         {
-            return rw::renderForCallerHop( ing, g, ids, rootArg, "subject" );
+            return rw::renderForCallerHop( ing, g, ids, rootArg, "subject", crawlScopeFlags( cfg ) );
         }
     }
     return {};
@@ -3572,7 +3575,7 @@ inline std::string forPageRankFlagArgv( const rw::Config& cfg )
     if( cfg.noDocMention )    { s += " --no-doc-mention"; }
     if( cfg.cochangeBoost )   { s += " --cochange-boost"; }
     if( !cfg.givenSpec.empty() ) { s += " " + rw::nextFlag( "--given=", cfg.givenSpec ); }   // CodeRabbit #1071: the sites reorder the list
-    return s;
+    return s + crawlScopeFlags( cfg );   // #1202: the candidate page's continuation reads the same corpus
 }
 
 // #362 review round 4, follow-up (quality bar): the windowed-page predicate, named once — the
@@ -3670,7 +3673,7 @@ inline void appendLiteralAnchorBlock( const MainDispatch& d, std::string_view ro
         return;
     }
     const rw::ForLiteralRender r = rw::renderForLiteralOfTask( d.ing, cfg.forTask, rootArg, served, d.redactPtr, /*useMemo=*/!cfg.noCache, /*compactLegend=*/cfg.legend == "compact",
-                                                               rw::LitAnchors{ answerIds, &d.g } );
+                                                               rw::LitAnchors{ answerIds, &d.g }, crawlScopeFlags( cfg ) );   // #1202: its continuations read the same corpus
     std::fwrite( r.xml.data(), 1, r.xml.size(), stdout );
 }
 
@@ -4043,7 +4046,8 @@ inline int appendForFileSyms( const MainDispatch& d, CapturedForAnswer answer )
     const bool        symsHeld = held || cfg.forHoldBudget > 0;            // the block's: the fitted re-render holds it too (kForHeldBlocks)
     std::string       cut;   // the answer with the head files' tail-row names <syms> prints cut (R-DEDUP: <syms> has priority), "" when none is
     // the held block's next= re-asks this answer: the spelled report switches ride it as they ride every shed unit's (INVARIANTS I6)
-    const std::string heldFlags = forHeldNextFlags( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );
+    const std::string heldFlags = forHeldNextFlags( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec )
+                                  + crawlScopeFlags( cfg );   // #1202: the re-ask crawls the same corpus
     std::string       syms  = rw::renderForFileSyms(
         d.ing, d.g, rw::FileSymsArgs{ .task = cfg.forTask, .answer = whole ? std::string_view( wholeCap->bytes ) : std::string_view(), .held = symsHeld,
                                       .heldFlags = heldFlags, .compactLegend = cfg.legend == "compact", .uncaptured = !whole, .answerOut = &cut,
@@ -4095,19 +4099,6 @@ inline void appendMetBridge( const MainDispatch& d, const rw::Config& sub, std::
     rw::emitRaw( stdout, ( rw::metBridgeCrossingXml( d.ing, *bridge ) + std::string( rw::kMetBridgeCloseXml ) ).c_str() );
 }
 
-// WINDOW-AWARE HAND-OFF (src/handoffwindow.h): a callers answer whose own root says it windows is not appended as a first page; the
-// tag is self-closed with the verb's total and the one call that lists every row (windows="1" next_total= next=). Returns whether
-// that stub went out; false = the verb's answer does not window (or is not the callers verb) and is appended as before.
-inline bool emitWindowingGraphVerb( const rw::GraphSubjectArgs& args, std::string_view doc )
-{
-    const rw::HandoffWindow win = args.form == rw::GraphSubjectForm::Callers ? rw::handoffWindowOfVerbDoc( doc, "<callers " ) : rw::HandoffWindow{};
-    if( win.windows )
-    {
-        rw::emitRaw( stdout, rw::graphSubjectOpenXml( args, rw::GraphSubjectOpen{ .windowTotal = win.total } ).c_str() );
-    }
-    return win.windows;
-}
-
 // FOR-ROUTE-DECLINED (src/forgraphverb.h): a task spelled `path from A to B` / `callers of X` / `common callers of A and B`
 // gets that verb's DEFAULT answer inside <graph_verb endpoints="subject">, just before </ctx>, on the graph this run built
 // (no re-index). Every byte before it is the ordinary answer; nothing resolves → nothing is printed. XML only (the
@@ -4128,7 +4119,7 @@ inline bool appendSubjectGraphVerbBlock( const MainDispatch& d, std::span<const 
     if( forHeldBlocksBudget( cfg ) > 0 )   // --token-budget, or the fitted re-render's hold (shapingflagcheck (A) pins the --max-tokens read sites, so this reads neither)
     {
         // a token budget is a request the block must obey (S2): the verb does not run, the tag names it (held="budget", verb= is the call)
-        rw::emitRaw( stdout, rw::graphSubjectOpenXml( *args, rw::GraphSubjectOpen{ .held = true } ).c_str() );
+        rw::emitRaw( stdout, rw::graphSubjectOpenXml( *args, rw::GraphSubjectOpen{ .held = true, .crawlScope = crawlScopeFlags( cfg ) } ).c_str() );
         return true;
     }
     rw::Config sub = cfg;   // the verb runs as its own bare call: its default caps, no page window, no --for shaping
@@ -4169,19 +4160,20 @@ inline bool appendSubjectGraphVerbBlock( const MainDispatch& d, std::span<const 
         {
             rw::emitTo( stderr, "ripwire: --for: no capture buffer for the graph verb — the graph_verb block omits name_test_hops= (a path hop matched by name into a test file is not marked) and, when no path is found, the path_gap callees/callers lists\n" );
         }
-        rw::emitRaw( stdout, rw::graphSubjectOpenXml( *args ).c_str() );
+        rw::emitRaw( stdout, rw::graphSubjectOpenXml( *args, rw::GraphSubjectOpen{ .crawlScope = crawlScopeFlags( cfg ) } ).c_str() );
         std::fflush( stdout );
         runVerb();
     }
     else
     {
-        if( emitWindowingGraphVerb( *args, *doc ) )
+        if( const rw::HandoffWindow gw = args->form == rw::GraphSubjectForm::Callers ? rw::handoffWindowOfVerbDoc( *doc, "<callers " ) : rw::HandoffWindow{}; gw.windows )
         {
+            rw::emitRaw( stdout, rw::graphSubjectOpenXml( *args, rw::GraphSubjectOpen{ .windowTotal = gw.total, .crawlScope = crawlScopeFlags( cfg ) } ).c_str() );
             return true;
         }
         // the open tag goes out after the verb ran: name_test_hops= (S5) is read off the rows it printed
         const std::size_t nameTest = args->form == rw::GraphSubjectForm::Path ? rw::graphSubjectNameTestHops( *doc ) : 0;
-        rw::emitRaw( stdout, rw::graphSubjectOpenXml( *args, rw::GraphSubjectOpen{ .nameTestHops = nameTest } ).c_str() );
+        rw::emitRaw( stdout, rw::graphSubjectOpenXml( *args, rw::GraphSubjectOpen{ .nameTestHops = nameTest, .crawlScope = crawlScopeFlags( cfg ) } ).c_str() );
         std::fwrite( doc->data(), 1, doc->size(), stdout );
         if( args->form == rw::GraphSubjectForm::Path && rw::graphSubjectPathUnreachable( *doc ) )
         {
@@ -4252,12 +4244,12 @@ inline void appendSentenceReask( const MainDispatch& d, bool subjectBlockPrinted
     const rw::HandoffWindow win   = dependents ? reaskHandoffWindow( d, flag, spelling ) : rw::HandoffWindow{};
     if( !win.windows )
     {
-        rw::emitRaw( stdout, ( std::string( legend ) + " --><reask" + rw::nextAttrXml( invocation ) + "/>" ).c_str() );
+        rw::emitRaw( stdout, ( std::string( legend ) + " --><reask" + rw::nextAttrXml( invocation + crawlScopeFlags( cfg ) ) + "/>" ).c_str() );
         return;
     }
     // a windowing re-ask names the complete call instead of a first page; the spelling is the one sentenceReaskInvocation chose
     rw::emitRaw( stdout, ( std::string( legend ) + std::string( rw::kWindowHandoffBlockLegend ) + " --><reask counts_floor=\"1\""
-                           + rw::handoffNextAttrsXml( flag, spelling, win ) + "/>" ).c_str() );
+                           + rw::handoffNextAttrsXml( flag, spelling, win, crawlScopeFlags( cfg ) ) + "/>" ).c_str() );
 }
 
 std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, const ForLensPassMode& mode )
@@ -4344,7 +4336,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             const ForFilePage page    = computeForFilePage( ing, lensRank, lr.evidence );
             const std::string pageXml = renderForFilePageXml( ing, page, ForPageRenderParts{ cfg.forTask, ctxRootOpen( cfg.forTask, routeNoteRaw, flRootArg ),
                                                                                               forCoveragePct( lr.evidence, topLensId( lensRank ) ),
-                                                                                              cfg.pageLimit, cfg.pageOffset, flRootArg, cfg.legend == "compact" } );
+                                                                                              cfg.pageLimit, cfg.pageOffset, flRootArg, cfg.legend == "compact", crawlScopeFlags( cfg ) } );
             std::fwrite( pageXml.data(), 1, pageXml.size(), stdout );
             return 0;
         }
@@ -4860,7 +4852,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // FOR-FILE-ANCHOR (forfilepage.h): the named file's page — the default regime and XML only, as the ep manifest; it rides
         // on top of the complete answer (its clause is exempt from the sigs charge below), first inside the root.
         const std::string filePageXml = ( autoBundleMode && !cfg.json && cfg.tokenBudget <= 0 && rw::forFilePageOn() )
-                                      ? rw::renderForFilePage( ing, g, cfg.forTask, redactPtr ) : std::string();
+                                      ? rw::renderForFilePage( ing, g, cfg.forTask, redactPtr, crawlScopeFlags( cfg ) ) : std::string();   // #1202: its graph-query next= replays the corpus
         headerParts.filePagePresent = !filePageXml.empty();
         // UNUSED-IN-FILE (forunused.h): present-only, same regime as the page, its own allowance (priced with the markup, exempt from the sigs charge)
         const std::string unusedXml = ( autoBundleMode && !cfg.json && cfg.tokenBudget <= 0 && rw::forUnusedOn() ) ? rw::renderForUnusedTable( ing, g, cfg.forTask ) : std::string();
@@ -4899,7 +4891,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
 
         // L-W (L-N): the r=1 row's next= names the file-grain widening page on the THIN verdict decided beside the
         // header above, and the body otherwise; "" keeps the --expand hint.
-        const std::string forTopRowNext = forThin ? forWidenNext( cfg.forTask ) : std::string();
+        const std::string forTopRowNext = forThin ? forWidenNext( cfg.forTask, crawlScopeFlags( cfg ) ) : std::string();
 
         // DEEP-TAIL d2, FOLD C (forbudget-soft round C): the file-grain tail is page 0 of the --for file page — one shared
         // model (forpage.h computeFileTail) for both dialects and the MCP twin, from the SAME ranking and term evidence the
@@ -4907,7 +4899,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // TAIL-SYM-TERMS: the tie-break order of the names a tail row adds (forpage.h tailTermTieRank), once for every tail below;
         // empty under --token-budget (none is added there — the MCP twin's rule too).
         const std::vector<float> termTieRank = rw::tailTermTieRank( g, cfg.forTask, cfg.tokenBudget );
-        const FileTail forFileTail = computeFileTail( ing, lensRank, lr.evidence, lensSurfaceIds, flRootArg, cfg.forTask, false, &termTieRank );   // the DEGRADE paths' tail
+        const FileTail forFileTail = computeFileTail( ing, lensRank, lr.evidence, lensSurfaceIds, flRootArg, cfg.forTask, false, &termTieRank, crawlScopeFlags( cfg ) );   // the DEGRADE paths' tail
         // H2H-Graft lane 2 (2026-09-07): the tail's rank rows exclude only the files of the sigs rows actually EMITTED (a row the
         // ladder trimmed must land in the tail, never nowhere).
         std::vector<NodeId> shownSigIds;
@@ -4988,7 +4980,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
                                                                    cfg.packBudgetBytes, cfg.tokenBudget, notesPtr,
                                                                    legoTotal, composeTotal, routesTotal, flRootArg,
                                                                    &forFileTail, &lr.evidence, d.notesDegraded, forDocsAfterCode, forHeadRR, cfg.forTask,
-                                                                   cfg.packTopN, forRankShapingFlags( cfg ), &g, cfg.signaturesOnly, &termTieRank } );
+                                                                   cfg.packTopN, forRankShapingFlags( cfg ), &g, cfg.signaturesOnly, &termTieRank,
+                                                                   crawlScopeFlags( cfg ) } );
             // §B0: this early return skipped the end-of-function tally below, so a --for --json run redacted
             // SILENTLY — the one stderr line that tells the user a secret was in their tree never appeared.
             reportRedactions( stderr, redactCounts );
@@ -5217,7 +5210,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
                                                     .renderedBytes = legoStr.size() };
         const rw::ForStubbableSection composeChargeIn{ .hasContent = !composeStr.empty(), .preCapTotal = composePreCapCount,
                                                        .rendered = composePreRendered, .renderedBytes = composeStr.size() };
-        const rw::ForSectionStubPlan  sigChargePlan = rw::forSectionsSigChargePlan( cfg.sections, /*explicitCeiling=*/false, cfg.forTask, legoChargeIn, composeChargeIn );
+        const rw::ForSectionStubPlan  sigChargePlan = rw::forSectionsSigChargePlan( cfg.sections, /*explicitCeiling=*/false, cfg.forTask, legoChargeIn, composeChargeIn,
+                                                                                    crawlScopeFlags( cfg ) );   // #1202: the charge must price the same stub the answer serves
         const std::size_t sectionsChargedBytes = sigChargePlan.servedBytes( legoChargeIn, composeChargeIn ) + routeStr.size() + 6;   // + "</ctx>"
         const std::size_t fixedBytes           = chargedHeaderBytes + sectionsChargedBytes;
 
@@ -5305,7 +5299,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // it is EXEMPT in every regime now — the default has no byte promise (a target and a runaway guard), and an explicit
         // budget is a soft target with none either — so no row is ever dropped to pay for the handle and the lens renders ONCE
         // (the C3 unpaid/paid/overrun re-renders are gone with the hard ceiling they priced against).
-        const std::string             forRankFlags       = forRankShapingFlags( cfg );
+        const std::string             forRankFlags       = forRankShapingFlags( cfg ) + crawlScopeFlags( cfg );   // #1202: the re-run ranks the same corpus
         const rw::SigsCutContinuation forSigsNext{ cfg.forTask, cfg.packTopN, forRankFlags, fixedBytes, /*json=*/false,
                                                    /*pasteHandle=*/true };
         bool        forSigsCapped      = false;   // did the H1 ladder trim <sigs>? — decides the budget_bytes= legend clause below
@@ -5483,7 +5477,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         const FileTail    forFileTailShown = sigsPreRendered ? computeFileTail( ing, lensRank, lr.evidence,
                                                                                 forSoftTarget ? rowsAtTargetIds( shownSigIds, lensRank, forSigsCut.pastTarget )
                                                                                               : shownSigIds,
-                                                                                flRootArg, cfg.forTask, false, &termTieRank )
+                                                                                flRootArg, cfg.forTask, false, &termTieRank, crawlScopeFlags( cfg ) )
                                                              : forFileTail;
         const bool        softOptInCandidate = forSoftTarget && legoPreRendered && composePreRendered && legoStr.size() + composeStr.size() <= sectionsShare;
         const std::size_t trailingFloor      = softOptInCandidate && autoBundleMode && sigsPreRendered
@@ -5497,7 +5491,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             rw::ForStubbableSection{ .hasContent = legoPreRendered ? !legoStr.empty() : legoStubTotal > 0, .preCapTotal = legoStubTotal,
                                      .rendered = legoPreRendered, .renderedBytes = legoStr.size() },
             rw::ForStubbableSection{ .hasContent = composePreRendered ? !composeStr.empty() : composeStubTotal > 0, .preCapTotal = composeStubTotal,
-                                     .rendered = composePreRendered, .renderedBytes = composeStr.size() } );
+                                     .rendered = composePreRendered, .renderedBytes = composeStr.size() }, crawlScopeFlags( cfg ) );
         const std::string&             sectionsNextInvocation = stubPlan.nextInvocation;
         const rw::SectionStubPricing&  legoPricing            = stubPlan.lego;
         const rw::SectionStubPricing&  composePricing         = stubPlan.compose;
@@ -5647,7 +5641,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             const std::size_t slotSpent = rowsSpentBytes + plan.attrReserve + enrich.section.xml.size();   // the rows at the cut + the hops
             slot = rw::renderForBodySlot( rw::BodySlotInputs{ ing, g.outOff, g.outTargets, g.outNameOnly, lensRank, flRootArg, redactPtr, notesPtr,
-                                                              headerParts.viaPresent, cfg.compress, &g.outProv, headerParts.splitPresent, &g.outAnchorMiss },
+                                                              headerParts.viaPresent, cfg.compress, &g.outProv, headerParts.splitPresent, &g.outAnchorMiss,
+                                                              crawlScopeFlags( cfg ) },
                                           slotOwner, forSoftTarget ? std::optional<std::size_t>( rw::forSoftSectionsShare( bundleBudget, slotSpent ) )
                                                                    : std::nullopt );
             if( slot.served )
@@ -5679,7 +5674,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             if( sigsPreRendered && !enrich.surfaceOff && !enrich.hopsCutMarker )
             {
-                fold = rw::renderForBodyFold( rw::BodyFoldInputs{ ing, cfg.forTask, slot.served ? slotOwner.id : rw::kNoNode, lensRank, flRootArg, redactPtr, cfg.compress, &g }, foldIds );
+                fold = rw::renderForBodyFold( rw::BodyFoldInputs{ ing, cfg.forTask, slot.served ? slotOwner.id : rw::kNoNode, lensRank, flRootArg, redactPtr, cfg.compress, &g,
+                                                               crawlScopeFlags( cfg ) }, foldIds );   // #1202
                 if( fold.follows > 0 && !fold.xml.empty() )
                 {
                     headerParts.foldFollowPresent = true;   // WRAPPER-FOLLOW: the clause rides beside the attribute it defines
@@ -5701,7 +5697,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             if( sigsPreRendered && !enrich.surfaceOff )
             {
-                callerHop = rw::renderForCallerHop( ing, g, callerHopIds, flRootArg );
+                callerHop = rw::renderForCallerHop( ing, g, callerHopIds, flRootArg, {}, crawlScopeFlags( cfg ) );
             }
             if( callerHop.xml.empty() )
             {
@@ -5717,7 +5713,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             if( sigsPreRendered && !enrich.surfaceOff )
             {
                 dispatchHop = rw::renderForDispatchHop( ing, g, dispatchSites,
-                                                        rw::BodyFoldInputs{ ing, cfg.forTask, rw::kNoNode, lensRank, flRootArg, redactPtr, cfg.compress } );
+                                                        rw::BodyFoldInputs{ ing, cfg.forTask, rw::kNoNode, lensRank, flRootArg, redactPtr, cfg.compress, nullptr,
+                                                                          crawlScopeFlags( cfg ) } );   // #1202
             }
             if( dispatchHop.xml.empty() )
             {
@@ -5829,7 +5826,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         std::size_t tailShareSpent = tailSpentBytes;
         const auto  renderTailAtShare = [ & ]
         {
-            const FileTail refilledTail = computeFileTail( ing, lensRank, lr.evidence, shownSigIds, flRootArg, cfg.forTask, false, &termTieRank );
+            const FileTail refilledTail = computeFileTail( ing, lensRank, lr.evidence, shownSigIds, flRootArg, cfg.forTask, false, &termTieRank, crawlScopeFlags( cfg ) );
             tailStr       = renderForFileTailXml( refilledTail, cfg.tokenBudget, bundleBudget, tailShareSpent, &tailShownRows );
             tailPrinted   = rw::emittedTailPaths( refilledTail, tailShownRows );
             tailTermNames = rw::fileTailTermNamesShown( refilledTail, tailShownRows );
@@ -6006,7 +6003,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forRegRowsOn() && sigsPreRendered
             && !enrich.surfaceOff && !enrich.hopsCutMarker )
         {
-            if( rw::spliceRegRows( sigsStr, ing, shownSigIds, cfg.forTask ) > 0 )
+            if( rw::spliceRegRows( sigsStr, ing, shownSigIds, cfg.forTask, crawlScopeFlags( cfg ) ) > 0 )   // #1202
             {
                 headerParts.regPresent = true;   // the clause rides beside the rows it defines
                 headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
@@ -6565,7 +6562,8 @@ inline int runForLensFitted( const MainDispatch& d )
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
     ForBudgetFit       sink;
     // ORIENT-SKELETON: a spelled --skeleton rides the shed next= the way --qsubject does (RIPWIRE_SKELETON adds nothing)
-    const std::string  unbudgeted = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );   // a spelled --answer-grade= continues too
+    const std::string  unbudgeted = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec )
+                                    + crawlScopeFlags( cfg );   // a spelled --answer-grade= continues too; #1202: the shed re-asks the same corpus
     rw::ForBudgetAsk   ask{ .targetTokens  = std::size_t( cfg.tokenBudget ),
                             .ceilingTokens = cfg.detail > 0 && cfg.maxTokens > 0 ? std::size_t( cfg.maxTokens ) : 0u,
                             .continuation  = unbudgeted };
@@ -6632,11 +6630,11 @@ inline void forBodyPointers( const MainDispatch& d, std::string& page, bool clas
     const std::string_view root = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
     if( d.cfg.forPage == 1 && ( classPointed || rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) ) )
     {
-        (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, classPointed ? editRead : std::string_view() );
+        (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, classPointed ? editRead : std::string_view(), crawlScopeFlags( d.cfg ) );   // #1202
     }
     else if( d.cfg.forPage == 1 && rw::bodyptr::bodyEditFormOn( d.cfg.bodiesSpec ) )
     {
-        (void)rw::bodyptr::pointEditBodies( page, d.ing, root, d.cfg.forTask );
+        (void)rw::bodyptr::pointEditBodies( page, d.ing, root, d.cfg.forTask, crawlScopeFlags( d.cfg ) );   // #1202
     }
 }
 // LEGEND-FLAG-BUDGET (owner 12-04): the --for page is served in the DEFAULT legend posture when no --legend is spelled AND when the
@@ -6677,6 +6675,7 @@ inline std::string forPageCall( const rw::Config& cfg )
         // rides as typed; --legend=full rides as it always did
         call += " " + rw::nextFlag( "--legend=", cfg.legendSpelled == "last" ? cfg.legendSpelled : std::string_view( cfg.legend ) );
     }
+    call += crawlScopeFlags( cfg );   // #1202: the page replays the corpus this run crawled (empty at the defaults)
     return call;
 }
 // X2 INLINE-GUARD 3a SPILL (outputceiling.h inlineCapBytes): the cap page 1 of THIS call is held to; 0 when it does not apply. It applies
@@ -6776,7 +6775,7 @@ inline std::string forUncappedEditRead( const MainDispatch& d, const std::string
     today.page                  = 1;
     std::string pageOne         = doc;
     (void)rw::forpages::pageAnswer( pageOne, today );
-    return rw::bodyptr::editFormRead( std::move( pageOne ), d.ing, root, d.cfg.forTask );
+    return rw::bodyptr::editFormRead( std::move( pageOne ), d.ing, root, d.cfg.forTask, crawlScopeFlags( d.cfg ) );   // #1202
 }
 inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0, std::string* sites = nullptr )
 {
@@ -6801,7 +6800,8 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
         ask.capPercent   = 0;
         ask.classCap     = true;
         // every page plans page 1 the same way, so the pointer rows apply whatever page is asked (forBodyPointers serves page 1 only)
-        ask.bodyPointers = [ &d, root, editRead ]( std::string& page ) { (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, editRead ); };
+        ask.bodyPointers = [ &d, root, editRead ]( std::string& page )
+        { (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, editRead, crawlScopeFlags( d.cfg ) ); };   // #1202
         const rw::lookupgate::Lookup cls = rw::lookupgate::lookupClass( cfg.forTask );
         if( cls == rw::lookupgate::Lookup::WhoCalls )
         {
@@ -7238,7 +7238,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
         if( !d.cfg.signaturesOnly && rw::keybody::keyBodyOn() )
         {
             const std::string_view keyRoot = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
-            (void)rw::keybody::insertKeyBodies( doc, d.ing, d.cfg.forTask, keyRoot, d.redactPtr, &r.ledger );
+            (void)rw::keybody::insertKeyBodies( doc, d.ing, d.cfg.forTask, keyRoot, d.redactPtr, &r.ledger, crawlScopeFlags( d.cfg ) );   // #1202
         }
         if( std::optional<std::string> early = forEarlyStopPage( d, doc ) )   // RT2 ES: a proven leading block ends page 1
         {
@@ -7504,7 +7504,8 @@ std::optional<int> runTargetedViews( const MainDispatch& d )
                      rw::legoClosureLegendComment( g.implementors, g.implementorBound, focus ).c_str() );   // lane lego-transitive: present-only, the deeper rows
         const std::string legoTargetedAttr = rw::unprovenDefsAttrXml( legoUnprovenDefs ) + rw::graphCountFloorAttrXml( g );   // outlives the call
         packLego( stdout, ing, g.implementors, flat, 1, d.redactPtr, &legoImpure, focus, /*withPaths=*/true, tvRootArg,
-                  rw::LegoTargetedArgs( legoTargetedAttr, cfg.pageLimit, cfg.pageOffset, &g.implementorBound ).withMainRows( g.rubyMainMixins ).withDecidedOutside( g.baseOutsideClauses ) );   // H1 + M15: residue, gauge, marker; the deeper-row page
+                  rw::LegoTargetedArgs( legoTargetedAttr, cfg.pageLimit, cfg.pageOffset, &g.implementorBound ).withMainRows( g.rubyMainMixins ).withDecidedOutside( g.baseOutsideClauses )
+                      .withCrawlScope( crawlScopeFlags( cfg ) ) );   // H1 + M15: residue, gauge, marker; the deeper-row page; #1202
         rw::emitRaw( stdout, "</ctx>" );
         reportRedactions( stderr, d.redactCounts );      // W3-N1: a contract <m> sig is a redacting seam — disclose the tally
         return 0;
@@ -7705,12 +7706,14 @@ std::optional<int> runPackTask( const MainDispatch& d )
         forChurn.assign( ing.files.size(), 0u );
     }
 
-    PackTaskInputs in;
+    const std::string packCrawlScope = crawlScopeFlags( cfg );   // #1202: outlives the PackTaskInputs that views it
+    PackTaskInputs    in;
     in.budgetTokens         = cfg.tokenBudget;        // F5: stays std::size_t end-to-end (0 ⇒ the shared default)
     in.softTarget           = cfg.tokenBudget > 0 && cfg.partitionCount == 0;   // forbudget-soft: the caller's budget is a soft target
     in.compactLegend        = cfg.legend == "compact" && !cfg.json;   // L1 fix round: the ladder prices what the compact layer delivers
     in.sigLadderBudgetBytes = cfg.packBudgetBytes;
     in.compress             = cfg.compress;
+    in.crawlScope           = packCrawlScope;   // #1202: the pointer rows' next= replays the corpus
     in.fanIn                = d.fanInPtr;
     in.impure               = d.impurePtr;
     in.churn                = &forChurn;

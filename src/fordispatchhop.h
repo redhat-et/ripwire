@@ -998,7 +998,7 @@ inline DispatchHopRender renderForDispatchHop( const IngestResult& ing, const Gr
         x += " capped=\"";
         x += ( shown < prod.size() || made.size() < madeTotal || heldShown < held.size() || heldCut ) ? "1" : "0";
         x += '"';
-        x += nextAttrXml( nextFlag( "--whereis=", r.calleeName ) );
+        x += nextAttrXml( nextFlag( "--whereis=", r.calleeName ) + std::string( bodyIn.crawlScope ) );   // #1202: the follow-up reads the same corpus
         x += '>';
         for( std::size_t i = 0; i < shown; ++i )
         {

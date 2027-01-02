@@ -271,7 +271,8 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
         x += '"';
     }
     x += page1 ? " page1=\"1\"" : "";
-    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) );   // a spelled --answer-grade= rides it
+    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg )
+                          + crawlScopeFlags( cfg ) );   // a spelled --answer-grade= rides it; #1202: and the crawl scope
     x += "/>";
     return x;
 }
@@ -367,7 +368,7 @@ std::optional<std::string> forEarlyStopPage( const MainDispatch& d, const std::s
     const std::string_view windowClause = attrOf( open, "windows" ) == "1" ? rw::kForCompactWindowHandoffLegend : std::string_view{};
     const std::string legend = "<!-- ripwire for schema=ripwire.for/v1 (page 1, early): task= the query, at= this commit"
                              + std::string( rw::kForCompactSubjectCallerHopLegend ) + std::string( windowClause ) + " -->";
-    const std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg );
+    const std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + crawlScopeFlags( cfg );   // #1202: the page replays this run's corpus
     return rw::forpages::earlyFirstPage( doc, { .pageBytes = cfg.forPageBytes, .page = 1, .call = call }, keyGroupEndBlock( doc, lead->index ), legend );
 }
 
@@ -484,7 +485,8 @@ inline void continueRootNext( std::string& doc, const rw::Config& cfg )
     {
         return;
     }
-    const std::string next = rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --offset=" + std::string( k ) + forSubjectNextFlag( cfg ) );
+    const std::string next = rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --offset=" + std::string( k ) + forSubjectNextFlag( cfg )
+                                              + crawlScopeFlags( cfg ) );   // #1202: the re-ask reads the same corpus
     const std::size_t at   = open.find( " next=\"" );
     if( at == std::string_view::npos )
     {
@@ -646,7 +648,8 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
     if( rw::keybody::keyBodyOn() && rw::forroute::isCallGraphKind( ra.rd.kind ) )   // S2: a where-defined answer is the location, a literal's is its lines
     {
         const std::string_view          keyRoot = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
-        const rw::keybody::KeyBodies    kb      = rw::keybody::keyBodies( d.ing, d.cfg.forTask, ra.spelling, keyRoot, d.redactPtr );
+        const rw::keybody::KeyBodies    kb      = rw::keybody::keyBodies( d.ing, d.cfg.forTask, ra.spelling, keyRoot, d.redactPtr,
+                                                                          crawlScopeFlags( d.cfg ) );   // #1202
         doc.insert( doc.rfind( "</" ), kb.xml );
         keyMoved = !kb.xml.empty();
     }

@@ -891,7 +891,8 @@ inline RegIndexRows regIndexOf( const IngestResult& ing )
 
 // THE RENDER: the <reg> rows a compact --for answer gains for the shown ranked rows `shownIds` and question `task` (the gate
 // above). "" when no key passes it.
-inline std::string renderRegRows( const IngestResult& ing, std::span<const NodeId> shownIds, std::string_view task )
+inline std::string renderRegRows( const IngestResult& ing, std::span<const NodeId> shownIds, std::string_view task,
+                                   std::string_view crawlScope = {} )
 {
     const RegIndexRows         idx  = regIndexOf( ing );
     const std::vector<RegKey>& keys = idx.keys;
@@ -1006,7 +1007,7 @@ inline std::string renderRegRows( const IngestResult& ing, std::span<const NodeI
         }
         if( n > kRegSiteCap )
         {
-            out += " capped=\"1\"" + nextAttrXml( nextFlag( "--grep=", ks.name ) );
+            out += " capped=\"1\"" + nextAttrXml( nextFlag( "--grep=", ks.name ) + std::string( crawlScope ) );   // #1202
         }
         if( rw::sortutil::binarySearch( idx.cut, std::string_view( ks.name ), rw::sortutil::svLess ) )
         {
@@ -1045,9 +1046,11 @@ inline std::string renderRegRows( const IngestResult& ing, std::span<const NodeI
 }
 
 // THE SPLICE: the <reg> rows go just inside the end of <sigs> (after the ranked rows they join). Returns the bytes added.
-inline std::size_t spliceRegRows( std::string& sigs, const IngestResult& ing, std::span<const NodeId> shownIds, std::string_view task )
+inline std::size_t spliceRegRows( std::string& sigs, const IngestResult& ing, std::span<const NodeId> shownIds, std::string_view task,
+                                   std::string_view crawlScope = {} )
 {
-    return spliceBeforeSigsClose( sigs, renderRegRows( ing, shownIds, task ) );
+    const std::string rows = renderRegRows( ing, shownIds, task, crawlScope );   // #1202: the rows' capped= next= replays the corpus
+    return spliceBeforeSigsClose( sigs, rows );
 }
 
 }   // namespace rw
