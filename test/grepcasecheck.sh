@@ -185,12 +185,15 @@ open('$Q/twice.xyz','w').write('foo foo baz\n')
 qrun(){ ( cd "$Q" && HOME="$H" TMPDIR="$WORK/" "$BIN" "$Q" --no-cache "$@" < /dev/null 2>/dev/null ); }
 o="$( qrun --grep=foo --case=insensitive )"
 if [ "$( unindexed_of "$o" )" = "2" ]; then ok "(Q) the positive control finds both long and repeated rows (unindexed_hits=2)"; else no "(Q) the positive control found $( unindexed_of "$o" ) rows — the arms below would prove nothing"; fi
+supof(){ printf '%s' "$1" | grep -oE 'terms_suppressed="[0-9]+"' | head -1 | grep -o '[0-9]*'; }
 o="$( qrun --grep=foo --and=BAR --case=insensitive )"
 if [ "$( unindexed_of "$o" )" = "1" ]; then ok "(Q) --and= sees a term past the 512-byte display cap"; else no "(Q) --and=BAR past byte 512 dropped the row: unindexed_hits=$( unindexed_of "$o" )"; fi
+# twice.xyz holds TWO occurrences, so the rejected raw-hit count is 2 — a row count would read 1
+if [ "$( supof "$o" )" = "2" ]; then ok "(Q) --and= rejects twice.xyz and terms_suppressed counts its 2 occurrences"; else no "(Q) --and= terms_suppressed=$( supof "$o" ) (want 2 raw hits from the two-occurrence row)"; fi
 o="$( qrun --grep=foo --not=BAR --case=insensitive )"
 if [ "$( unindexed_of "$o" )" = "1" ]; then ok "(Q) --not= sees a forbidden term past byte 512"; else no "(Q) --not=BAR past byte 512 kept the row: unindexed_hits=$( unindexed_of "$o" )"; fi
-sup="$( printf '%s' "$o" | grep -oE 'terms_suppressed="[0-9]+"' | head -1 | grep -o '[0-9]*')"
-if [ -n "$sup" ] && [ "$sup" -ge 1 ]; then ok "(Q) terms_suppressed counts RAW HITS: $sup for a 1-occurrence row"; else no "(Q) terms_suppressed absent or zero: ${sup:-absent}"; fi
+# data.xyz holds ONE occurrence: a row count and a hit count agree here, which is why the AND arm above pins the unit
+if [ "$( supof "$o" )" = "1" ]; then ok "(Q) --not= terms_suppressed=1 for the single-occurrence row"; else no "(Q) --not= terms_suppressed=$( supof "$o" ) (want 1)"; fi
 
 # ── (R) a folded-only row on the FILE'S FIRST LINE still counts as case-only (the forward cursor starts
 # pending: npos meant "not looked up yet", and 0 also meant "never searched", so offset 0 was skipped)
