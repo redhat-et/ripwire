@@ -610,7 +610,9 @@ install_codex_legend_seen_hook()
     echo "  PreToolUse / PostToolUse (^Bash\$) and SessionStart (startup|resume|clear|compact) -> $cmd"
     echo "  behavior: REWRITES a ripwire Bash command, only by inserting --legend-seen=<session file> after the binary"
     echo "            word, so its answer leaves out legend definitions this session already received (rows unchanged)."
-    echo "            Never a permission decision. RIPWIRE_LEGEND_SEEN=0 turns it off."
+    echo "            On Codex it answers permissionDecision:\"allow\" for one simple ripwire command, which Codex needs"
+    echo "            to apply the rewrite; commands with shell control or expansion characters are left untouched."
+    echo "            RIPWIRE_LEGEND_SEEN=0 turns it off."
     mk_tmp "$settings"
     if "$jqBin" --arg cmd "$cmd" --arg n "ripwire-codex-legend-seen.sh" "$jqIsScript"'
         .hooks //= {} |

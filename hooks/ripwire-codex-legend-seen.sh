@@ -7,9 +7,10 @@
 #   SessionStart (startup|resume|clear|compact) -> forgets the FILE (Codex has no PreCompact; its compact source is it)
 # Codex's own state dir keeps its sessions apart from Claude Code's: ${RIPWIRE_LEGEND_STATE:-${RIPWIRE_HOME:-~/.ripwire}/legend-seen-codex}.
 # Codex applies updatedInput only when permissionDecision:"allow" accompanies it, so this adapter adds that field only
-# beside updatedInput. It is not an approval bypass: Codex still runs the rewritten call through its normal approval
-# policy after applying the input. Any output without updatedInput has any permission field removed. Any surprise ->
-# silence, exit 0.
+# when the whole command is one simple ripwire command and the shared hook rewrites it. A command holding shell control
+# or expansion characters is left untouched, because allowing a compound command would approve what follows ripwire too.
+# It is not an approval bypass: Codex still runs the rewritten call through its normal approval policy after applying
+# the input. Any output without updatedInput has any permission field removed. Any surprise -> silence, exit 0.
 set -u
 
 dir="$( cd "$( dirname "$0" )" && pwd )"
@@ -21,12 +22,22 @@ export RIPWIRE_LEGEND_STATE="${RIPWIRE_LEGEND_STATE:-${RIPWIRE_HOME:-${HOME:+$HO
 input="$( printf '%s' "$input" | jq -c 'if (.tool_response | type) == "string" then .tool_response = { stdout: .tool_response }
                                         elif (.tool_response | type) == "object" and (.tool_response.stdout | not) and (.tool_response.output | type) == "string"
                                         then .tool_response.stdout = .tool_response.output else . end' 2>/dev/null )" || exit 0
+# A PreToolUse allow must cover one simple command only. Reject every character that can separate, redirect or expand
+# into another command before asking the shared hook for a rewrite; PostToolUse and SessionStart still run normally.
+ev="$( printf '%s' "$input" | jq -r '.hook_event_name // ""' 2>/dev/null )" || exit 0
+if [ "$ev" = "PreToolUse" ]; then
+    cmd="$( printf '%s' "$input" | jq -r '.tool_input.command // "" | tostring' 2>/dev/null )" || exit 0
+    case "$cmd" in
+        *';'*|*'&'*|*'|'*|*'<'*|*'>'*|*'$'*|*'`'*|*$'\n'*|*$'\r'*) exit 0 ;;
+    esac
+fi
 out="$( printf '%s' "$input" | "$dir/ripwire-legend-seen.sh" )" || exit 0
 [ -n "$out" ] || exit 0
 # The shared hook never sets permissionDecision. Add Codex's required envelope only for its updatedInput, and strip any
 # stray permission field otherwise so a future shared-hook change cannot widen permissions without a rewrite.
-printf '%s\n' "$out" | jq -c '
-    if (.hookSpecificOutput | type) == "object"
+printf '%s\n' "$out" | jq -c --arg ev "$ev" '
+    if $ev == "PreToolUse"
+       and (.hookSpecificOutput | type) == "object"
        and (.hookSpecificOutput | has("updatedInput"))
        and (.hookSpecificOutput.updatedInput | type) == "object"
     then .hookSpecificOutput.permissionDecision = "allow"

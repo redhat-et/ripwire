@@ -4,8 +4,9 @@
 # The shared shell hook (hooks/ripwire-legend-seen.sh, gated by legendseenhookcheck.sh) owns every rule; the ports only
 # translate a client's payload into it. So the arms here hold the translation and the posture, the same way:
 #   (A) Codex: hooks/ripwire-codex-legend-seen.sh records what a Codex PostToolUse received (tool_response as a string
-#       or as {output}), names the FILE on the next PreToolUse with Codex's required
-#       permissionDecision:"allow" envelope, strips permission fields when there is no updatedInput, forgets on
+#       or as {output}), names the FILE on the next PreToolUse with Codex's required permissionDecision:"allow" envelope
+#       only for one simple ripwire command, leaves commands carrying shell control/expansion characters completely
+#       untouched (no rewrite and no allow), strips permission fields when there is no updatedInput, forgets on
 #       SessionStart compact, keeps its state apart from Claude Code's, and honours RIPWIRE_LEGEND_SEEN=0
 #   (B) the installers, DEFAULT-ON since owner ruling 111 (2026-11-20): --hook / --codex --hook REGISTER it, as do
 #       --hook-legend-seen (Claude), --codex --hook-legend-seen and --opencode --hook-legend-seen, once each however
@@ -74,6 +75,26 @@ if [ "$got" = "ripwire --legend-seen=$SEEN . --callers=helper" ] && printf '%s' 
     ok "(A) Codex second call: updatedInput names the FILE after the binary word, with permissionDecision allow"
 else no "(A) Codex rewrite wrong: $out"; fi
 
+# An allow for a compound Bash call would also approve everything after ripwire. Every character that can separate,
+# redirect or expand into another command must therefore produce NO output: no rewrite and no permission decision.
+UNSAFE_CMDS=(
+    'ripwire . && touch x'
+    'ripwire . --callers=helper; touch x'
+    'ripwire . --callers=helper & touch x'
+    'ripwire . --callers=helper | cat'
+    'ripwire . --callers=helper > /tmp/ripwire-hook-out'
+    'ripwire . --callers=helper < /dev/null'
+    'ripwire . --callers=helper $(touch x)'
+    'ripwire . --callers=helper `touch x`'
+    $'ripwire . --callers=helper\n touch x'
+)
+for unsafe in "${UNSAFE_CMDS[@]}"; do
+    out="$( cxpre "$unsafe" | cx )"
+    shown="$( printf '%s' "$unsafe" | tr '\n' ' ' )"
+    if [ -z "$out" ]; then ok "(A) Codex unsafe compound command untouched (no rewrite, no allow): $shown"
+    else no "(A) Codex unsafe compound command emitted a rewrite or permission decision: $shown -> $out"; fi
+done
+
 # The allow value is not an independent approval. Codex's PreToolUse parser discards updatedInput unless allow accompanies
 # it, and its normal approval flow still runs afterwards. Pin the adapter shape independently of the shared hook: every
 # other field survives, allow is added only beside updatedInput, and a stray permission field without updatedInput is
@@ -97,6 +118,10 @@ got="$( fake_out "$(cxpre "$C1")" "$FAKE_WITHOUT" )"
 if [ "$got" = "$( printf '%s' "$FAKE_WITHOUT" | jq -c 'del(.hookSpecificOutput.permissionDecision)' )" ]; then
     ok "(A) Codex adapter: permissionDecision is stripped when no updatedInput is present"
 else no "(A) Codex adapter kept or altered a permission field without updatedInput: $got"; fi
+got="$( fake_out "$( cxpre 'ripwire . && touch x' )" "$FAKE_WITH" )"
+if [ -z "$got" ]; then
+    ok "(A) Codex adapter refuses a fake rewrite for ripwire . && touch x before consulting the shared hook"
+else no "(A) Codex adapter accepted a fake rewrite for a compound command: $got"; fi
 ( cd "$REPO" && env PATH="$HPATH" bash -c "$rewritten" ) >"$TMP/cx.out" 2>/dev/null; rc=$?
 if [ "$rc" -eq 0 ] && [ "$( wc -c <"$TMP/cx.out" | tr -d ' ' )" -lt "$PLAINB" ] && [ "$( strip "$TMP/cx.out" )" = "$( strip "$TMP/plain" )" ]; then
     ok "(H) Codex rewritten call: rc 0, $( wc -c <"$TMP/cx.out" | tr -d ' ' ) B against $PLAINB B, rows byte-identical"
