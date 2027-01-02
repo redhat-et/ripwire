@@ -196,7 +196,7 @@ help@--qsubject --def-sigs 875a3803285cc9a7fe96cc67c0d0778ff2888aad9f2c84c325053
 help@--quality-ack --dmm 688657df1821f867cd64f74fc1413cdab888a3bf8ccca5416b7654f9e10565cf
 help@--quality-baseline --dead-code 16b8253feca3aace6a14b5050f1b45ad25b9465548c191bad12e50e79a8007b4
 help@--quality-delta --show-stale 9bcd32afa5a2aa1060a926238ae951dbfb3a919be39ae15cb9a0f79c460d7a8f
-help@--quality-delta#2 --quality-delta 73e9a0f4b339548d86152992815ed257c436b7bc950db53678fe4f576248b046
+help@--quality-delta#2 --quality-delta f7aaba10c14ccb2f1751511763afe4b4e8dff412b933b35440c028b54f3a49ac
 help@--quality-kinds --quality-delta#2 2b6d9b1c814e08d197a8a35c8503c40d3944081da7302df5c01e77114e5ba41e
 help@--quality-off --quality-kinds 8b6fd5778e315dedcc085264622e45ab287e0d6e42fe276ced45f4cd87a91ef8
 help@--quality-panel --ensemble a239a4bd79761e83eae37c973f996738312e659c8559cbbc88739166d335ee93
@@ -413,7 +413,7 @@ help_all@--qsubject --def-sigs 4581a700b7b949fcb867f150d266b66eaae599f52ddc9583b
 help_all@--quality-ack --dmm 664faed73e13659e253111ad3f08b1cd9378e207ea79802d7d3e7bda3df544c7
 help_all@--quality-baseline --dead-code d2349f7adfd25011eb1ecaa4a3748ec993f1e8acbc0f7ec973568673c1f9ea43
 help_all@--quality-delta --show-stale 88b8c8a4183cd1cc072168e698c055c5885764c6f5d235263c392caec27a63d0
-help_all@--quality-delta#2 --quality-delta 07e361042d70febb8a4b8fefc0fb90ea8e70d423a6a82abec24d6a8721685799
+help_all@--quality-delta#2 --quality-delta f8812b3d3287d7f73610389fe79701a2fda0ae9d6900447bc6b08ac02daf6959
 help_all@--quality-kinds --quality-delta#2 7f83a0057b133fd5d7da33fb8290a771b03b82a75c3e8cc97c8815ef97da554e
 help_all@--quality-off --quality-kinds cc66d45188e2447834047cef64fb634a26f0b4e5eae442b4490ba3df1bdc4c84
 help_all@--quality-panel --ensemble 1e5ab620fe164ce25bca14acdfd646d7b4e0b2fb6e11c77930f40ceee551c750
@@ -439,7 +439,7 @@ help_all@--signatures-only --sections 0e22478602ac78b43bb37163c6a8e33f859ce6f1ae
 help_all@--since --cochange-groups 0e8497d937cbd2bf4c27a8f9474748b5cce76e8a6d3889d9c2541cb922c15d31
 help_all@--situ --exercises ae138d05cd2dd0a1097e89234c3091dc7ef186664d742927006aa1e9a655d558
 help_all@--skeleton --qsubject 3954a0fb18ddd73469226f4d249b66a4d72698b92d4e68d4c1851754b88edfd7
-help_all@--skipped --agent ab3999a9f88f7c5270ff6c5f41facd3c7deec048c3c0deac6004fa15a79a37b7
+help_all@--skipped --agent ab897535636cb6cb1b07b8d297ea01072e23a9e627399878d9044d93247ddfe2
 help_all@--slice --safe-delete aa72e7c81be8b723645314e2f3b1455ef8cdcaab013d18ecd1b7a4046d125745
 help_all@--slice-depth --slice-flow 5e2b66dfbc4444c2964502a5ab4345c9d5f395632816f464b672e0247329f823
 help_all@--slice-flow --slice 7d7c37810a7c6a0f389ce9f12dfdb770355f53debb4baaf55e209a5354d66ce8
