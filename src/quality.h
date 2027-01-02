@@ -8521,6 +8521,84 @@ inline std::string unscannedLangs( const IngestResult& ing, std::string_view roo
     return out;
 }
 
+// Per-file lists moved into one, in file-id order: the order a one-thread pass over the files appended them in.
+template <class T>
+inline std::vector<T> concatInFileOrder( std::vector<std::vector<T>>& perFile )
+{
+    std::size_t total = 0;
+    for( const std::vector<T>& one : perFile )
+    {
+        total += one.size();
+    }
+    std::vector<T> all;
+    all.reserve( total );
+    for( std::vector<T>& one : perFile )
+    {
+        rw::appendMoved( all, one );
+    }
+    return all;
+}
+
+// What the walks of this process did (RIPWIRE_STATS: the quality-file-walk line): walks run, files read, the last worker count;
+// and how often each whole-tree scan beside the walk (scanFilesOnWorkers) started threads: the enum and name tables, the loop sites.
+// Every field is atomic: an MCP snapshot prefetch and a request's own walk can run at once, each bumping these.
+struct FileWalkCounts
+{
+    std::atomic<std::uint32_t> walks{ 0 }, workers{ 0 };
+    std::atomic<std::uint32_t> filesRead{ 0 };   // counted by the workers
+    std::atomic<std::uint32_t> pooledTables{ 0 }, pooledLoops{ 0 };
+};
+inline FileWalkCounts& fileWalkCounts() noexcept
+{
+    static FileWalkCounts counts;
+    return counts;
+}
+
+// NO WALK (each accessor then runs its own pass on this thread, as before): RIPWIRE_QD_SERIAL=1 (the kill switch, read once per
+// process), a multi-root ingest (a body pass reads a file's labeled path and the defect scan its disk path: one read cannot
+// stand for both), and an armed dependency log (infra/depwatch.h: its rows are in read order, which the walk's workers would shuffle).
+inline bool fileWalkDeclined( const IngestResult& ing )
+{
+    static const bool killSwitch = std::getenv( "RIPWIRE_QD_SERIAL" ) != nullptr;
+    return killSwitch || !ing.realPaths.empty() || depwatch::armed();
+}
+
+// visit( k ) for every k below n on `workers` workers. A visit's throw is rethrown here for the lowest k: the serial loop's.
+template <class Visit>
+inline void visitOnWorkers( std::size_t n, std::size_t workers, Visit&& visit )
+{
+    std::vector<std::exception_ptr> threw( n );
+    rw::parallelFor( n, workers, filewalk::kFilesPerClaim, [ & ]( std::size_t k ) noexcept
+    {
+        try
+        {
+            visit( k );
+        }
+        catch( ... )
+        {
+            threw[k] = std::current_exception();
+        }
+    } );
+    for( const std::exception_ptr& e : threw )
+    {
+        if( e )
+        {
+            std::rethrow_exception( e );
+        }
+    }
+}
+
+// A whole-tree scan beside the walk: visit( k ) for each of the n files the scan chose, on the walk's workers. It writes only
+// slot k, and the caller merges the slots in order, so the answer is the one-worker answer for any count. One worker, so this
+// thread in file order, where the walk is declined. `pooled` counts the scans that started threads.
+template <class Visit>
+inline void scanFilesOnWorkers( const IngestResult& ing, std::size_t n, std::atomic<std::uint32_t>& pooled, Visit&& visit )
+{
+    const std::size_t workers = fileWalkDeclined( ing ) ? 1 : filewalk::workersFor( n );
+    pooled.fetch_add( rw::parallelForStartsThreads( n, workers, filewalk::kFilesPerClaim ) ? 1 : 0, std::memory_order_relaxed );
+    visitOnWorkers( n, workers, visit );
+}
+
 // The tree-wide tables the defect-shape scanners judge a file against, from one read of the C-family files.
 // unhandled-arm's closed sets: every enum the index's C-family files define with its enumerators written out (a switch in
 // one file decides an enum another file defines). count-drift's name sets: every string-literal array of names those
@@ -8534,27 +8612,34 @@ struct DefectTreeTables
 };
 inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline )
 {
-    DefectTreeTables                  t;
-    std::vector<defectshape::NameSet> nameSets;
+    PROFILE_SCOPE_DESCRIBE( "qd: C-family enum and name tables (one read per file, on the workers)" );
+    std::vector<std::uint32_t> files;
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         const DefectScan scan = defectScanOf( relForHash( ing.files[f], root ) );
-        if( !fileIsInBaseline( fileInBaseline, f ) || ( scan != DefectScan::Cpp && scan != DefectScan::C ) )
+        if( fileIsInBaseline( fileInBaseline, f ) && ( scan == DefectScan::Cpp || scan == DefectScan::C ) )
         {
-            continue;
-        }
-        const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
-        if( bytes )
-        {
-            for( auto& d : defectshape::cEnumsOf( *bytes ) )
-            {
-                t.enums.add( std::move( d ) );
-            }
-            defectshape::appendNameSetsOfCpp( *bytes, nameSets );
+            files.push_back( f );
         }
     }
+    std::vector<std::vector<defectshape::detail::EnumDef>> enumsOf( files.size() );
+    std::vector<std::vector<defectshape::NameSet>>         nameSetsOf( files.size() );
+    scanFilesOnWorkers( ing, files.size(), fileWalkCounts().pooledTables, [ & ]( std::size_t k )
+    {
+        const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, files[k] ) );
+        if( bytes )
+        {
+            enumsOf[k] = defectshape::cEnumsOf( *bytes );
+            defectshape::appendNameSetsOfCpp( *bytes, nameSetsOf[k] );
+        }
+    } );
+    DefectTreeTables t;
+    for( defectshape::detail::EnumDef& d : concatInFileOrder( enumsOf ) )
+    {
+        t.enums.add( std::move( d ) );
+    }
     t.enums.seal();
-    t.names = defectshape::NameSetTable( std::move( nameSets ) );
+    t.names = defectshape::NameSetTable( concatInFileOrder( nameSetsOf ) );
     return t;
 }
 
@@ -8900,37 +8985,6 @@ inline FactNeeds judgeNeeds( const KindScope& scope )
 {
     return { .codeLoc = true, .publicApi = true, .defects = kindSelected( scope.kinds, "defect-shape" ) && scope.macroOverride == nullptr,
              .macroIds = kindSelected( scope.kinds, "dead-code" ), .trailingDefault = true, .similarRun = kindSelected( scope.kinds, "params" ) };
-}
-
-// Per-file lists moved into one, in file-id order: the order a one-thread pass over the files appended them in.
-template <class T>
-inline std::vector<T> concatInFileOrder( std::vector<std::vector<T>>& perFile )
-{
-    std::size_t total = 0;
-    for( const std::vector<T>& one : perFile )
-    {
-        total += one.size();
-    }
-    std::vector<T> all;
-    all.reserve( total );
-    for( std::vector<T>& one : perFile )
-    {
-        rw::appendMoved( all, one );
-    }
-    return all;
-}
-
-// What the walks of this process did (RIPWIRE_STATS: the quality-file-walk line): walks run, files read, the last worker count.
-// Every field is atomic: an MCP snapshot prefetch and a request's own walk can run at once, each bumping these.
-struct FileWalkCounts
-{
-    std::atomic<std::uint32_t> walks{ 0 }, workers{ 0 };
-    std::atomic<std::uint32_t> filesRead{ 0 };   // counted by the workers
-};
-inline FileWalkCounts& fileWalkCounts() noexcept
-{
-    static FileWalkCounts counts;
-    return counts;
 }
 
 // QD-SPEED-2 — THE PER-FILE PASS DRIVER: one walk's inputs and slots. Before, each wanted value was its own whole-tree pass on
@@ -9350,15 +9404,6 @@ inline FactNeeds Facts::unheld( FactNeeds needs ) const noexcept
     return needs;
 }
 
-// NO WALK (each accessor then runs its own pass on this thread, as before): RIPWIRE_QD_SERIAL=1 (the kill switch, read once per
-// process), a multi-root ingest (a body pass reads a file's labeled path and the defect scan its disk path: one read cannot
-// stand for both), and an armed dependency log (infra/depwatch.h: its rows are in read order, which the walk's workers would shuffle).
-inline bool fileWalkDeclined( const IngestResult& ing )
-{
-    static const bool killSwitch = std::getenv( "RIPWIRE_QD_SERIAL" ) != nullptr;
-    return killSwitch || !ing.realPaths.empty() || depwatch::armed();
-}
-
 inline void Facts::gather( const IngestResult& ing, FactNeeds needs )
 {
     needs = unheld( needs );
@@ -9367,29 +9412,11 @@ inline void Facts::gather( const IngestResult& ing, FactNeeds needs )
         return;
     }
     PROFILE_SCOPE_DESCRIBE( "qd: gather (every per-file fact, one read per file, on the workers)" );
-    FileWalk                        walk( ing, root_, needs );
-    const std::size_t               workers = filewalk::workersFor( ing.files.size() );
-    std::vector<std::exception_ptr> threw( ing.files.size() );   // a visit's throw, rethrown below for the lowest file: the serial loop's
-    rw::parallelFor( ing.files.size(), workers, filewalk::kFilesPerClaim, [ & ]( std::size_t f ) noexcept
-    {
-        try
-        {
-            walk.visit( std::uint32_t( f ) );
-        }
-        catch( ... )
-        {
-            threw[f] = std::current_exception();
-        }
-    } );
+    FileWalk          walk( ing, root_, needs );
+    const std::size_t workers = filewalk::workersFor( ing.files.size() );
+    visitOnWorkers( ing.files.size(), workers, [ & ]( std::size_t f ) { walk.visit( std::uint32_t( f ) ); } );
     fileWalkCounts().walks.fetch_add( 1, std::memory_order_relaxed );
     fileWalkCounts().workers.store( std::uint32_t( workers ), std::memory_order_relaxed );
-    for( const std::exception_ptr& e : threw )
-    {
-        if( e )
-        {
-            std::rethrow_exception( e );
-        }
-    }
     adoptWalk( walk );
 }
 

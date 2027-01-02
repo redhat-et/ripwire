@@ -39,17 +39,18 @@ struct SiteAt
     order::RankKey  listKey;
 };
 
-// Every super-linear site of the baseline files (all files when null), sorted by (anchor, site). Files of a language with
-// no table, or whose table is off, are not read.
-inline std::vector<SiteAt> sitesOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline )
+// One file the scan reads: its language's table, and whether its sites band Small.
+struct ScanTarget
 {
-    std::vector<SiteAt> out;
-    if( qualityOffNames( "super-linear" ) )
-    {
-        return out;
-    }
-    const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
-    const DefSpansByFile spans  = defSpansByFile( ing, byFile );   // the file's defs once, not once per site (defectSitesOf's row 3)
+    std::uint32_t              file;
+    const loopfacts::LoopLang* table;
+    bool                       smallFile;   // SL-RANK: a test/bench file's sites band Small
+};
+
+// The files to read, in id order: the baseline ones that hold a definition and whose language has a table that is on.
+inline std::vector<ScanTarget> scanTargets( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, const SymbolsByFile& byFile )
+{
+    std::vector<ScanTarget>             targets;
     std::array<std::int8_t, kLangCount> killed;
     killed.fill( -1 );   // per language: -1 not asked yet, 0 on, 1 the kill switch names its table
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
@@ -58,10 +59,9 @@ inline std::vector<SiteAt> sitesOf( const IngestResult& ing, std::string_view ro
         {
             continue;
         }
-        const std::string_view          rel  = relForHash( ing.files[f], root );
-        const Lang                      lang = langOfPath( rel );
+        const std::string_view           rel   = relForHash( ing.files[f], root );
+        const Lang                       lang  = langOfPath( rel );
         const loopfacts::LoopLang* const table = loopfacts::loopLangOf( lang );
-        const bool                      smallFile = pathTierOf( rel ) == PathTier::TestOrBench;   // SL-RANK: a test/bench file's sites band Small
         if( table == nullptr || table->status == loopfacts::Status::Off )
         {
             continue;
@@ -71,59 +71,85 @@ inline std::vector<SiteAt> sitesOf( const IngestResult& ing, std::string_view ro
         {
             killed[li] = qualityOffNames( std::string( "super-linear:" ) + langTag( lang ) ) ? 1 : 0;   // once per language, not per file
         }
-        if( li >= killed.size() || killed[li] == 1 )
+        if( li < killed.size() && killed[li] == 0 )
         {
-            continue;
-        }
-        const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
-        if( !bytes )
-        {
-            continue;   // an unreadable file holds no site on this side; the other side reads it the same way
-        }
-        const std::string_view          src = *bytes;
-        std::vector<defectshape::Span>  fnSpans;
-        for( NodeId i : byFile[f] )
-        {
-            const Symbol& s = ing.symbols[i];
-            if( ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && s.endByte <= src.size() )
-            {
-                fnSpans.push_back( { s.sigStartByte, s.endByte } );
-            }
-        }
-        loopfacts::ScanStats              stats;
-        const std::vector<loopfacts::LoopSite> sites = loopfacts::scanFile( *table, src, fnSpans, stats );
-        qscanAdd( qualityScanCounters().loopReads, stats.reads );
-        std::vector<std::uint32_t>        lineHeads;   // one table per file: a site's line is a binary search, not a count from byte 0
-        for( const loopfacts::LoopSite& st : sites )
-        {
-            const NodeId owner = enclosingDefOf( spans, f, st.startByte );
-            if( owner == kNoNode )
-            {
-                continue;   // a loop at file scope: no definition to anchor it on (stated miss)
-            }
-            if( lineHeads.empty() )
-            {
-                lineHeads.push_back( 0 );
-                for( std::uint32_t b = 0; b < src.size(); ++b )
-                {
-                    if( src[b] == '\n' )
-                    {
-                        lineHeads.push_back( b + 1 );
-                    }
-                }
-            }
-            const auto          lineIt = rw::sortutil::upperBound( lineHeads, st.startByte );
-            const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineHeads.begin() );
-            SiteAt              rec;
-            rec.at      = { { qualityKey( ing, owner, root ), siteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
-            rec.listKey = st.rank;
-            if( smallFile )
-            {
-                rec.listKey.band = order::SizeBand::Small;
-            }
-            out.push_back( std::move( rec ) );
+            targets.push_back( { f, table, pathTierOf( rel ) == PathTier::TestOrBench } );
         }
     }
+    return targets;
+}
+
+// One file's sites, in the scanner's order. An unreadable file holds no site on this side; the other side reads it the same way.
+inline std::vector<SiteAt> sitesOfFile( const IngestResult& ing, std::string_view root, const ScanTarget& target, const SymbolsByFile& byFile, const DefSpansByFile& spans )
+{
+    const std::uint32_t              f = target.file;
+    std::vector<SiteAt>              out;
+    const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
+    if( !bytes )
+    {
+        return out;
+    }
+    const std::string_view         src = *bytes;
+    std::vector<defectshape::Span> fnSpans;
+    for( NodeId i : byFile[f] )
+    {
+        const Symbol& s = ing.symbols[i];
+        if( ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && s.endByte <= src.size() )
+        {
+            fnSpans.push_back( { s.sigStartByte, s.endByte } );
+        }
+    }
+    loopfacts::ScanStats                   stats;
+    const std::vector<loopfacts::LoopSite> sites = loopfacts::scanFile( *target.table, src, fnSpans, stats );
+    qscanAdd( qualityScanCounters().loopReads, stats.reads );
+    std::vector<std::uint32_t> lineHeads;   // one table per file: a site's line is a binary search, not a count from byte 0
+    for( const loopfacts::LoopSite& st : sites )
+    {
+        const NodeId owner = enclosingDefOf( spans, f, st.startByte );
+        if( owner == kNoNode )
+        {
+            continue;   // a loop at file scope: no definition to anchor it on (stated miss)
+        }
+        if( lineHeads.empty() )
+        {
+            lineHeads.push_back( 0 );
+            for( std::uint32_t b = 0; b < src.size(); ++b )
+            {
+                if( src[b] == '\n' )
+                {
+                    lineHeads.push_back( b + 1 );
+                }
+            }
+        }
+        const auto          lineIt = rw::sortutil::upperBound( lineHeads, st.startByte );
+        const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineHeads.begin() );
+        SiteAt              rec;
+        rec.at      = { { qualityKey( ing, owner, root ), siteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
+        rec.listKey = st.rank;
+        if( target.smallFile )
+        {
+            rec.listKey.band = order::SizeBand::Small;
+        }
+        out.push_back( std::move( rec ) );
+    }
+    return out;
+}
+
+// Every super-linear site of the baseline files (all files when null), sorted by (anchor, site). Files of a language with
+// no table, or whose table is off, are not read. The files are scanned on the walk's workers and joined in id order.
+inline std::vector<SiteAt> sitesOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline )
+{
+    if( qualityOffNames( "super-linear" ) )
+    {
+        return {};
+    }
+    PROFILE_SCOPE_DESCRIBE( "qd: super-linear sites (one read per file, on the workers)" );
+    const SymbolsByFile              byFile  = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
+    const DefSpansByFile             spans   = defSpansByFile( ing, byFile );   // the file's defs once, not once per site (defectSitesOf's row 3)
+    const std::vector<ScanTarget>    targets = scanTargets( ing, root, fileInBaseline, byFile );
+    std::vector<std::vector<SiteAt>> sitesPerFile( targets.size() );
+    scanFilesOnWorkers( ing, targets.size(), fileWalkCounts().pooledLoops, [ & ]( std::size_t k ) { sitesPerFile[k] = sitesOfFile( ing, root, targets[k], byFile, spans ); } );
+    std::vector<SiteAt> out = concatInFileOrder( sitesPerFile );
     std::stable_sort( out.begin(), out.end(), []( const SiteAt& a, const SiteAt& b ) { return a.at.key < b.at.key; } );
     return out;
 }

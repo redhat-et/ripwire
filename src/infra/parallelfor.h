@@ -17,7 +17,10 @@
 
 namespace rw
 {
-// `workers` counts this thread: one worker (or n <= chunk) runs the plain loop and creates no thread. A thread the
+// Does parallelFor start threads: more than one worker, and more than one claim of work.
+constexpr bool parallelForStartsThreads( std::size_t n, std::size_t workers, std::size_t chunk ) noexcept { return workers > 1 && n > chunk; }
+
+// `workers` counts this thread: where parallelForStartsThreads says no, it runs the plain loop and creates no thread. A thread the
 // platform refuses leaves its share to the workers that started.
 template <class Fn>
 inline void parallelFor( std::size_t n, std::size_t workers, std::size_t chunk, Fn&& fn )
@@ -31,7 +34,7 @@ inline void parallelFor( std::size_t n, std::size_t workers, std::size_t chunk, 
         }
     };
     std::vector<std::thread> pool;
-    if( workers > 1 && n > chunk )
+    if( parallelForStartsThreads( n, workers, chunk ) )
     {
         try
         {
