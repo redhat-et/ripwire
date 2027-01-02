@@ -512,6 +512,33 @@ echo "$NGOUT" | grep -q '<c n="tracked-binaries" ok="1"' && echo "$NGOUT" | grep
     && ok "G: a non-git root degrades the tracked-binaries row to ok=\"1\" non_git=\"1\"" \
     || { no "G: non-git root did not degrade cleanly"; echo "$NGOUT"; }
 
+# #1216: Visual C++ `.aps` is a resource cache built from `.rc`, never from `.cpp`. Editing `app.cpp`
+# must NOT flag `app.aps` as stale; editing `app.rc` MUST still flag `app.aps`.
+APSREPO="$TMP/apsbinrepo"; mkdir -p "$APSREPO"
+git -C "$APSREPO" init -q
+git -C "$APSREPO" config user.email "dev@x.com"
+git -C "$APSREPO" config user.name  "Dev"
+printf 'int main(){return 0;}\n' >"$APSREPO/app.cpp"
+printf '// resources\n'          >"$APSREPO/app.rc"
+printf 'APS\x00cache'            >"$APSREPO/app.aps"
+git -C "$APSREPO" add -A && git -C "$APSREPO" commit -qm "add app.cpp, app.rc, app.aps" >/dev/null
+printf 'int main(){return 1;}\n' >"$APSREPO/app.cpp"
+git -C "$APSREPO" add -A && git -C "$APSREPO" commit -qm "edit app.cpp only" >/dev/null
+
+APSOUT1="$( PATH="$BINDIR:$PATH" TMPDIR="$HAPPYCACHE" "$BINDIR/ripwire" "$APSREPO" --doctor --no-cache 2>/dev/null )"
+APSRC1=$?
+echo "$APSOUT1" | grep -q '<c n="tracked-binaries" ok="1"' && echo "$APSOUT1" | grep -q 'stale="0"' && [ "$APSRC1" -eq 0 ] \
+    && ok "G-1216: editing app.cpp does not flag tracked Visual C++ app.aps cache (ok=1, exit 0)" \
+    || { no "G-1216: editing app.cpp wrongly flagged app.aps (exit=$APSRC1)"; echo "$APSOUT1"; }
+
+printf '// resources v2\n' >"$APSREPO/app.rc"
+git -C "$APSREPO" add -A && git -C "$APSREPO" commit -qm "edit app.rc without rebuilding app.aps" >/dev/null
+APSOUT2="$( PATH="$BINDIR:$PATH" TMPDIR="$HAPPYCACHE" "$BINDIR/ripwire" "$APSREPO" --doctor --no-cache 2>/dev/null )"
+APSRC2=$?
+echo "$APSOUT2" | grep -q '<c n="tracked-binaries" ok="0"' && echo "$APSOUT2" | grep -qF 'p0="app.aps"' && echo "$APSOUT2" | grep -qF 'src0="app.rc"' && [ "$APSRC2" -eq 1 ] \
+    && ok "G-1216: editing app.rc still flags app.aps as stale against app.rc (ok=0, exit 1)" \
+    || { no "G-1216: editing app.rc did not flag app.aps (exit=$APSRC2)"; echo "$APSOUT2"; }
+
 # ── multi-root refusal (v1 single-root-only cut) ────────────────────────────────────────────────
 REPO2="$TMP/repo2"; mkdir -p "$REPO2"; echo 'int g(){return 0;}' >"$REPO2/g.cpp"
 MOUT="$( "$BIN" "$REPO" "$REPO2" --doctor --no-cache 2>&1 )"

@@ -98,6 +98,28 @@ using mention_detail::stripExt;
 // same-directory source's stem below.
 inline std::string_view stemOf( std::string_view filename ) { return stripExt( filename ); }
 
+// ASCII case-insensitive extension match (e.g. ".aps", ".rc") for Windows/MSVC artifact rules (#1216).
+inline bool hasExtCI( std::string_view filename, std::string_view ext )
+{
+    if( filename.size() < ext.size() )
+    {
+        return false;
+    }
+    const std::string_view tail = filename.substr( filename.size() - ext.size() );
+    for( std::size_t i = 0; i < ext.size(); ++i )
+    {
+        const char a  = tail[ i ];
+        const char b  = ext[ i ];
+        const char la = ( a >= 'A' && a <= 'Z' ) ? static_cast<char>( a - 'A' + 'a' ) : a;
+        const char lb = ( b >= 'A' && b <= 'Z' ) ? static_cast<char>( b - 'A' + 'a' ) : b;
+        if( la != lb )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 // one confirmed-stale (binary, dependent source) pair.
 struct StaleBinary
 {
@@ -182,8 +204,12 @@ inline BinaryStaleResult computeBinaryStaleness( const std::string& root )
 
     for( const std::string& bin : binaries )
     {
-        const std::string_view dir  = includerDir( bin );
-        const std::string_view stem = stemOf( baseNameOf( bin ) );
+        const std::string_view dir     = includerDir( bin );
+        const std::string_view binBase = baseNameOf( bin );
+        const std::string_view stem    = stemOf( binBase );
+        // Visual C++ `.aps` files are binary resource caches built from same-stem `.rc` files, never from
+        // `.cpp`/`.h`/other sources (#1216): editing `app.cpp` does not make `app.aps` stale.
+        const bool             isAps   = hasExtCI( binBase, ".aps" );
         const std::string      binCommit = lastTouchingCommit( root, bin );
         if( binCommit.empty() )
         {
@@ -201,7 +227,12 @@ inline BinaryStaleResult computeBinaryStaleness( const std::string& root )
             {
                 continue;
             }
-            if( stemOf( baseNameOf( cand ) ) != stem )
+            const std::string_view candBase = baseNameOf( cand );
+            if( stemOf( candBase ) != stem )
+            {
+                continue;
+            }
+            if( isAps && !hasExtCI( candBase, ".rc" ) )
             {
                 continue;
             }
