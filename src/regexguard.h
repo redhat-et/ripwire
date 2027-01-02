@@ -428,6 +428,30 @@ inline bool regexCharSetsIntersect( const RegexCharSet& a, const RegexCharSet& b
     return a.matchesNonAscii && b.matchesNonAscii;
 }
 
+// #1203: under icase a set matches both cases of every ASCII letter it names, so two sets the sensitive
+// screen proved disjoint (`(a|A)+`) OVERLAP. Fold the letter pairs in before the intersection test — the
+// screen's proof is about the pattern the engine actually runs, and the engine runs it folded.
+inline RegexCharSet regexCharSetFoldAscii( RegexCharSet set )
+{
+    for( unsigned char c = 'a'; c <= 'z'; ++c )
+    {
+        const unsigned char upper = static_cast<unsigned char>( c - 'a' + 'A' );
+        if( set.has( c ) || set.has( upper ) )
+        {
+            set.add( c );
+            set.add( upper );
+        }
+    }
+    return set;
+}
+
+// #1203: the one intersection question both alternation proofs ask — folded when the pattern is.
+inline bool regexCharSetsOverlapUnder( const RegexCharSet& a, const RegexCharSet& b, bool caseFold )
+{
+    return caseFold ? regexCharSetsIntersect( regexCharSetFoldAscii( a ), regexCharSetFoldAscii( b ) )
+                    : regexCharSetsIntersect( a, b );
+}
+
 // '\d' '\D' '\w' '\W' '\s' '\S' — the one-character classes ECMAScript spells with a backslash.
 inline bool regexCharSetOfShorthand( char escaped, RegexCharSet& out )
 {
@@ -846,7 +870,8 @@ enum class RegexAlternationProof
 // The selector, M2-c first: the whole-footprint proof answers with the least reading, so every alternation it
 // could already rule keeps round 5's verdict; the first-character proof only widens what is provable for the
 // branches the whole-footprint proof always refused unread.
-inline RegexAlternationProof regexAlternationProof( const std::string& pat, std::size_t bodyBegin, std::size_t closeAt, const std::vector<std::size_t>& pipes )
+inline RegexAlternationProof regexAlternationProof( const std::string& pat, std::size_t bodyBegin, std::size_t closeAt, const std::vector<std::size_t>& pipes,
+                                                    bool caseFold = false )
 {
     std::vector<std::pair<std::size_t, std::size_t>> spans;
     regexTopLevelBranchSpans( bodyBegin, closeAt, pipes, spans );
@@ -872,7 +897,7 @@ inline RegexAlternationProof regexAlternationProof( const std::string& pat, std:
             {
                 for( std::size_t b = a + 1; b < whole.size(); ++b )
                 {
-                    if( regexCharSetsIntersect( whole[ a ], whole[ b ] ) )
+                    if( regexCharSetsOverlapUnder( whole[ a ], whole[ b ], caseFold ) )
                     {
                         pairwiseDisjoint = false;
                         break;
@@ -902,7 +927,7 @@ inline RegexAlternationProof regexAlternationProof( const std::string& pat, std:
         {
             for( std::size_t b = a + 1; b < firsts.size(); ++b )
             {
-                if( regexCharSetsIntersect( firsts[ a ], firsts[ b ] ) )
+                if( regexCharSetsOverlapUnder( firsts[ a ], firsts[ b ], caseFold ) )
                 {
                     return RegexAlternationProof::Unproven;
                 }
@@ -956,7 +981,7 @@ struct RegexGroupClose
 // had (regexguardcheck.sh asserts that wording at every entry point). `unprovenAlternation` is true when the
 // group's own top-level '|' exists and the screen could not prove its branches disjoint — a fact about the
 // group's SUBTREE its parent must inherit whether or not this close refused, which regexCloseGroup folds.
-inline RegexGroupClose regexCloseGroupVerdict( const std::string& pat, std::size_t closeAt, const RegexGroupFrame& frame )
+inline RegexGroupClose regexCloseGroupVerdict( const std::string& pat, std::size_t closeAt, const RegexGroupFrame& frame, bool caseFold = false )
 {
     const RegexQuantifier quant = regexQuantifierAt( pat, closeAt + 1 );
     RegexGroupClose       out;
@@ -965,7 +990,7 @@ inline RegexGroupClose regexCloseGroupVerdict( const std::string& pat, std::size
     // The whole-footprint proof keeps running FIRST so every verdict it already made stays byte-identical; the
     // first-character proof only widens what is proven for the branches it always refused unread.
     out.unprovenAlternation = !frame.topLevelPipes.empty()
-        && regexAlternationProof( pat, frame.bodyBegin, closeAt, frame.topLevelPipes ) == RegexAlternationProof::Unproven;
+        && regexAlternationProof( pat, frame.bodyBegin, closeAt, frame.topLevelPipes, caseFold ) == RegexAlternationProof::Unproven;
     if( quant.isPresent && quant.isUnbounded && frame.hasQuantifierInside )
     {
         out.refusal = catastrophicRegexMessage( pat[ closeAt + 1 ] );
@@ -1017,7 +1042,7 @@ inline RegexGroupClose regexCloseGroupVerdict( const std::string& pat, std::size
 // and step `i` past the group's own quantifier so the scan does not re-read it. Returns the refusal when the
 // group is catastrophic, else nullopt. `i` holds the ')' index on entry and the quantifier's last index on exit.
 // Kept out of the scan loop so the loop reads as the small state machine it is.
-inline std::optional<std::string> regexCloseGroup( const std::string& pat, std::size_t& i, std::vector<RegexGroupFrame>& frames )
+inline std::optional<std::string> regexCloseGroup( const std::string& pat, std::size_t& i, std::vector<RegexGroupFrame>& frames, bool caseFold = false )
 {
     if( frames.empty() )
     {
@@ -1026,7 +1051,7 @@ inline std::optional<std::string> regexCloseGroup( const std::string& pat, std::
     const RegexGroupFrame frame = std::move( frames.back() );
     frames.pop_back();
 
-    const RegexGroupClose close = regexCloseGroupVerdict( pat, i, frame );
+    const RegexGroupClose close = regexCloseGroupVerdict( pat, i, frame, caseFold );
     if( close.refusal )
     {
         return close.refusal;
@@ -1382,7 +1407,7 @@ inline std::optional<std::size_t> regexAdjacentAmbiguousQuantifierAt( const std:
     return std::nullopt;
 }
 
-inline std::optional<std::string> catastrophicRegexConstruct( const std::string& pat )
+inline std::optional<std::string> catastrophicRegexConstruct( const std::string& pat, bool caseFold = false )
 {
     std::vector<RegexGroupFrame> frames;
     bool                         isInsideClass = false;
@@ -1413,7 +1438,7 @@ inline std::optional<std::string> catastrophicRegexConstruct( const std::string&
         }
         if( c == ')' )
         {
-            if( std::optional<std::string> refusal = regexCloseGroup( pat, i, frames ) )
+            if( std::optional<std::string> refusal = regexCloseGroup( pat, i, frames, caseFold ) )
             {
                 return refusal;
             }
@@ -1548,7 +1573,7 @@ inline std::optional<std::string> regexSizeRefusal( const std::string& pattern )
 // The structural screens, in order: the size bounds first (the stack reason above, and cheap), then the two
 // `--regex` has always applied — the portability screen (L5), then the backtracking screen (M2). A pure function of
 // the pattern TEXT, so every verdict is the same on every standard library.
-inline std::optional<std::string> screenRegexPattern( const std::string& pattern ) noexcept
+inline std::optional<std::string> screenRegexPattern( const std::string& pattern, bool caseFold = false ) noexcept
 {
     if( std::optional<std::string> size = regexSizeRefusal( pattern ) )
     {
@@ -1561,7 +1586,7 @@ inline std::optional<std::string> screenRegexPattern( const std::string& pattern
     // The existing arms decide FIRST, so every pattern they already refused keeps its byte-identical message —
     // regexguardcheck.sh pins their wording at every entry point, and a widened screen that re-caught one of
     // them with a new sentence would break those arms while looking like an improvement.
-    if( std::optional<std::string> construct = catastrophicRegexConstruct( pattern ) )
+    if( std::optional<std::string> construct = catastrophicRegexConstruct( pattern, caseFold ) )
     {
         return construct;
     }
@@ -2508,7 +2533,7 @@ struct RegexCompile
 inline RegexCompile compileGuardedRegex( const std::string& pattern, RegexSyntax syntax ) noexcept
 {
     RegexCompile out;
-    out.refusal = screenRegexPattern( pattern );
+    out.refusal = screenRegexPattern( pattern, ( syntax & kRegexIcase ) != RegexSyntax{} );   // #1203: a folded pattern is screened folded
     if( out.refusal )
     {
         out.isScreened = true;
