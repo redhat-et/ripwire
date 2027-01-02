@@ -188,7 +188,7 @@ function storyCards(s, { kick, head, stories, footText }){
   kicker(s, "// one binary, the whole pipeline", CYAN);
   notes(s, [
     "SOURCES (grammar count and language row)",
-    "- 2026-12-22 refresh: 29 grammars — `ripwire --doctor` on the 0.7.3 binary (grammars loaded=29 expected=29); Smali, CHANGELOG.md [0.7.2] \"Smali (.smali) is indexed (#596)\"; Zig, [0.7.3] \"Zig (.zig) is indexed in the default build\" (#1058); SystemVerilog, [0.7.3] \"SystemVerilog/Verilog is an opt-in grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON …); the default binaries do not include it\". 214 long flags: `ripwire --help=all` on the 0.7.3 binary, re-derived by test/deckclaimcheck.sh.",
+    "- 2026-12-22 refresh: 29 grammars — `ripwire --doctor` on the 0.7.3 binary (grammars loaded=29 expected=29); Smali, CHANGELOG.md [0.7.2] \"Smali (.smali) is indexed (#596)\"; Zig, [0.7.3] \"Zig (.zig) is indexed in the default build\" (#1058); SystemVerilog, [0.7.3] \"SystemVerilog/Verilog is an opt-in grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON …); the default binaries do not include it\". 215 long flags: `ripwire --help=all` on the 0.7.3 binary, re-derived by test/deckclaimcheck.sh.",
     "- 2026-11-13 refresh: 27 grammars — Clojure (CHANGELOG.md [0.6.8], #349, thanks @tag-und-nacht) and Protocol Buffers (changelog.d/proto-index.md on main cd04d477e: messages, enums, services and rpcs are definitions; a schema has no call edges). reST and Sphinx documents: CHANGELOG.md [0.6.10] \"Added — reST and Sphinx documents become real units (#409, thanks @muayyad-alsadi)\" — sections, like markdown headings; no new grammar. The language row wraps to three lines at 12 pt; check it is not clipped in the render.",
     "- \"25 vendored grammars\", GDScript and Astro in the language row — CHANGELOG.md [0.6.2] \"### Added — GDScript (`.gd`), the 25th vendored grammar (parser version 108)\" (#233, @sclyde); CHANGELOG.md [0.6.4] \"### Added — Astro (`.astro`) frontmatter is indexed on the TypeScript grammar (#320, #67)\". The language row wraps to three lines at 12 pt; check it is not clipped in the render.",
     "- Before GDScript: \"24 vendored grammars\" and Kotlin in the language row — merged: #126 (merge commit 1ad9184a, 2026-09-11); PR body, \"Adds Kotlin (.kt) language support: vendored fwcd/tree-sitter-kotlin grammar\". Before #126: 23 (commit 680a0a3d) and no Kotlin. README.md on main 40a1895b says \"24 vendored grammars\".",
@@ -213,7 +213,7 @@ function storyCards(s, { kick, head, stories, footText }){
     ["byte-identical", "two runs, same bytes — a gate on every push, not a tendency; warm equals cold"],
     ["zero runtime deps", "CMake + a C++23 compiler; builds with the network off — vendored everything"],
     ["the languages", "Rust · C++ · ObjC/C++ · C · Metal · CUDA · Python · Go · Swift · TypeScript · JavaScript · Java · Kotlin · Ruby · PHP · Lua · Elixir · Dart · GDScript · Clojure · Smali · Zig · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — 29 vendored grammars (SystemVerilog opt-in), Astro on the TypeScript one; markdown and reST headings are symbols"],   // GDScript: CHANGELOG [0.6.2] (#233); Astro: [0.6.4] (#320); Clojure: [0.6.8] (#349); reST: [0.6.10] (#409); proto: changelog.d/proto-index.md
-    ["agent-native", "an MCP server and 214 long flags behind one `--help` that is always the authority"],
+    ["agent-native", "an MCP server and 215 long flags behind one `--help` that is always the authority"],
   ];
   // Row height carries the LONGEST body (the language line, which wraps to three at this width),
   // not the shortest — a fixed 0.68 clipped its last line off the bottom of the card.
@@ -248,7 +248,7 @@ function storyCards(s, { kick, head, stories, footText }){
     s.addText(flags, { x: MX+6.3,  y: y+0.04, w: 5.65, h: 0.58, fontFace: MONO, fontSize: 9, color: CYAN, valign: "middle", margin: 0 });
     y += 0.74;
   }
-  foot(s, "--help is generated from the binary's own flag table — 214 long flags; docs/COMMANDS.md carries an entry for every one of them, 190 with a recorded invocation and its output");   // docs/COMMANDS.md on main b9ee05807: 190 "Try it" samples
+  foot(s, "--help is generated from the binary's own flag table — 215 long flags; docs/COMMANDS.md carries an entry for every one of them, 191 with a recorded invocation and its output");   // docs/COMMANDS.md on this branch: 191 "Try it" samples (190 blocks + the preamble line)
 }
 
 /* ── S5 · the moments ───────────────────────────────────────────────────── */
@@ -1805,7 +1805,7 @@ function storyCards(s, { kick, head, stories, footText }){
   kicker(s, "// do not take any of it on trust", AMBER);
   title(s, "Every claim, and the command that re-derives it");
   const claims = [
-    ["214 long flags · 48 slides",        "bash test/deckclaimcheck.sh"],
+    ["215 long flags · 48 slides",        "bash test/deckclaimcheck.sh"],
     ["every --flag named here exists",    "bash test/deckcheck.sh"],
     ["74.7% fewer element bytes",         "bash test/showcasecapturecheck.sh"],
     ["1137 gate scripts (counts snapshot 2027-01-01)", "bash test/manifestcheck.sh"], // gatecount
