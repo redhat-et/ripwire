@@ -212,15 +212,16 @@ positive(){   # ARM SYM WHAT
 }
 # how many times the fixture's text spells the site an N/T/Q/S arm refuses (0: the arm has nothing to judge, a FAIL)
 sites(){ grep -rhoF -- "$1" "$FIX" | wc -l | tr -d ' '; }
-negative(){   # ARM SYM WHAT SITE [CALLS_WANTED]
+negative(){   # ARM SYM WHAT SITE [CALLS_WANTED] [RISK_WANTED]   RISK_WANTED: the site is a TYPE-role use that --safe-delete counts
+               # as --uses does (uses-exist), so the arm asks for that risk and still for no VALUE row
     local n; n="$( sites "$4" )"
     if [ "$n" -eq 0 ]; then no "$1 premise: the fixture spells \`$4\` 0 times — the arm has no site to refuse"; return; fi
     probe "$2"
     if [ -n "$qrc" ]; then no "$1 query failed for $2: $qrc"; return; fi
     if [ "${defs:-0}" -eq 0 ]; then no "$1 premise: $2 not found (defs=${defs:-none}) — the fixture did not index"; return; fi
     if [ -n "${5:-}" ] && [ "$calls" -lt "$5" ]; then no "$1 premise: $2 call_rows=$calls < $5 — the arm saw nothing to refuse"; return; fi
-    if [ "$vals" -eq 0 ] && { [ -n "${5:-}" ] || [ "$risk" = "none-found" ]; }; then ok "$1 $3: $2 sites=$n risk=$risk value_rows=0 call_rows=$calls"
-    else no "$1 $3: $2 sites=$n risk=${risk:-none} value_rows=$vals call_rows=$calls (want no value row, and risk none-found unless the arm counts calls)"; fi
+    if [ "$vals" -eq 0 ] && { [ -n "${5:-}" ] || [ "$risk" = "${6:-none-found}" ]; }; then ok "$1 $3: $2 sites=$n risk=$risk value_rows=0 call_rows=$calls"
+    else no "$1 $3: $2 sites=$n risk=${risk:-none} value_rows=$vals call_rows=$calls (want no value row, and risk ${6:-none-found} unless the arm counts calls)"; fi
 }
 # --safe-delete=SEL's value_refs= (the <vr> rows) against the count the arm wants, after counting the site in the fixture
 vrcount(){   # ARM SEL WHAT SITE WANT_ROWS
@@ -261,8 +262,8 @@ negative N1  nsKernX       "zz:: names no namespace of the tree"           'zz::
 negative N2  nsKernY       "wrong:: is not the function's namespace"      'wrong::nsKernY<1>'
 negative N3  callOnlyKern  "a launched template-id is a call, not a value" 'callOnlyKern<4><<<' 1
 negative N4  jobs::stepTo  "&Runner::stepTo never names jobs::stepTo"     '&Runner::stepTo'
-negative N5  typeKern      "Holder<kern> is a type's argument"            'Holder<typeKern>'
-negative N6  castKern      "static_cast<kern> takes a type"               'static_cast<castKern>'
+negative N5  typeKern      "Holder<kern> is a type's argument"            'Holder<typeKern>' '' uses-exist
+negative N6  castKern      "static_cast<kern> takes a type"               'static_cast<castKern>' '' uses-exist
 echo "-- T: a type-form template argument that can be a type records nothing"
 vrcount  T1  wfn.cpp:Widget   "makeW<Widget>() beside struct Widget"             'makeW<Widget>' 0
 vrcount  T2  wfn.cpp:Handler  "invokeH<Handler>() with Handler a template parameter" 'invokeH<Handler>' 0
