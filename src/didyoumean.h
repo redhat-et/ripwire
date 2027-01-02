@@ -10,17 +10,21 @@
 //
 // Symbol and vocabulary hints also consider casing conventions. File names keep basename-only OSA.
 
+#include "infra/emit.h"        // rw::emitTo — the test-only counter line (DymOsaCounterReporter)
 #include "infra/sortutil.h"
 #include "infra/strkern.h"
 #include "infra/tablelookup.h"
+#include "infra/workcount.h"   // noteWork — the counter step cppscopechain.h's brace-lex counter takes too
 #include "model.h"
 #include "naminglens.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -55,12 +59,49 @@ inline std::uint64_t lowerMask( std::string_view s ) noexcept
     return mask;
 }
 
+// ── the work counter (test-only) ───────────────────────────────────────────────────────────────────────────────
+// Every banded DP pass of boundedOsa adds one pass and the cells it filled (the band width of each row it reached).
+// rawDistance's band schedule (#1187: a narrow pass, then one jump to the separator bound) changes only this work,
+// never the distance, so test/dymworkcheck.sh reads these counts (never a clock) to hold it. Printed on stderr at exit
+// only under RIPWIRE_TEST_DYM_COUNTERS=1; a run without the variable prints nothing and pays two relaxed adds per pass.
+struct DymOsaCounters
+{
+    std::atomic<std::uint64_t> passes { 0 };
+    std::atomic<std::uint64_t> cells  { 0 };
+};
+
+inline DymOsaCounters g_dymOsaCounters;   // constant-initialised: alive for every pass and for the reporter below
+
+// Reported at static destruction, after the verb whose refusal asked for a hint has returned.
+struct DymOsaCounterReporter
+{
+    ~DymOsaCounterReporter()
+    {
+        if( std::getenv( "RIPWIRE_TEST_DYM_COUNTERS" ) == nullptr ) { return; }
+        rw::emitTo( stderr, "ripwire: dymosa passes={} cells={}\n", g_dymOsaCounters.passes.load( std::memory_order_relaxed ),
+                    g_dymOsaCounters.cells.load( std::memory_order_relaxed ) );
+    }
+};
+
+inline DymOsaCounterReporter g_dymOsaCounterReporter;
+
+// One DP pass's cells, added to the counters once when the pass returns (either return below).
+struct DymOsaPass
+{
+    std::uint64_t cells = 0;
+    DymOsaPass()                               = default;
+    DymOsaPass( const DymOsaPass& )            = delete;
+    DymOsaPass& operator=( const DymOsaPass& ) = delete;
+    ~DymOsaPass() { noteWork( g_dymOsaCounters.passes, g_dymOsaCounters.cells, cells ); }
+};
+
 // Banded OSA DP over pre-lowercased `bLo` and raw `a` (lowercased on read), stack-allocated for short strings.
 inline int boundedOsa( std::string_view a, std::string_view bLo, int maxDist )
 {
     const std::size_t n = a.size(), m = bLo.size(), cols = m + 1;
     if( n == 0 || m == 0 ) { return int( n + m ); }
     if( maxDist == 0 ) { return strkern::lowerFoldedEquals( a, bLo ) ? 0 : 1; }
+    DymOsaPass pass;
 
     constexpr std::size_t kStackCols = 256, kRingRows = 3;
     std::array<int, kRingRows * kStackCols> stackBuf{};
@@ -81,6 +122,7 @@ inline int boundedOsa( std::string_view a, std::string_view bLo, int maxDist )
         cur[jLo - 1] = jLo == 1 ? int( i ) : inf;
         if( jHi < m ) { cur[jHi + 1] = inf; }
         int rowMin = inf;
+        pass.cells += jHi >= jLo ? jHi + 1 - jLo : 0;   // an empty row (jLo past m) fills nothing
         for( std::size_t j = jLo; j <= jHi; ++j )
         {
             const char bj   = bLo[j - 1];
