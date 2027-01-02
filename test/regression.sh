@@ -714,6 +714,7 @@ for _g in \
     grepanchorcheck \
     grepandcheck \
     grepbytescheck \
+    grepcasecheck \
     grepcheck \
     grepcontextcheck \
     grepcorpuscheck \
