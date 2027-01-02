@@ -126,6 +126,7 @@ EXEMPT = {
     "precisionledgercheck.sh":   "gates docs/precision_ledger.tsv against docs/precision_ledger.py --check, which reads src/ text and docs/QUALITY_DELTA_KINDS.md; Python over source text only, it binds no ripwire binary (the file contains neither RIPWIRE_BIN nor $BIN; its banner says no binary needed)",
     "portablebuildcheck.sh":     "CMake-configure-level gate only; the gate's own banner says 'no ripwire binary needed'",
     "qschemetripcheck.sh":       "greps src/quality.h's tripwire comment against the test/*.sh manifest; pure file check",
+    "rankfuzzcheck.sh":          "builds its OWN CMake target ripwire_test_rank_fuzz (#1137, test/fuzz/fuzz_rank.cpp against src/pagerank.cpp) and runs it; $BIN there is that harness, never build/ripwire (its banner says it binds no ripwire binary)",
     "radixsimdcheck.sh":         "builds its OWN standalone harness binaries per SIMD arm, independent of build/ripwire",
     "strkerncheck.sh":           "drives the CMake target ripwire_test_strkern (test/verify_strkern.cpp) and two direct-compiled SIMD arms (mutated, x86_64 cross) — never invokes build/ripwire",
     "releaseinstallcheck.sh":    "tests install.sh against a FABRICATED release asset/stub server; independent of build/ripwire",
@@ -213,6 +214,12 @@ BUDGET = {
     "skillinstallcheck.sh":      120,
     "agentloopclaudecheck.sh":   120,
     "vendorpatchcheck.sh":       150,
+    # 2026-12-31: these three hit the 60 s default against the sentinel on every local run, so (4) counted a
+    # timeout, never a red. Measured alone against a stub that exits 77, idle Mac: mergemaincheck 89 s,
+    # recordfirstcheck 68 s, regexguardcheck 65 s, each rc=1 (the break detected). Budget ~2x each.
+    "mergemaincheck.sh":         180,
+    "recordfirstcheck.sh":       150,
+    "regexguardcheck.sh":        150,
 }
 
 def run_one( g ):
