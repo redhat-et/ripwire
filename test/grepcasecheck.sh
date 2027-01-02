@@ -42,6 +42,7 @@ hits_of(){ root_of "$1" | grep -o ' hits="[0-9]*"' | head -1 | grep -o '[0-9]*';
 case_of(){ root_of "$1" | grep -o ' case_hits="[0-9]*"' | head -1 | grep -o '[0-9]*'; }
 only_of(){ root_of "$1" | grep -o ' case_only="[0-9]*"' | head -1 | grep -o '[0-9]*'; }
 next_of(){ root_of "$1" | grep -o ' next="[^"]*"' | head -1; }
+unindexed_of(){ root_of "$1" | grep -o ' unindexed_hits="[0-9]*"' | head -1 | grep -o '[0-9]*'; }
 mcp(){ printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"path\":\"$C\",\"pattern\":\"$1\"${2:-}}}}" | ( cd "$C" && HOME="$H" TMPDIR="$WORK/" "$BIN" --mcp 2>/dev/null ); }
 # the payload rides as an escaped JSON STRING inside content[0].text, so read it with a parser, not a grep
 mcp_field(){ python3 -c '
@@ -149,6 +150,25 @@ o="$( run --grep=pageoffset )"
 if [ -n "$( only_of "$o" )" ] && [ "$( only_of "$o" )" != "0" ]; then ok "(N) a folded answer carries case_only=$( only_of "$o" )"; else no "(N) the folded answer carried no case_only=: $( root_of "$o" | head -c 200 )"; fi
 o="$( run --grep=pageOffset )"
 if [ -z "$( only_of "$o" )" ]; then ok "(N) a byte-exact answer carries no case_only="; else no "(N) a byte-exact answer carried case_only=$( only_of "$o" )"; fi
+
+# ── (O) the regex screen is screened FOLDED: two branches the sensitive screen proves disjoint
+# (`a` and `A`) overlap under icase, so the folded screen must refuse the repeat-of-an-alternation
+# rather than hand the engine a bomb. The sensitive control keeps its old verdict.
+o="$( runerr --regex='^(a|A)+z$' --case=insensitive )"
+if printf '%s' "$o" | grep -q 'PROVE are disjoint'; then ok "(O) the folded screen refuses an alternation it can no longer prove disjoint"; else no "(O) a folded ^(a|A)+z\$ was not screened folded: $( printf '%s' "$o" | head -c 160 )"; fi
+o="$( runerr --regex='^(a|A)+z$' --case=sensitive )"
+if ! printf '%s' "$o" | grep -q 'PROVE are disjoint'; then ok "(O) the sensitive control keeps its verdict (a|A is still two characters)"; else no "(O) the sensitive screen changed verdict"; fi
+
+# ── (P) the terms apply to the UNINDEXED rows too: an off-index text file holding FOO BAR must not
+# survive a --not=BAR, and the positive control shows the row is really there to be filtered.
+U="$WORK/aux"; mkdir -p "$U/src"
+printf 'def ok():\n    return 1\n' > "$U/src/ok.py"
+printf 'FOO BAR here\n' > "$U/data.xyz"
+auxrun(){ ( cd "$U" && HOME="$H" TMPDIR="$WORK/" "$BIN" "$U" --no-cache "$@" < /dev/null 2>/dev/null ); }
+o="$( auxrun --grep=foo --case=insensitive )"
+if [ "$( unindexed_of "$o" )" = "1" ]; then ok "(P) the positive control finds the off-index row (unindexed_hits=$( unindexed_of "$o" ))"; else no "(P) the positive control found nothing: the arm below would prove nothing"; fi
+o="$( auxrun --grep=foo --not=BAR --case=insensitive )"
+if [ "$( unindexed_of "$o" )" = "0" ]; then ok "(P) --not= filters the unindexed row too"; else no "(P) an off-index row survived --not=BAR: unindexed_hits=$( unindexed_of "$o" )"; fi
 
 [ "$fail" -eq 0 ] && echo 'grepcasecheck: PASS' || echo 'grepcasecheck: FAILURES ABOVE'
 exit "$fail"
