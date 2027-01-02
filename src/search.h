@@ -2707,66 +2707,71 @@ struct GrepTermFileRead
     }
 };
 
+// The ONE loop both boolean filters run. Each row carries a file key, a line and a hit weight; the caller says
+// how to read those three off its own row type, so the indexed filter and the unindexed one share every rule
+// (FILE vs LINE scope, the UNKNOWN-row rule, the raw-hit unit of the suppression counter) by construction.
+template <typename Row, typename KeyOf, typename LineOf, typename HitsOf, typename KeepFn>
+inline void grepFilterRowsByTerms( const std::vector<Row>& rows, std::span<const GrepTerm> terms, GrepScope scope, bool caseFold,
+                                   KeyOf keyOf, LineOf lineOf, HitsOf hitsOf, KeepFn keep, std::uint32_t& suppressedOut,
+                                   std::uint32_t* unreadOut )
+{
+    suppressedOut = 0;
+    GrepTermFileRead file;
+    for( const Row& row : rows )
+    {
+        file.load( keyOf( row ), terms, scope, caseFold );
+        bool       unknown = false;
+        const bool kept    = file.rowKept( lineOf( row ), terms, scope, caseFold, &unknown );
+        if( unknown )
+        {
+            if( unreadOut != nullptr ) { ++*unreadOut; }   // UNKNOWN: neither kept nor counted as a rejection
+            continue;
+        }
+        if( kept ) { keep( row ); }
+        else       { suppressedOut += hitsOf( row ); }   // the counter's unit is raw HITS, not rows
+    }
+}
+
 inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollection collected,
                                              std::span<const GrepTerm> terms, GrepScope scope,
                                              std::uint32_t& suppressedOut, bool caseFold = false )
 {
-    suppressedOut = 0;
     if( terms.empty() || collected.raw.empty() )
     {
+        suppressedOut = 0;
         return collected;
     }
     std::vector<GrepRawHit> kept;
     kept.reserve( collected.raw.size() );
-
-    GrepTermFileRead          file;
-    for( const GrepRawHit& r : collected.raw )
-    {
-        file.load( diskPath( ing, r.fileId ), terms, scope, caseFold );
-        bool       unknown = false;
-        const bool keep    = file.rowKept( r.line, terms, scope, caseFold, &unknown );
-        if( unknown )
-        {
-            continue;   // unreadable: UNKNOWN, never a rejection
-        }
-        if( keep ) { kept.push_back( r ); }
-        else       { ++suppressedOut; }
-    }
+    grepFilterRowsByTerms( collected.raw, terms, scope, caseFold,
+                           [ & ]( const GrepRawHit& r ) { return diskPath( ing, r.fileId ); },   // key
+                           []( const GrepRawHit& r ) { return r.line; }, []( const GrepRawHit& ) { return std::uint32_t( 1 ); },
+                           [ & ]( const GrepRawHit& r ) { kept.push_back( r ); }, suppressedOut, nullptr );
     collected.raw = std::move( kept );
     return collected;
 }
 
 // #1203: the aux twin of grepApplyBooleanTerms. The unindexed scan never ran the boolean terms at all — on main
 // the omission only showed for a pattern whose byte-exact spelling the file happened to hold; the folded default
-// makes it visible (`--grep=foo --not=BAR` on an off-index file holding `FOO BAR` returned the row).
-// Both scopes read the file back, exactly as the indexed filter does, because `h.text` is the 512-byte DISPLAY
-// cap and a term past it would be missed (or a forbidden one go unseen). `unreadOut` counts the rows whose file
-// could not be read: those rows are UNKNOWN, never a term rejection.
+// makes it visible (`--grep=foo --not=BAR` on an off-index file holding `FOO BAR` returned the row). Both scopes
+// read the file back, exactly as the indexed filter does, because `h.text` is the 512-byte DISPLAY cap and a term
+// past it would be missed (or a forbidden one go unseen). `unreadOut` counts the rows whose file could not be
+// read: those rows are UNKNOWN, never a term rejection.
 inline GrepAuxCollection grepApplyBooleanTermsAux( GrepAuxCollection aux, std::span<const GrepTerm> terms, GrepScope scope,
                                                    std::uint32_t& suppressedOut, bool caseFold = false,
                                                    std::uint32_t* unreadOut = nullptr )
 {
-    suppressedOut = 0;
     if( terms.empty() || aux.hits.empty() )
     {
+        suppressedOut = 0;
         return aux;
     }
     std::vector<GrepAuxHit> kept;
     kept.reserve( aux.hits.size() );
-    GrepTermFileRead        file;
-    for( const GrepAuxHit& h : aux.hits )
-    {
-        file.load( h.path, terms, scope, caseFold );
-        bool       unknown = false;
-        const bool keep    = file.rowKept( h.line, terms, scope, caseFold, &unknown );
-        if( unknown )
-        {
-            if( unreadOut != nullptr ) { ++*unreadOut; }   // UNKNOWN: neither kept nor counted as a rejection
-            continue;
-        }
-        if( keep ) { kept.push_back( h ); }
-        else       { suppressedOut += h.occ; }   // the counter's unit is raw HITS, and one aux row stands for occ of them
-    }
+    grepFilterRowsByTerms( aux.hits, terms, scope, caseFold,
+                           []( const GrepAuxHit& h ) { return h.path; }, []( const GrepAuxHit& h ) { return h.line; },
+                           []( const GrepAuxHit& h ) { return h.occ; }, [ & ]( const GrepAuxHit& h ) { kept.push_back( h ); },
+                           suppressedOut, unreadOut );
     aux.hits = std::move( kept );
     return aux;
 }
