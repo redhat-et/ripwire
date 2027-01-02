@@ -1187,9 +1187,10 @@ inline std::uint32_t lineAtOffset( const std::string& text, std::size_t pos, std
 
 // `wordBounded` (literal only): a site an identifier byte flanks is not a site — tested before it is counted, so the cap is spent
 // on whole-word sites alone (a long run of a longer word cannot use the cap up and hide a real site after it).
+// `patFolded` (#1203): the pattern ASCII-lowered, non-empty only when this scan compares case-insensitively (strkern::ciFindLiteral).
 [[nodiscard]] inline GrepScanVerdict grepScanText( const std::string& text, const std::string& pat, const GuardedRegex* re,
                                                    std::size_t hitCapCount, std::vector<GrepMatchSite>& out, RegexLinePolicy linePolicy = {},
-                                                   bool wordBounded = false )
+                                                   bool wordBounded = false, std::string_view patFolded = {} )
 {
     std::uint32_t line    = 1;
     std::size_t   scanned = 0;
@@ -1251,19 +1252,17 @@ inline std::uint32_t lineAtOffset( const std::string& text, std::size_t pos, std
         scanned = text.size();   // the literal branch's cursor is not shared with this one; keep it honest
         return { scan.verdict == RegexVerdict::Exhausted, scan.skippedLineCount };
     }
-    else
+    const auto next = [ & ]( std::size_t from ) { return patFolded.empty() ? strkern::find( text, pat, from ) : strkern::ciFindLiteral( text, patFolded, from ); };
+    for( std::size_t pos = next( 0 ); pos != std::string::npos; pos = next( pos + 1 ) )
     {
-        for( std::size_t pos = strkern::find( text, pat ); pos != std::string::npos; pos = strkern::find( text, pat, pos + 1 ) )
+        if( wordBounded && !darkflags::wholeWordAt( text, pos, pat.size() ) )
         {
-            if( wordBounded && !darkflags::wholeWordAt( text, pos, pat.size() ) )
-            {
-                continue;
-            }
-            out.push_back( { lineAtOffset( text, pos, scanned, line ), std::uint32_t( pos ) } );
-            if( out.size() >= hitCapCount )
-            {
-                break;
-            }
+            continue;
+        }
+        out.push_back( { lineAtOffset( text, pos, scanned, line ), std::uint32_t( pos ) } );
+        if( out.size() >= hitCapCount )
+        {
+            break;
         }
     }
     return {};
@@ -1287,6 +1286,44 @@ inline std::uint32_t lineAtOffset( const std::string& text, std::size_t pos, std
 // Gated by test/grepanchorcheck.sh.
 constexpr auto kGrepRegexSyntax = kRegexEcmaScript | kRegexOptimize;
 
+// #1203: a folded --regex compiles with icase (the trigram prefilter is skipped for it).
+constexpr auto grepRegexSyntaxFor( bool caseFold ) noexcept
+{
+    return caseFold ? ( kGrepRegexSyntax | kRegexIcase ) : kGrepRegexSyntax;
+}
+
+// #1203: does the pattern's letter case matter? Smart (the --grep default) is sensitive when the pattern
+// holds an upper-case letter (the rg/fff rule). `isRegex`: a folded --regex loses the literal plan, so
+// --regex keeps main's case-sensitive default.
+inline bool grepCaseInsensitive( std::string_view mode, std::string_view pat, bool isRegex = false ) noexcept
+{
+    if( mode == "insensitive" ) { return true; }
+    if( mode == "sensitive" )   { return false; }
+    if( isRegex ) { return false; }   // --regex keeps main's case-sensitive default; smart is the --grep rule
+    bool hasLetter = false;
+    for( const char c : pat )
+    {
+        if( c >= 'A' && c <= 'Z' ) { return false; }
+        hasLetter = hasLetter || ( c >= 'a' && c <= 'z' );
+    }
+    return hasLetter;   // a letter-free pattern folds to itself, so the byte-exact path answers the same and keeps its sieve
+}
+
+// The boolean AND/NOT terms read the smart RULE itself, not the letter-free shortcut above: smart is "sensitive
+// when the pattern holds an upper-case letter, insensitive otherwise", so `--grep=123 --and=foo` folds `foo` (the
+// help text says so). Only the base scan takes the byte-exact shortcut, where folding cannot change an answer.
+inline bool grepTermsCaseInsensitive( std::string_view mode, std::string_view pat, bool isRegex ) noexcept
+{
+    if( mode == "insensitive" ) { return true; }
+    if( mode == "sensitive" )   { return false; }
+    if( isRegex ) { return false; }
+    for( const char c : pat )
+    {
+        if( c >= 'A' && c <= 'Z' ) { return false; }
+    }
+    return true;
+}
+
 // §P0.4 — does the user's --regex pattern COMPILE? An invalid pattern is a user error, not a measurement:
 // `--regex='(fnv1a'` used to return hits="0" at exit 0 with an empty stderr, byte-identical to a true
 // negative on every channel. Returns the engine's diagnostic when the pattern is invalid, nullopt when it
@@ -1300,9 +1337,10 @@ constexpr auto kGrepRegexSyntax = kRegexEcmaScript | kRegexOptimize;
 // The screens and the compile live in src/regexguard.h (compileGuardedRegex), shared with every other entry
 // point a user's pattern reaches; this wrapper pins --regex's own syntax set to them, so the probe compiles
 // under exactly the flags the scanners below match with.
-inline std::optional<std::string> regexCompileError( const std::string& pat )
+// `caseFold` (#1203): the SAME flag set the scanners compile with.
+inline std::optional<std::string> regexCompileError( const std::string& pat, bool caseFold = false )
 {
-    return compileGuardedRegex( pat, kGrepRegexSyntax ).refusal;
+    return compileGuardedRegex( pat, grepRegexSyntaxFor( caseFold ) ).refusal;
 }
 
 // regex=false → literal substring; regex=true → ECMAScript regex. Every ingested file is read and scanned
@@ -1665,9 +1703,24 @@ private:
 // `saturated` with no hits. When every pattern is capped and past its cap, no further file is read. Sound: a file holding a live
 // pattern is never skipped (the sieve's filters have no false negatives), so a pattern saturates exactly when its true line count
 // passes its cap, whatever order the workers take the files in; every pattern that does not saturate gets its full collection.
+// #1203: the lowered needle of every literal pattern for a folded scan (empty ⇒ byte-exact).
+inline std::vector<std::string> foldedLiteralNeedles( std::span<const std::string> pats, bool folded )
+{
+    if( !folded || pats.empty() )
+    {
+        return {};
+    }
+    std::vector<std::string> out( pats.size() );
+    for( std::size_t i = 0; i < pats.size(); ++i )
+    {
+        out[ i ] = strkern::lowerAsciiCopy( pats[ i ] );
+    }
+    return out;
+}
+
 inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std::span<const std::string> pats, bool regex, bool noPrefilter,
                                                     std::size_t stackBytes = kGrepScanStackBytes, std::span<const char> wordBounded = {},
-                                                    std::span<const std::uint32_t> lineCaps = {} )
+                                                    std::span<const std::uint32_t> lineCaps = {}, bool caseFold = false )
 {
     EXPECTS( !regex || pats.size() == 1, "a --regex scan is one pattern" );
     EXPECTS( wordBounded.empty() || ( !regex && wordBounded.size() == pats.size() ), "a word-bounded flag per literal pattern" );
@@ -1682,21 +1735,24 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
     // a pattern that doesn't compile is a user error, not a degrade — the CLI seam refuses it before we are
     // called (regexCompileError above). Kept as a belt-and-braces early REJECT for library/MCP callers that
     // did not ask; each worker compiles its own copy so no std::regex object is shared.
-    if( regex && regexCompileError( pats[0] ) )
+    if( regex && regexCompileError( pats[0], caseFold ) )
     {
         // L5: the SAME verdict the CLI seam uses, incl. the platform-divergent escapes. degraded=true
         // (T1): NOTHING was scanned, so no caller may read this empty set as a complete zero.
         return { GrepCollection{ {}, false, 0, true } };
     }
 
-    // the sound regex→trigram query, computed once and evaluated per file (read-only across workers)
-    const TriQuery prefilterQuery = ( regex && !noPrefilter ) ? RegexAnalyzer( pats[0] ).analyze() : TriQuery::all();
+    // #1203: under folding both prefilters are unsound (a trigram is byte-exact), hence TriQuery::all() and no sieve.
+    const TriQuery prefilterQuery = ( regex && !noPrefilter && !caseFold ) ? RegexAnalyzer( pats[0] ).analyze() : TriQuery::all();
 
     // VERB-FS (src/verbfs.h): on the primary index of a cached run, a file whose stored trigram filter PROVES no pattern occurs in it,
     // and whose stat signature still matches, is not read; every other file is, as before. Null everywhere else.
-    const std::unique_ptr<verbfs::GrepSieve> sieve = verbfs::seams().grepSieve != nullptr ? verbfs::seams().grepSieve( ing, pats, regex, noPrefilter ) : nullptr;
+    const std::unique_ptr<verbfs::GrepSieve> sieve = ( !caseFold && verbfs::seams().grepSieve != nullptr ) ? verbfs::seams().grepSieve( ing, pats, regex, noPrefilter ) : nullptr;
 
     GrepLineCaps caps( lineCaps );   // EARLY-STOP: off (every pattern live) unless a caller capped one
+
+    // #1203: the lowered needles (empty when the scan is byte-exact).
+    const std::vector<std::string> foldedPats = foldedLiteralNeedles( pats, caseFold && !regex );
 
     // ── pass 1: parallel scan, one worker per hardware thread, one file at a time, every pattern per file ────
     // [f]: file f's sites for every pattern, each tagged with its pattern, in pattern order (written by exactly one worker). One slot per
@@ -1712,7 +1768,7 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
     ScanWorkerDegrade                       workerDegradeSink{ workerDegraded };   // the DISCLOSE sink a worker writes it through
     const auto                              fileWorker = [ & ]( std::size_t stackBytes )
     {
-        const RegexCompile reLocal = regex ? compileGuardedRegex( pats[0], kGrepRegexSyntax ) : RegexCompile{};
+        const RegexCompile reLocal = regex ? compileGuardedRegex( pats[0], grepRegexSyntaxFor( caseFold ) ) : RegexCompile{};
         const RegexLinePolicy linePolicy{ regex ? reLocal.regex.maxEngineSubjectBytes( stackBytes ) : SIZE_MAX, !noPrefilter };
         engineLineBytesMax.store( regex ? linePolicy.engineLineBytesMax : 0, std::memory_order_relaxed );
         if( reLocal.refusal )
@@ -1759,7 +1815,8 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
                     }
                     scratch.clear();   // one pattern's sites in this file, as its own [k][f] slot would hold them
                     const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pats[k], regex ? &reLocal.regex : nullptr, budgetCount, scratch, linePolicy,
-                                                                             !wordBounded.empty() && wordBounded[k] != 0 );
+                                                                             !wordBounded.empty() && wordBounded[k] != 0,
+                                                                             caseFold && !regex ? std::string_view( foldedPats[ k ] ) : std::string_view() );
                     for( const GrepMatchSite& site : scratch )
                     {
                         perFileSites[f].push_back( { std::uint32_t( k ), site } );
@@ -1958,14 +2015,15 @@ private:
 
 // The literal or --regex scan of `pat` over every indexed file, in TIER-then-path order (grepCollectEach, one pattern). A literal scan
 // inside an open GrepScanBatch on the same index is served by it (FOR-SCAN-ONCE): the same collection, read with the batch's other patterns.
+// `caseFold` (#1203): compare ASCII letters folded. A folded scan never joins an open GrepScanBatch.
 inline GrepCollection grepCollect( const IngestResult& ing, const std::string& pat, bool regex = false, bool noPrefilter = false,
-                                   std::size_t stackBytes = kGrepScanStackBytes )
+                                   std::size_t stackBytes = kGrepScanStackBytes, bool caseFold = false )
 {
-    if( GrepScanBatch* const batch = regex ? nullptr : GrepScanBatch::openFor( ing ) )
+    if( GrepScanBatch* const batch = ( regex || caseFold ) ? nullptr : GrepScanBatch::openFor( ing ) )
     {
         return batch->collect( pat, stackBytes );
     }
-    return std::move( grepCollectEach( ing, std::span<const std::string>( &pat, 1 ), regex, noPrefilter, stackBytes )[0] );
+    return std::move( grepCollectEach( ing, std::span<const std::string>( &pat, 1 ), regex, noPrefilter, stackBytes, {}, {}, caseFold )[0] );
 }
 
 // ─── §R-J (Wave-2 harvest item R-J) — query-file / unsupported-ext TEXT visibility ─────────────────────
@@ -2109,7 +2167,8 @@ inline void appendAuxFileHits( const std::string& text, const std::string& path,
 // The file is opened no-follow and regular-only, its size read from the descriptor rather than the crawl's record, and a file
 // that grew while it was read is not read whole (CodeRabbit #665). The sites kept are charged to the shared budget; a piece
 // that reaches it stops the read, and the file counts as not read whole.
-inline bool scanAuxFileInPieces( const std::string& path, const std::string& pat, const GuardedRegex* re, RegexLinePolicy linePolicy, GrepAuxCollection& out )
+inline bool scanAuxFileInPieces( const std::string& path, const std::string& pat, const GuardedRegex* re, RegexLinePolicy linePolicy, GrepAuxCollection& out,
+                                 std::string_view patFolded = {} )
 {
     const std::optional<pathguard::RegularFileStream> file = pathguard::openRegularFileNoFollow( path );
     if( !file )
@@ -2127,7 +2186,7 @@ inline bool scanAuxFileInPieces( const std::string& path, const std::string& pat
         text.assign( piece.bytes );
         sites.clear();
         const std::size_t budget = out.hitBudgetLeft;
-        const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pat, re, budget, sites, linePolicy );
+        const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pat, re, budget, sites, linePolicy, false, patFolded );
         out.noteRegexScanOutcome( isAbandoned, path );
         out.regexLinesSkipped += linesSkipped;
         const bool        capped     = sites.size() >= budget;
@@ -2155,7 +2214,7 @@ inline bool scanAuxFileInPieces( const std::string& path, const std::string& pat
 
 // The per-file loop grepCollectAux runs, on whichever thread it chose (below). `re` is null for a literal scan.
 inline void scanUnsupportedFiles( const CrawlSkips& skips, const std::string& pat, const GuardedRegex* re, std::size_t maxAuxFileBytes,
-                                  RegexLinePolicy linePolicy, GrepAuxCollection& out )
+                                  RegexLinePolicy linePolicy, GrepAuxCollection& out, std::string_view patFolded = {} )
 {
     std::vector<GrepMatchSite> sites;
     std::vector<std::size_t>  lineStarts;
@@ -2167,7 +2226,7 @@ inline void scanUnsupportedFiles( const CrawlSkips& skips, const std::string& pa
         }
         if( row.sizeBytes > maxAuxFileBytes )
         {
-            (void)scanAuxFileInPieces( row.path, pat, re, linePolicy, out );   // LARGE-PARTIAL-1: read, never skipped
+            (void)scanAuxFileInPieces( row.path, pat, re, linePolicy, out, patFolded );   // LARGE-PARTIAL-1: read, never skipped
             continue;
         }
         const std::optional<std::string> fileBytes = docparse::detail::readWholeFile( row.path );
@@ -2186,7 +2245,7 @@ inline void scanUnsupportedFiles( const CrawlSkips& skips, const std::string& pa
 
         sites.clear();
         const std::size_t budget = out.hitBudgetLeft;
-        const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pat, re, budget, sites, linePolicy );
+        const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pat, re, budget, sites, linePolicy, false, patFolded );
         out.noteRegexScanOutcome( isAbandoned, row.path );
         out.regexLinesSkipped += linesSkipped;
         out.chargeHits( sites.size(), sites.size() >= budget );
@@ -2213,7 +2272,7 @@ inline void scanUnsupportedFiles( const CrawlSkips& skips, const std::string& pa
 // corpus_oversize=). grep is a text search, so the parse ceiling does not apply to it: each is read in pieces after the
 // unsupported-ext population, its hits joining the same unindexed list, never skipped.
 inline void scanOversizeFiles( std::span<const SkippedOversize> oversize, const std::string& pat, const GuardedRegex* re, RegexLinePolicy linePolicy,
-                               GrepAuxCollection& out )
+                               GrepAuxCollection& out, std::string_view patFolded = {} )
 {
     for( const SkippedOversize& row : oversize )
     {
@@ -2222,7 +2281,7 @@ inline void scanOversizeFiles( std::span<const SkippedOversize> oversize, const 
             out.oversizeUnread += 1;   // the shared budget ran out (disclosed where it did): not read
             continue;
         }
-        if( scanAuxFileInPieces( row.path, pat, re, linePolicy, out ) )
+        if( scanAuxFileInPieces( row.path, pat, re, linePolicy, out, patFolded ) )
         {
             ++out.oversizeScanned;
         }
@@ -2235,19 +2294,22 @@ inline void scanOversizeFiles( std::span<const SkippedOversize> oversize, const 
 
 // Both unindexed populations, in order: the unsupported-ext files, then the files the crawl dropped over its size ceiling.
 inline void scanUnindexedFiles( const CrawlSkips& skips, std::span<const SkippedOversize> oversize, const std::string& pat, const GuardedRegex* re,
-                                std::size_t maxAuxFileBytes, RegexLinePolicy linePolicy, GrepAuxCollection& out )
+                                std::size_t maxAuxFileBytes, RegexLinePolicy linePolicy, GrepAuxCollection& out, std::string_view patFolded = {} )
 {
-    scanUnsupportedFiles( skips, pat, re, maxAuxFileBytes, linePolicy, out );
-    scanOversizeFiles( oversize, pat, re, linePolicy, out );
+    scanUnsupportedFiles( skips, pat, re, maxAuxFileBytes, linePolicy, out, patFolded );
+    scanOversizeFiles( oversize, pat, re, linePolicy, out, patFolded );
 }
 
 inline GrepAuxCollection grepCollectAux( const CrawlSkips& skips, const std::string& pat, bool regex, std::size_t maxAuxFileBytes,
-                                         std::size_t stackBytes = kGrepScanStackBytes, std::span<const SkippedOversize> oversize = {} )
+                                         std::size_t stackBytes = kGrepScanStackBytes, std::span<const SkippedOversize> oversize = {},
+                                         bool caseFold = false )
 {
     GrepAuxCollection out;
+    // #1203: the lowered needle of a folded literal scan (empty ⇒ byte-exact, as before).
+    const std::string patFolded = ( caseFold && !regex ) ? strkern::lowerAsciiCopy( pat ) : std::string();
     out.candidatesCapped = skips.unsupported.size() < skips.unsupportedFiles;
 
-    const RegexCompile re = regex ? compileGuardedRegex( pat, kGrepRegexSyntax ) : RegexCompile{};
+    const RegexCompile re = regex ? compileGuardedRegex( pat, grepRegexSyntaxFor( caseFold ) ) : RegexCompile{};
     if( re.refusal )
     {
         out.degraded = true;   // T1: nothing scanned — a caller may not read this empty set as a complete zero
@@ -2262,7 +2324,8 @@ inline GrepAuxCollection grepCollectAux( const CrawlSkips& skips, const std::str
         try
         {
             out.regexLineBytesMax = regex ? re.regex.maxEngineSubjectBytes( settledBytes ) : 0;
-            scanUnindexedFiles( skips, oversize, pat, regex ? &re.regex : nullptr, maxAuxFileBytes, RegexLinePolicy{ regex ? out.regexLineBytesMax : SIZE_MAX, true }, out );
+            scanUnindexedFiles( skips, oversize, pat, regex ? &re.regex : nullptr, maxAuxFileBytes, RegexLinePolicy{ regex ? out.regexLineBytesMax : SIZE_MAX, true }, out,
+                                patFolded );
         }
         catch( ... )
         {
@@ -2275,7 +2338,7 @@ inline GrepAuxCollection grepCollectAux( const CrawlSkips& skips, const std::str
     }
     else
     {
-        scanUnindexedFiles( skips, oversize, pat, nullptr, maxAuxFileBytes, RegexLinePolicy{}, out );
+        scanUnindexedFiles( skips, oversize, pat, nullptr, maxAuxFileBytes, RegexLinePolicy{}, out, patFolded );
     }
     return out;
 }
@@ -2492,23 +2555,80 @@ struct GrepTerm
 {
     std::string term;
     bool        negated = false;
+    std::string termLowered;   // #1203: the ASCII-lowered term, for the folded read (ciFindLiteral's needle)
 };
 
 enum class GrepScope : std::uint8_t { Line, File };
 
 // A line/file SATISFIES the term list iff every non-negated term is present and every negated term is
 // absent — substring search, literal only (regex AND/NOT is out of scope, same as the CLI refusal).
-inline bool grepTextSatisfiesTerms( std::string_view text, std::span<const GrepTerm> terms )
+// `caseFold` (#1203): the terms read the SAME case mode the pattern does (`--grep=pageoffset --and=pageOffset`).
+inline bool grepTextSatisfiesTerms( std::string_view text, std::span<const GrepTerm> terms, bool caseFold = false )
 {
     for( const GrepTerm& t : terms )
     {
-        const bool present = text.find( t.term ) != std::string_view::npos;
+        const bool present = ( caseFold && !t.termLowered.empty() ) ? strkern::ciFindLiteral( text, t.termLowered ) != std::string_view::npos
+                                                                    : text.find( t.term ) != std::string_view::npos;
         if( present == t.negated )   // required-but-absent, or forbidden-but-present
         {
             return false;
         }
     }
     return true;
+}
+
+// #1203: how many collected rows match ONLY through the fold. `unreadOut` counts the rows whose FILE could not
+// be read back: those rows are UNKNOWN (never classified), and the caller owes the reader that disclosure — a
+// reread failure silently read as "no byte-exact match here" would inflate the count.
+inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepCollection& collected, std::string_view pat,
+                                            std::uint32_t* unreadOut = nullptr )
+{
+    if( pat.empty() || collected.raw.empty() )
+    {
+        return 0;
+    }
+    std::uint32_t            count        = 0;
+    std::uint32_t            loadedFileId = UINT32_MAX;
+    bool                     fileReadable = false;
+    std::string              fileText;
+    std::vector<std::size_t> lineStarts;
+    for( const GrepRawHit& r : collected.raw )
+    {
+        if( r.fileId != loadedFileId )
+        {
+            loadedFileId = r.fileId;
+            if( const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, r.fileId ) ); text.has_value() )
+            {
+                fileText     = *text;
+                fileReadable = true;
+            }
+            else
+            {
+                fileText.clear();     // unreadable now: its rows are UNKNOWN, never counted case-only
+                fileReadable = false;
+            }
+            lineStarts.clear();
+            lineStarts.push_back( 0 );
+            for( std::size_t i = 0; i < fileText.size(); ++i )
+            {
+                if( fileText[ i ] == '\n' )
+                {
+                    lineStarts.push_back( i + 1 );
+                }
+            }
+        }
+        if( !fileReadable )
+        {
+            if( unreadOut != nullptr ) { ++*unreadOut; }
+            continue;   // a file that went unreadable cannot say whether its row matched byte-exact
+        }
+        const std::string_view line = grepWholeLine( fileText, lineStarts, r.line );
+        if( line.find( pat ) == std::string_view::npos )
+        {
+            ++count;
+        }
+    }
+    return count;
 }
 
 // Filters `collected.raw` order-preserving (already tier-then-path sorted — filtering never reorders).
@@ -2520,7 +2640,7 @@ inline bool grepTextSatisfiesTerms( std::string_view text, std::span<const GrepT
 // the root, a DIFFERENT honesty axis from hits_capped= (a budget ceiling, not a term rejection).
 inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollection collected,
                                              std::span<const GrepTerm> terms, GrepScope scope,
-                                             std::uint32_t& suppressedOut )
+                                             std::uint32_t& suppressedOut, bool caseFold = false )
 {
     suppressedOut = 0;
     if( terms.empty() || collected.raw.empty() )
@@ -2553,7 +2673,7 @@ inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollec
         }
         if( scope == GrepScope::File )
         {
-            fileOk = grepTextSatisfiesTerms( fileText, terms );
+            fileOk = grepTextSatisfiesTerms( fileText, terms, caseFold );
         }
     };
 
@@ -2562,7 +2682,7 @@ inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollec
         ensureFileLoaded( r.fileId );
         const bool keep = ( scope == GrepScope::File )
                          ? fileOk
-                         : grepTextSatisfiesTerms( grepWholeLine( fileText, lineStarts, r.line ), terms );
+                         : grepTextSatisfiesTerms( grepWholeLine( fileText, lineStarts, r.line ), terms, caseFold );
         if( keep )
         {
             kept.push_back( r );

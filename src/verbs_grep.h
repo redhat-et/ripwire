@@ -560,9 +560,93 @@ bool grepMetaZeroHint( const rw::Config& cfg, std::string_view pat, std::size_t 
     return !cfg.grepRegex && hitCount == 0 && aux.hits.empty() && !rw::grepPatternMeta( pat ).empty();
 }
 
+// The boolean AND/NOT terms as GrepTerms (G3). #1203: they read the run's case mode (`caseFold` fills the
+// lowered needle ciFindLiteral reads), so `--grep=pageoffset --and=pageOffset` no longer answers a surprising empty.
+std::vector<rw::GrepTerm> makeGrepTerms( const rw::Config& cfg )
+{
+    std::vector<rw::GrepTerm> terms;
+    terms.reserve( cfg.grepAnd.size() + cfg.grepNot.size() );
+    for( const std::string_view t : cfg.grepAnd )
+    {
+        terms.push_back( rw::GrepTerm{ std::string( t ), false, rw::strkern::lowerAsciiCopy( t ) } );
+    }
+    for( const std::string_view t : cfg.grepNot )
+    {
+        terms.push_back( rw::GrepTerm{ std::string( t ), true, rw::strkern::lowerAsciiCopy( t ) } );
+    }
+    return terms;
+}
+
+// #1203: a zero-hit answer that compared case-sensitively, where the folded reading would have hit: the root
+// says case_hits= with that count. The probe runs the folded re-run's own pipeline, so the number it prints is
+// that answer's hits=. Asked only on a zero-hit answer, and for whichever verb the answer did.
+std::string grepCaseZeroAttr( const rw::Config& cfg, const rw::IngestResult& ing, std::string_view pat, std::size_t hitCount,
+                              const rw::GrepAuxCollection& aux )
+{
+    if( hitCount != 0 || !aux.hits.empty() || pat.empty() || rw::grepCaseInsensitive( cfg.grepCase, pat, cfg.grepRegex ) )
+    {
+        return {};
+    }
+    // #1203: when NEITHER the pattern NOR any --and/--not term holds an ASCII letter, folding cannot change the
+    // answer, so the probe could only print 0 — skip the re-scan. A letter-free pattern beside a lettered term
+    // still folds (the term reads the smart rule), so the probe must run there.
+    const auto hasLetter = []( std::string_view t ) { return std::any_of( t.begin(), t.end(), []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ); } ); };
+    if( !hasLetter( pat ) && std::none_of( cfg.grepAnd.begin(), cfg.grepAnd.end(), hasLetter ) && std::none_of( cfg.grepNot.begin(), cfg.grepNot.end(), hasLetter ) )
+    {
+        return {};
+    }
+    rw::GrepCollection folded = rw::grepCollect( ing, std::string( pat ), cfg.grepRegex, /*noPrefilter=*/true, rw::kGrepScanStackBytes, /*caseFold=*/true );
+    const std::vector<rw::GrepTerm> terms = makeGrepTerms( cfg );
+    std::uint32_t                   termsSuppressed = 0;
+    if( !terms.empty() )
+    {
+        folded = rw::grepApplyBooleanTerms( ing, std::move( folded ), std::span<const rw::GrepTerm>( terms ),
+                                            cfg.grepScope == "file" ? rw::GrepScope::File : rw::GrepScope::Line, termsSuppressed,
+                                            /*caseFold=*/true );   // the probe IS the folded read
+    }
+    rw::GrepTierReport tierReport;
+    folded = rw::grepApplySpanTiers( ing, std::move( folded ), ( cfg.grepIn == "any" ) ? rw::GrepIn::Any : rw::GrepIn::Code, tierReport,
+                                     /*useMemo=*/!cfg.noCache, cfg.grepRegex ? std::string_view() : std::string_view( pat ) );
+    folded = rw::grepFoldLines( std::move( folded ) );   // one row per line, as hits= counts
+    const std::size_t foldedHits = folded.raw.size();
+    if( foldedHits == 0 )
+    {
+        return {};
+    }
+    // #1203: a probe the scan budget cut, or one that could not read every file, is a FLOOR, not an exact count —
+    // say so beside the number (the house counts_floor rule) rather than printing it as the folded answer's hits=.
+    const bool floor = folded.isBudgetReached || folded.unreadableFiles > 0 || folded.degraded;
+    return " case_hits=\"" + std::to_string( foldedHits ) + "\"" + ( floor ? " case_hits_floor=\"1\"" : "" );
+}
+
 // #1064: the full-legend clause for hint=, present only on the answer that carries it (grepMetaZeroHint).
 inline constexpr std::string_view kGrepMetaZeroHintClause =
     "hint= (a zero-hit literal beside pattern_meta= only) says that in one line, and the answer carries no stop=. ";
+
+// #1203: a folded answer says how many rows match only through the fold (absent when byte-exact or zero).
+std::string grepCaseOnlyAttr( const rw::Config& cfg, const rw::IngestResult& ing, const rw::GrepCollection& found, std::string_view pat )
+{
+    if( !rw::grepCaseInsensitive( cfg.grepCase, pat, cfg.grepRegex ) )
+    {
+        return {};
+    }
+    std::uint32_t       unread = 0;
+    const std::uint32_t only   = rw::grepCountCaseOnlyRows( ing, found, cfg.grepRegex ? std::string_view() : pat, &unread );
+    // a row whose file could not be read back is UNKNOWN, so the count is a floor whenever one exists
+    return ( only == 0 ? std::string() : " case_only=\"" + std::to_string( only ) + "\"" )
+           + ( unread == 0 ? std::string() : " case_only_unread=\"" + std::to_string( unread ) + "\"" );
+}
+
+// #1203: the full-legend clause for case_only=, present only on the folded answer that carries it.
+inline constexpr std::string_view kGrepCaseOnlyClause =
+    "case_only= (a folded scan only, present when it is not zero) is how many of this answer's rows match ONLY through "
+    "the fold: the pattern does not occur byte-exact on that row's line. case_only_unread=N names rows whose file could "
+    "not be read back: those are UNKNOWN, never counted case-only, so case_only= is a floor when it is present. ";
+// #1203: the full-legend clause for case_hits=, present only on the answer that carries it (grepCaseZeroAttr).
+inline constexpr std::string_view kGrepCaseHitsClause =
+    "case_hits= (present only on a zero-hit answer that compared case-sensitively) is how many lines the SAME pattern would "
+    "match read case-insensitively, so the zero is about the letter case and not about the name. Re-run with "
+    "case=insensitive to see those rows; the count is lines, as hits= is. ";   // no leading dashes: this rides inside an XML comment
 
 // The present-only legend clauses for honest-lex's two attributes (full legend; the compact one leans on the dict).
 // GREP-WHY: the full-legend clause for literal_hits=, present only on the answer that carries it (emitGrepReport).
@@ -599,18 +683,25 @@ std::string grepHonestLexClause( bool metaOn, bool occOn )
 // not, when the regex verb would accept it). Then a CUT answer → the next page, under the compact legend (the page is
 // what the agent wants, not the prose it has already read); a carrier → its reads (L4); a hit → the enclosing-definition
 // chain at the top hit (--at=FILE:LINE, the grep→at→expand chain lens 8 named); zero hits → the conceptual fallback.
+// #1203: the --case= a continuation replays (empty at the default, and for a spelled `--case=smart`), with its
+// leading space so a caller concatenates it onto an existing invocation.
+inline std::string grepCaseNextFlag( const rw::Config& cfg )
+{
+    return cfg.grepCase.empty() || cfg.grepCase == "smart" ? std::string() : " " + rw::nextFlag( "--case=", cfg.grepCase );
+}
+
 template <class CarrierNextFn, class TopHitAtFn>
 std::string grepRootNext( const rw::Config& cfg, const std::string& pat, bool isCut, std::size_t pageEnd,
                           CarrierNextFn&& carrierNext, TopHitAtFn&& topHitAt )
 {
     if( const std::string metaRegex = cfg.grepRegex || rw::grepPatternMeta( pat ).empty() ? std::string() : rw::grepMetaRegex( pat ); !metaRegex.empty() )
     {
-        return rw::nextFlag( "--regex=", metaRegex );
+        return rw::nextFlag( "--regex=", metaRegex ) + grepCaseNextFlag( cfg );
     }
     if( isCut )
     {
         return rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --offset=" + std::to_string( pageEnd ) + " --legend=compact"
-               + reportSwitchNext( cfg );   // I6: a spelled --answer-grade= continues
+               + reportSwitchNext( cfg ) + grepCaseNextFlag( cfg );   // I6: a spelled --answer-grade= continues; #1203: and so does the case mode
     }
     if( std::string carrier = carrierNext(); !carrier.empty() )
     {
@@ -741,7 +832,7 @@ std::string grepHeldAttrs( const rw::GrepTierReport& tier, const rw::Config& cfg
     {
         held += ( held.empty() ? "" : "," ) + std::string( pathFor( f ) );
     }
-    const std::string next = rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --grep-in=any";
+    const std::string next = rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --grep-in=any" + grepCaseNextFlag( cfg );
     return " held_files=\"" + std::to_string( tier.heldFiles ) + "\" held=\"" + std::string( rw::escapeXml( held, esc ) ) + "\" held_next=\""
          + std::string( rw::escapeXml( next, esc ) ) + "\"";
 }
@@ -837,15 +928,6 @@ std::string grepRegexSkipAttrs( const rw::Config& cfg, const rw::GrepCollection&
     return attrs;
 }
 
-std::vector<rw::GrepTerm> makeGrepTerms( const rw::Config& cfg )
-{
-    std::vector<rw::GrepTerm> terms;
-    terms.reserve( cfg.grepAnd.size() + cfg.grepNot.size() );
-    for( const std::string_view t : cfg.grepAnd ) { terms.push_back( rw::GrepTerm{ std::string( t ), false } ); }
-    for( const std::string_view t : cfg.grepNot ) { terms.push_back( rw::GrepTerm{ std::string( t ), true } ); }
-    return terms;
-}
-
 void emitCompactGrepLegend()
 {
     rw::emitTo( stdout, "<!-- ripwire grep ripwire.grep/v1: files group source-ordered hits; l=line, m=matched text, "
@@ -936,9 +1018,11 @@ GrepScanPhases collectGrepScanPhases( const rw::Config& cfg, const rw::IngestRes
     using namespace rw;
     const std::string pat( cfg.grep );
     GrepScanPhases    phases;
+    // #1203: the case mode this run scans under (smart at the default).
+    const bool caseFold = grepCaseInsensitive( cfg.grepCase, cfg.grep, cfg.grepRegex );
     {
         PROFILE_SCOPE_DESCRIBE( "grep/1: grepCollect scan" );
-        phases.found = grepCollect( ing, pat, cfg.grepRegex, cfg.noPrefilter );
+        phases.found = grepCollect( ing, pat, cfg.grepRegex, cfg.noPrefilter, kGrepScanStackBytes, caseFold );
     }
     // G3 (2026-08-15 harvest, report-ugrep §F2): boolean AND/NOT as a post-filter over the collected raw
     // hits — literal-only, already refused together with --regex in validateConfig. Built here (not in
@@ -948,7 +1032,8 @@ GrepScanPhases collectGrepScanPhases( const rw::Config& cfg, const rw::IngestRes
     if( !phases.terms.empty() )
     {
         phases.found = grepApplyBooleanTerms( ing, std::move( phases.found ), std::span<const GrepTerm>( phases.terms ),
-                                              phases.scope, phases.termsSuppressed );
+                                              phases.scope, phases.termsSuppressed,
+                                              grepTermsCaseInsensitive( cfg.grepCase, cfg.grep, cfg.grepRegex ) );   // #1203: the terms read the smart RULE
     }
     // R-H (2026-08-15 harvest report-ugrep §F3/§F4, funded by wave-2 E5): SPAN TIERS — classify each
     // surviving hit by the tree-sitter span it sits in and serve the tightest NON-EMPTY tier. Runs AFTER the
@@ -970,7 +1055,7 @@ GrepScanPhases collectGrepScanPhases( const rw::Config& cfg, const rw::IngestRes
         PROFILE_SCOPE_DESCRIBE( "grep/3: aux unindexed scan" );
         const std::size_t maxAuxFileBytes = cfg.maxFileBytes == 0 ? kDefaultMaxFileBytes : cfg.maxFileBytes;
         phases.aux = grepCollectAux( ing.crawlSkips, pat, cfg.grepRegex, maxAuxFileBytes,
-                                     phases.found.regexStackBytes != 0 ? phases.found.regexStackBytes : kGrepScanStackBytes, ing.skippedOversize );
+                                     phases.found.regexStackBytes != 0 ? phases.found.regexStackBytes : kGrepScanStackBytes, ing.skippedOversize, caseFold );
     }
     phases.valid = true;
     return phases;
@@ -995,7 +1080,7 @@ std::thread startGrepScanPrefetch( const rw::Config& cfg, const rw::IngestResult
     // (the caller hands in §B11.4's own winner, never a re-derived guess), and a --regex that will be REFUSED
     // scans nothing — exactly as the serial path refuses before scanning.
     const bool grepAnswers  = winningVerbFlag != nullptr && std::strcmp( winningVerbFlag, "--grep" ) == 0;
-    const bool regexRefused = cfg.grepRegex && rw::regexCompileError( std::string( cfg.grep ) ).has_value();
+    const bool regexRefused = cfg.grepRegex && rw::regexCompileError( std::string( cfg.grep ), rw::grepCaseInsensitive( cfg.grepCase, cfg.grep, true ) ).has_value();
     if( !grepAnswers || regexRefused )
     {
         return {};
@@ -1161,7 +1246,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     // and --no-prefilter paths refuse identically and no <grep> element is produced at all.
     if( cfg.grepRegex )
     {
-        if( const std::optional<std::string> reErr = regexCompileError( pat ) )
+        if( const std::optional<std::string> reErr = regexCompileError( pat, grepCaseInsensitive( cfg.grepCase, pat, true ) ) )
         {
             // The lead-in is deliberately NEUTRAL ("refused", not "invalid"): regexCompileError() also
             // refuses patterns that are perfectly valid ECMAScript — L5's non-portable escapes and M2's
@@ -1211,6 +1296,9 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
 
     const std::size_t          hitCount = found.raw.size();
     const bool                 metaZeroHint = grepMetaZeroHint( cfg, pat, hitCount, aux );   // #1064: hint= on the root, its clause in the legend
+    // #1203: the two case disclosures — case_hits= on a case-only zero, case_only= on a folded answer.
+    const std::string          caseZeroAttr = grepCaseZeroAttr( cfg, ing, pat, hitCount, aux );
+    const std::string          caseOnlyAttr = grepCaseOnlyAttr( cfg, ing, found, pat );
     // files= counts the whole COLLECTED set, never the printed page — it is a property of the search, so it
     // must read the same on every page of a walk (it used to be counted over the window's rows).
     std::uint32_t prev = UINT32_MAX;  int filesMatched = 0;
@@ -1458,7 +1546,9 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
                  pageCarriers.skippedAttrs.empty() ? "" : kGrepCarrierSkipClause,
                  encCut.cutRows > 0 ? kGrepEncCutClause : "",   // GREP-SLIM: after the next= sentence (its trailing space), before the page clause
                  grepHonestLexClause( !grepMetaAttr( cfg, pat, esc ).empty(), !found.occ.empty() )
-                     + std::string( metaZeroHint ? kGrepMetaZeroHintClause : std::string_view() ) + std::string( literalZero ? kGrepLiteralHitsClause : std::string_view() ),
+                     + std::string( metaZeroHint ? kGrepMetaZeroHintClause : std::string_view() ) + std::string( literalZero ? kGrepLiteralHitsClause : std::string_view() )
+                     + std::string( caseZeroAttr.empty() ? std::string_view() : kGrepCaseHitsClause )   // #1203: define case_hits= where the reader meets it
+                     + std::string( caseOnlyAttr.empty() ? std::string_view() : kGrepCaseOnlyClause ),
                  rw::kPageRaiseCapClause );
     }
     emitGrepHandleLegend( cfg.grepHandles );
@@ -1467,6 +1557,8 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     const std::string termsAttr = grepTermsAttrs( pat, grepTerms, grepScopeVal, termsSuppressed, esc ) + grepMetaAttr( cfg, pat, esc )
                                 + ( literalZero ? " literal_hits=\"0\"" : "" )   // GREP-WHY: this is another reading of a zero-hit literal
                                 + grepRespelledAttr( reading, pat, hits, std::span<const rw::GrepAuxHit>( aux.hits ).subspan( auxWindow.begin, auxWindow.end - auxWindow.begin ), esc )   // GREP-NEARMISS (3): which spellings the printed rows hold
+                                + caseZeroAttr   // #1203: a case-only zero names what the folded reading finds
+                                + caseOnlyAttr   // #1203: a folded answer names the rows that match only through the fold
                                 + rw::textFieldOrEmpty( "hint", metaZeroHint ? rw::kGrepMetaZeroHint : std::string_view(), /*json=*/false );
     // G4 (2026-08-15 harvest, report-ugrep §F6): corpus_excluded=/corpus_oversize= — so hits="0" can
     // distinguish "not in this repo" from "in a file the crawl never scanned" (an --exclude= match, or a
