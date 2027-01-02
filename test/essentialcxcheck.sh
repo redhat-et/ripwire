@@ -579,6 +579,45 @@ function M.goto_continue(xs)
   end
 end
 
+function M.goto_out(xs)
+  for i = 1, #xs do
+    if xs[i] then goto done end
+  end
+  print("none")
+  ::done::
+  return 1
+end
+
+function M.label_only(x)
+  ::unused::
+  return x
+end
+
+function M.goto_missing(x)
+  if x then goto missing end
+  return x
+end
+
+function M.goto_back(n)
+  ::top::
+  n = n - 1
+  if n > 0 then goto top end
+  return n
+end
+
+function M.duplicate_labels(xs)
+  for i = 1, #xs do
+    if xs[i] then goto continue end
+    print(i)
+    ::continue::
+  end
+  for i = 1, #xs do
+    if xs[i] then goto continue end
+    print(i)
+    ::continue::
+  end
+end
+
 return M
 EOF
 
@@ -613,7 +652,8 @@ for spec in \
     "JS:jsLabelled" "JS:jsGenerator" "JS:jsArrowContained" \
     "JAVA:javaLabelled" "JAVA:enhancedBreak" "RB:redo_loop" "RB:next_block" "CS:GotoCase" "CS:DefaultGotoCase" "CS:YieldNotCounted" \
     "LUA:while_alone" "LUA:repeat_alone" "LUA:repeat_in_if" "LUA:scope_block" \
-    "LUA:scope_in_if" "LUA:no_jumps" "LUA:goto_continue"; do
+    "LUA:scope_in_if" "LUA:no_jumps" "LUA:goto_continue" "LUA:goto_out" \
+    "LUA:label_only" "LUA:goto_missing" "LUA:goto_back" "LUA:duplicate_labels"; do
     lang="${spec%%:*}"; sym="${spec#*:}"
     case "$lang" in
         CPP) doc="$CPPXML" ;; PY) doc="$PYXML" ;; RS) doc="$RSXML" ;; SW) doc="$SWXML" ;;
@@ -801,13 +841,14 @@ check_ev "$LUAXML" repeat_in_if         5 "loop-escape:1"
 check_ev "$LUAXML" scope_block          3 "loop-escape:1"
 check_ev "$LUAXML" scope_in_if          3 "loop-escape:1"
 check_ev "$LUAXML" no_jumps             -
-# Known gap (#875): standalone Lua labels are unresolved — a disclosed floor (under-count, never over-count).
-check_ev "$LUAXML" goto_continue        -
-if printf '%s' "$( attr_of "$( row_of "$LUAXML" goto_continue )" ev_why )" | grep -q 'goto'; then
-    no "Lua goto floor: unresolved standalone label contributed a goto tag"
-else
-    ok "Lua goto floor: unresolved standalone label contributes no goto tag"
-fi
+# Standalone labels target the surrounding control. The C twins have ev=3, 3 and 2.
+check_ev "$LUAXML" goto_continue        3 "goto:1"
+check_ev "$LUAXML" goto_out             3 "goto:1"
+check_ev "$LUAXML" goto_back            2 "goto:1"
+check_ev "$LUAXML" label_only           -
+check_ev "$LUAXML" goto_missing         -
+# Two loops can each declare ::continue::. Ambiguous names stay at the floor.
+check_ev "$LUAXML" duplicate_labels     -
 
 # ══ 8. HYGIENE — determinism, well-formedness, order independence ════════════════════════════════════
 A="$( xml "$CPPDIR" )"; B="$( xml "$CPPDIR" )"

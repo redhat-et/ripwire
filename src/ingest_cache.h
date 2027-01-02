@@ -434,7 +434,8 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 498;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 530;          // bump on any grammar/.scm/extraction change
+                                                      // 530 = 2027-01-02, #1127 (placeholder, rich 531): Lua gotos to standalone labels can change ev and ev_why.
                                                       // 498 = 2026-12-31, #552 PHP `use .. as` (PLACEHOLDER above main's 496, whose rich file tag is 497; the landing
                                                       //   renumbers): a PHP file records a TypeImport per aliased class import and a Namespace per `namespace`, and a
                                                       //   static call on a plain class name carries it in memberRoot. A cache written by 496 holds none of the three,
