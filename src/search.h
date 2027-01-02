@@ -2710,45 +2710,44 @@ struct GrepTermFileRead
 // The ONE loop both boolean filters run. Each row carries a file key, a line and a hit weight; the caller says
 // how to read those three off its own row type, so the indexed filter and the unindexed one share every rule
 // (FILE vs LINE scope, the UNKNOWN-row rule, the raw-hit unit of the suppression counter) by construction.
-template <typename Row, typename KeyOf, typename LineOf, typename HitsOf, typename KeepFn>
-inline void grepFilterRowsByTerms( const std::vector<Row>& rows, std::span<const GrepTerm> terms, GrepScope scope, bool caseFold,
-                                   KeyOf keyOf, LineOf lineOf, HitsOf hitsOf, KeepFn keep, std::uint32_t& suppressedOut,
-                                   std::uint32_t* unreadOut )
+template <typename Collection, typename Row, typename KeyOf, typename LineOf, typename HitsOf>
+inline Collection grepApplyTermsToRows( Collection collected, std::vector<Row>& rows, std::span<const GrepTerm> terms, GrepScope scope,
+                                        bool caseFold, KeyOf keyOf, LineOf lineOf, HitsOf hitsOf, std::uint32_t& suppressedOut,
+                                        std::uint32_t* unreadOut )
 {
     suppressedOut = 0;
+    if( terms.empty() || rows.empty() )
+    {
+        return collected;
+    }
+    std::vector<Row> kept;
+    kept.reserve( rows.size() );
     GrepTermFileRead file;
     for( const Row& row : rows )
     {
         file.load( keyOf( row ), terms, scope, caseFold );
         bool       unknown = false;
-        const bool kept    = file.rowKept( lineOf( row ), terms, scope, caseFold, &unknown );
+        const bool ok      = file.rowKept( lineOf( row ), terms, scope, caseFold, &unknown );
         if( unknown )
         {
             if( unreadOut != nullptr ) { ++*unreadOut; }   // UNKNOWN: neither kept nor counted as a rejection
             continue;
         }
-        if( kept ) { keep( row ); }
-        else       { suppressedOut += hitsOf( row ); }   // the counter's unit is raw HITS, not rows
+        if( ok ) { kept.push_back( row ); }
+        else     { suppressedOut += hitsOf( row ); }   // the counter's unit is raw HITS, not rows
     }
+    rows = std::move( kept );
+    return collected;
 }
 
 inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollection collected,
                                              std::span<const GrepTerm> terms, GrepScope scope,
                                              std::uint32_t& suppressedOut, bool caseFold = false )
 {
-    if( terms.empty() || collected.raw.empty() )
-    {
-        suppressedOut = 0;
-        return collected;
-    }
-    std::vector<GrepRawHit> kept;
-    kept.reserve( collected.raw.size() );
-    grepFilterRowsByTerms( collected.raw, terms, scope, caseFold,
-                           [ & ]( const GrepRawHit& r ) { return diskPath( ing, r.fileId ); },   // key
-                           []( const GrepRawHit& r ) { return r.line; }, []( const GrepRawHit& ) { return std::uint32_t( 1 ); },
-                           [ & ]( const GrepRawHit& r ) { kept.push_back( r ); }, suppressedOut, nullptr );
-    collected.raw = std::move( kept );
-    return collected;
+    return grepApplyTermsToRows( std::move( collected ), collected.raw, terms, scope, caseFold,
+                                 [ & ]( const GrepRawHit& r ) { return diskPath( ing, r.fileId ); },
+                                 []( const GrepRawHit& r ) { return r.line; }, []( const GrepRawHit& ) { return std::uint32_t( 1 ); },
+                                 suppressedOut, nullptr );
 }
 
 // #1203: the aux twin of grepApplyBooleanTerms. The unindexed scan never ran the boolean terms at all — on main
@@ -2761,19 +2760,9 @@ inline GrepAuxCollection grepApplyBooleanTermsAux( GrepAuxCollection aux, std::s
                                                    std::uint32_t& suppressedOut, bool caseFold = false,
                                                    std::uint32_t* unreadOut = nullptr )
 {
-    if( terms.empty() || aux.hits.empty() )
-    {
-        suppressedOut = 0;
-        return aux;
-    }
-    std::vector<GrepAuxHit> kept;
-    kept.reserve( aux.hits.size() );
-    grepFilterRowsByTerms( aux.hits, terms, scope, caseFold,
-                           []( const GrepAuxHit& h ) { return h.path; }, []( const GrepAuxHit& h ) { return h.line; },
-                           []( const GrepAuxHit& h ) { return h.occ; }, [ & ]( const GrepAuxHit& h ) { kept.push_back( h ); },
-                           suppressedOut, unreadOut );
-    aux.hits = std::move( kept );
-    return aux;
+    return grepApplyTermsToRows( std::move( aux ), aux.hits, terms, scope, caseFold,
+                                 []( const GrepAuxHit& h ) { return h.path; }, []( const GrepAuxHit& h ) { return h.line; },
+                                 []( const GrepAuxHit& h ) { return h.occ; }, suppressedOut, unreadOut );
 }
 
 // ─── R-H SPAN TIERS (2026-08-15 harvest report-ugrep §F3+§F4, funded by wave-2 experiment E5) ─────
