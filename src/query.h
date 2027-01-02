@@ -209,10 +209,7 @@ inline std::string singleQuotedLiterals( std::string_view expr )
 // shared by Eval and the tolerant reader in queryrepair.h.
 inline std::size_t skipQuerySpaces( std::string_view s, std::size_t pos ) noexcept
 {
-    while( pos < s.size() && strkern::isAsciiSpace( s[pos] ) )
-    {
-        ++pos;
-    }
+    pos = strkern::kTrimSpace.skip( s, pos );
     return pos;
 }
 

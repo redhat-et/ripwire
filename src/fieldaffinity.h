@@ -440,10 +440,7 @@ inline void scanMemberAccesses( std::string_view body, const std::function<void(
             continue;
         }
 
-        while( nameAt < body.size() && ( body[ nameAt ] == ' ' || body[ nameAt ] == '\n' || body[ nameAt ] == '\t' || body[ nameAt ] == '\r' ) )
-        {
-            ++nameAt;
-        }
+        nameAt = strkern::kTrimLine.skip( body, nameAt );
         if( nameAt >= body.size() || !( mention_detail::isIdentChar( body[ nameAt ] ) ) || strkern::isAsciiDigit( body[ nameAt ] ) )
         {
             continue;
@@ -454,11 +451,7 @@ inline void scanMemberAccesses( std::string_view body, const std::function<void(
             ++end;
         }
         // A CALL is not a field access: `p->step()` names a method. Skip when the next non-space is '('.
-        std::size_t after = end;
-        while( after < body.size() && ( body[ after ] == ' ' || body[ after ] == '\n' || body[ after ] == '\t' || body[ after ] == '\r' ) )
-        {
-            ++after;
-        }
+        std::size_t after = strkern::kTrimLine.skip( body, end );
         if( after < body.size() && body[ after ] == '(' )
         {
             i = end - 1;

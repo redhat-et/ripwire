@@ -476,7 +476,7 @@ inline std::vector<PyFrom> pythonFroms( const std::string& text )
         std::string_view  line = std::string_view( text ).substr( at, eol - at );
         const std::size_t lineStart = at;
         at = eol + 1;
-        const std::size_t ind = line.find_first_not_of( " \t" );
+        const std::size_t ind = strkern::kTrimBlank.firstNot( line );
         if( ind == std::string_view::npos )
         {
             continue;
@@ -626,17 +626,15 @@ inline std::string objectMemberLocal( const std::string& text, std::size_t from,
         depth += ( ch == '{' || ch == '(' || ch == '[' ) ? 1 : ( ch == '}' || ch == ')' || ch == ']' ) ? -1 : 0;
         if( ( depth == 1 && ch == ',' ) || depth == 0 )
         {
-            std::string_view e = std::string_view( text ).substr( item, i - item );
-            const std::size_t b = e.find_first_not_of( " \t\r\n" );
-            e = b == std::string_view::npos ? std::string_view() : e.substr( b, e.find_last_not_of( " \t\r\n" ) - b + 1 );
+            const std::string_view e = strkern::kTrimLine.trim( std::string_view( text ).substr( item, i - item ) );
             const std::size_t colon = e.find( ':' );
             // colon == 0 keeps the whole entry as the key (what `colon - 1` wrapping to npos used to give); past 0, e[0] is a
             // non-blank before the colon, so the search cannot come back npos
-            const std::string_view key = colon == std::string_view::npos || colon == 0 ? e : e.substr( 0, e.find_last_not_of( " \t", colon - 1 ) + 1 );
+            const std::string_view key = colon == std::string_view::npos || colon == 0 ? e : e.substr( 0, strkern::kTrimBlank.lastNot( e, colon - 1 ) + 1 );
             if( key == m )
             {
                 std::string_view v = colon == std::string_view::npos ? e : e.substr( colon + 1 );
-                v = v.substr( std::min( v.find_first_not_of( " \t" ), v.size() ) );
+                v = v.substr( strkern::kTrimBlank.skip( v ) );
                 return identWord( v ) ? std::string( v ) : std::string();
             }
             item = i + 1;

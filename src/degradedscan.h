@@ -244,10 +244,7 @@ inline bool objectMacroAt( std::string_view line, std::size_t at, std::size_t na
 inline bool forwardDeclarationAt( std::string_view line, std::size_t at, std::size_t nameLen ) noexcept
 {
     std::string_view rest = line.substr( std::min( at + nameLen, line.size() ) );
-    while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) )
-    {
-        rest.remove_prefix( 1 );
-    }
+    rest = strkern::kTrimBlank.trimLeft( rest );
     return rest.starts_with( ';' );
 }
 

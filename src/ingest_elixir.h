@@ -99,10 +99,7 @@ TSNode elixirKeywordValue( TSNode node, std::string_view key, std::string_view s
         forEachNamedChild( arg, pairCursor.cur, [ & ]( TSNode pair )
         {
             auto found = nodeTextOf( fieldChild( pair, NodeField::Key ), src );
-            while( !found.empty() && strkern::isAsciiSpace( found.back() ) )
-            {
-                found.remove_suffix( 1 );
-            }
+            found = strkern::kTrimSpace.trimRight( found );
             if( found != key )
             {
                 return true;

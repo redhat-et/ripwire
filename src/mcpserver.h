@@ -78,18 +78,10 @@ inline bool constantTimeEquals( std::string_view a, std::string_view b ) noexcep
     return diff == 0;
 }
 
+// blanks off the front, blanks and a CR off the back (a CRLF header line)
 inline std::string_view trim( std::string_view s ) noexcept
 {
-    std::size_t b = 0, e = s.size();
-    while( b < e && ( s[b] == ' ' || s[b] == '\t' ) )
-    {
-        ++b;
-    }
-    while( e > b && ( s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' ) )
-    {
-        --e;
-    }
-    return s.substr( b, e - b );
+    return strkern::kTrimBlankCr.trimRight( strkern::kTrimBlank.trimLeft( s ) );
 }
 
 // send an entire buffer, tolerating short writes; false if the peer went away mid-write (we just drop it).

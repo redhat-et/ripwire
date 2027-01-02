@@ -738,7 +738,7 @@ void extractRest( std::uint32_t fileId, std::string_view src, std::string_view s
             }
         }
 
-        const std::string_view body = text.substr( text.find_first_not_of( " \t" ) );
+        const std::string_view body = text.substr( strkern::kTrimBlank.firstNot( text ) );
         if( body == ".." || body.starts_with( ".. " ) || body.starts_with( "..\t" ) )
         {
             const ExplicitLine ex      = parseExplicit( body );

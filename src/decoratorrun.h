@@ -152,7 +152,7 @@ inline LineShape afterAttribute( std::string_view& rest, DecoratorForm form ) no
 {
     for( ;; )
     {
-        rest.remove_prefix( std::min( rest.find_first_not_of( " \t\r\n" ), rest.size() ) );
+        rest.remove_prefix( strkern::kTrimLine.skip( rest ) );
         if( rest.empty() )
         {
             return LineShape::Whole;

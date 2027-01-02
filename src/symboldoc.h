@@ -14,6 +14,7 @@
 #include "infra/depwatch.h"    // each read reported to the warm snapshot's dependency log, as docparse's whole-file reads are
 #include "infra/sortutil.h"    // rw::sortutil::upperBound — a symbol's line in the line-start table
 #include "query.h"             // query::DocLookup — what doc() is handed for one node
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <climits>
@@ -69,7 +70,7 @@ inline std::size_t closingQuote( std::string_view rest, std::size_t from, std::s
 // Does the statement end at `after` — only blanks, then a line end, a # comment, a ; or the end of the body?
 inline bool statementEndsAt( std::string_view rest, std::size_t after ) noexcept
 {
-    after = rest.find_first_not_of( " \t", after );
+    after = strkern::kTrimBlank.firstNot( rest, after );
     return after == std::string_view::npos || rest[ after ] == '\n' || rest[ after ] == '\r' || rest[ after ] == '#' || rest[ after ] == ';';
 }
 

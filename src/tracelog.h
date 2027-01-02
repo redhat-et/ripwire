@@ -419,7 +419,7 @@ inline bool templateMatchesWhole( const std::vector<std::string>& pieces, std::s
     if( pieces.size() == 1 ) { return m == trimSpaces( pieces[0] ); }
     std::string_view first = pieces.front();
     std::string_view last  = pieces.back();
-    first.remove_prefix( std::min( first.find_first_not_of( " \t\r\n" ), first.size() ) );
+    first.remove_prefix( strkern::kTrimLine.skip( first ) );
     last = namesplit::trimTrailing( last, " \t\r\n" );
     if( m.size() < first.size() + last.size() || !m.starts_with( first ) || !m.ends_with( last ) ) { return false; }
     std::string_view mid = m.substr( first.size(), m.size() - first.size() - last.size() );

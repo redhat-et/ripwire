@@ -195,11 +195,7 @@ inline bool lineNamesCredential( std::string_view line ) noexcept
             // after the keyword: ':'/'=' (possibly through spaces) counts, same as the strict rule; OR at
             // least one space/tab followed by more content on the line (the bare "Bearer <token>" shape).
             std::size_t p = i + kw.size();
-            std::size_t q = p;
-            while( q < line.size() && ( line[q] == ' ' || line[q] == '\t' ) )
-            {
-                ++q;
-            }
+            std::size_t q = strkern::kTrimBlank.skip( line, p );
             if( q < line.size() && ( line[q] == ':' || line[q] == '=' ) )
             {
                 return true;
@@ -226,11 +222,7 @@ inline bool lineNamesCredential( std::string_view line ) noexcept
             }
 
             // after the keyword, allow spaces/tabs, then require ':' or '=' (the assignment tell)
-            std::size_t p = i + kw.size();
-            while( p < line.size() && ( line[p] == ' ' || line[p] == '\t' ) )
-            {
-                ++p;
-            }
+            std::size_t p = strkern::kTrimBlank.skip( line, i + kw.size() );
             if( p < line.size() && ( line[p] == ':' || line[p] == '=' ) )
             {
                 return true;

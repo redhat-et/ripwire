@@ -198,7 +198,7 @@ inline SphinxTxt sphinxConfDeclaresTxt( std::string_view conf ) noexcept
             {
                 return false;
             }
-            const std::size_t eq = line.find_first_not_of( " \t", key.size() );
+            const std::size_t eq = strkern::kTrimBlank.firstNot( line, key.size() );
             return eq != std::string_view::npos && line[ eq ] == '=' && ( eq + 1 == line.size() || line[ eq + 1 ] != '=' );
         };
         if( !assignsTo( kKey ) )
@@ -606,10 +606,7 @@ inline std::string extractHtmlFlat( std::string_view html )
             ++k;
         }
     }
-    while( !collapsed.empty() && strkern::isAsciiSpace( collapsed.back() ) )
-    {
-        collapsed.pop_back();
-    }
+    collapsed.resize( strkern::kTrimSpace.skipBack( collapsed, collapsed.size() ) );
     return collapsed;
 }
 
@@ -945,7 +942,7 @@ struct MarkdownFenceTracker
             openRun  = run;
             return true;
         }
-        if( fenceChar != openChar || run < openRun || rest.find_first_not_of( " \t\r" ) != std::string_view::npos )
+        if( fenceChar != openChar || run < openRun || strkern::kTrimBlankCr.firstNot( rest ) != std::string_view::npos )
         {
             return false;   // content of the open fence: another character, a shorter run, or an info string
         }

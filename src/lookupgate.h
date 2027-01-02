@@ -206,7 +206,7 @@ struct Names
     static constexpr std::string_view kVerbs[] = { "add", "write", "implement", "create", "make", "fix", "rename", "refactor", "update",
                                                    "remove", "delete", "edit", "modify", "rewrite", "replace", "move", "extend",
                                                    "support", "debug", "migrate", "convert", "change" };
-    const std::size_t start = lq.find_first_not_of( " \t\n\r\f\v" );
+    const std::size_t start = strkern::kTrimSpace.firstNot( lq );
     const std::string_view head = start == std::string_view::npos ? std::string_view() : lq.substr( start );
     const bool leads = std::ranges::any_of( kVerbs, [ & ]( std::string_view v )
     {
@@ -229,14 +229,14 @@ inline constexpr std::string_view kW3Kinds[] = { "struct", "class", "function", 
 [[nodiscard]] inline std::size_t splitWords( std::string_view q, std::string_view& first )
 {
     std::size_t n = 0;
-    for( std::size_t at = q.find_first_not_of( " \t\n\r\f\v" ); at != std::string_view::npos; )
+    for( std::size_t at = strkern::kTrimSpace.firstNot( q ); at != std::string_view::npos; )
     {
         const std::size_t end = std::min( q.find_first_of( " \t\n\r\f\v", at ), q.size() );
         if( n++ == 0 )
         {
             first = q.substr( at, end - at );
         }
-        at = q.find_first_not_of( " \t\n\r\f\v", end );
+        at = strkern::kTrimSpace.firstNot( q, end );
     }
     return n;
 }

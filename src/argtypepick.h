@@ -200,7 +200,7 @@ inline std::optional<std::vector<std::string_view>> callIdentifierArgs( std::str
         {
             continue;
         }
-        const std::size_t open = text.find_first_not_of( " \t\r\n", i + name.size() );
+        const std::size_t open = strkern::kTrimLine.firstNot( text, i + name.size() );
         if( open == std::string_view::npos || text[ open ] != '(' )
         {
             return std::nullopt;   // `name<T>( … )`, or the name is not the callee
@@ -218,8 +218,8 @@ inline std::optional<std::vector<std::string_view>> callIdentifierArgs( std::str
                 }
                 continue;
             }
-            const std::size_t b = text.find_first_not_of( " \t\r\n", from );
-            const std::size_t e = text.find_last_not_of( " \t\r\n", j - 1 );
+            const std::size_t b = strkern::kTrimLine.firstNot( text, from );
+            const std::size_t e = strkern::kTrimLine.lastNot( text, j - 1 );
             if( b >= j || e < b )
             {
                 if( d == ')' && args.empty() && b >= j )
@@ -237,7 +237,7 @@ inline std::optional<std::vector<std::string_view>> callIdentifierArgs( std::str
             from = j + 1;
             if( d == ')' )
             {
-                const std::size_t after = text.find_first_not_of( " \t\r\n", j + 1 );
+                const std::size_t after = strkern::kTrimLine.firstNot( text, j + 1 );
                 const bool        chained = after != std::string_view::npos && ( text[ after ] == '.' || text[ after ] == '(' || text[ after ] == '['
                                                                                 || text.compare( after, 2, "->" ) == 0 );
                 return chained ? std::nullopt : std::optional<std::vector<std::string_view>>( std::move( args ) );
@@ -448,13 +448,13 @@ private:
     // end of a preprocessor line (`#include <x>`)
     static bool templateHeadBefore( std::string_view file, std::uint32_t at ) noexcept
     {
-        const std::size_t last = at == 0 ? std::string_view::npos : file.find_last_not_of( " \t\r\n", at - 1 );
+        const std::size_t last = at == 0 ? std::string_view::npos : strkern::kTrimLine.lastNot( file, at - 1 );
         if( last == std::string_view::npos || file[ last ] != '>' )
         {
             return false;
         }
         const std::size_t lineStart = file.find_last_of( '\n', last );
-        const std::size_t first     = file.find_first_not_of( " \t", lineStart == std::string_view::npos ? 0 : lineStart + 1 );
+        const std::size_t first     = strkern::kTrimBlank.firstNot( file, lineStart == std::string_view::npos ? 0 : lineStart + 1 );
         return first == std::string_view::npos || file[ first ] != '#';
     }
 

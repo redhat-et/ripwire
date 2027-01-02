@@ -314,10 +314,7 @@ struct CppPreproc
 // The identifier at s[i..] after spaces and tabs; advances i past it (empty when there is none).
 inline std::string_view ppWord( std::string_view s, std::size_t& i ) noexcept
 {
-    while( i < s.size() && ( s[i] == ' ' || s[i] == '\t' ) )
-    {
-        ++i;
-    }
+    i = strkern::kTrimBlank.skip( s, i );
     const std::size_t b = i;
     while( i < s.size() && isIdentChar( s[i] ) )
     {
@@ -334,11 +331,7 @@ inline std::size_t skipIfZeroRegion( std::string_view s, std::size_t lineEnd ) n
     int depth = 0;
     for( std::size_t ls = lineEnd; ls < s.size(); )
     {
-        std::size_t j = ls;
-        while( j < s.size() && ( s[j] == ' ' || s[j] == '\t' ) )
-        {
-            ++j;
-        }
+        std::size_t j = strkern::kTrimBlank.skip( s, ls );
         if( j < s.size() && s[j] == '#' )
         {
             ++j;
@@ -370,19 +363,13 @@ inline bool isIfZero( std::string_view s, std::size_t hash ) noexcept
     {
         return false;
     }
-    while( j < s.size() && ( s[j] == ' ' || s[j] == '\t' ) )
-    {
-        ++j;
-    }
+    j = strkern::kTrimBlank.skip( s, j );
     if( j >= s.size() || s[j] != '0' )
     {
         return false;
     }
     ++j;
-    while( j < s.size() && ( s[j] == ' ' || s[j] == '\t' || s[j] == '\r' ) )
-    {
-        ++j;
-    }
+    j = strkern::kTrimBlankCr.skip( s, j );
     return j >= s.size() || s[j] == '\n' || ( s[j] == '/' && j + 1 < s.size() && ( s[j + 1] == '/' || s[j + 1] == '*' ) );
 }
 
@@ -1060,13 +1047,6 @@ inline bool argCountUnknowable( std::string_view src, const std::vector<Tok>& to
 // Python's \xHH takes exactly two digits; C++'s takes every hex digit that follows.
 inline bool escapeSpellsBrace( std::string_view content, bool python ) noexcept
 {
-    const auto hexVal = []( char c ) -> int
-    {
-        if( c >= '0' && c <= '9' ) { return c - '0'; }
-        if( c >= 'a' && c <= 'f' ) { return c - 'a' + 10; }
-        if( c >= 'A' && c <= 'F' ) { return c - 'A' + 10; }
-        return -1;
-    };
     for( std::size_t i = 0; i + 1 < content.size(); ++i )
     {
         if( content[i] != '\\' )
@@ -1120,7 +1100,7 @@ inline bool escapeSpellsBrace( std::string_view content, bool python ) noexcept
         std::size_t   n   = 0;
         while( j < content.size() && n < maxLen )
         {
-            const int d = hexVal( content[j] );
+            const int d = strkern::hexDigitValue( content[j] );
             if( d < 0 || d >= base )
             {
                 break;
@@ -6743,7 +6723,7 @@ inline std::vector<std::string> forWords( std::string_view src, const sh::Node& 
     std::string_view rest = head.substr( in + 4 );
     while( !rest.empty() )
     {
-        const std::size_t b = rest.find_first_not_of( " \t" );
+        const std::size_t b = strkern::kTrimBlank.firstNot( rest );
         if( b == std::string_view::npos )
         {
             break;

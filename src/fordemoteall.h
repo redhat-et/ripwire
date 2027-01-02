@@ -16,6 +16,7 @@
 #include "memberowner.h" // MemberOwners / qualifiedMemberName: the row's n= as the XML dialect spells it
 #include "infra/jsonesc.h" // jsonesc::appendUtf8
 #include "serialize.h" // attrOf, jsonStr
+#include "infra/strkern.h"   // hexDigitValue — the hex digit decode
 
 #include <span>
 
@@ -155,7 +156,7 @@ inline std::uint32_t hex4( std::string_view s )
     std::uint32_t v = 0;
     for( const char c : s )
     {
-        v = v * 16 + std::uint32_t( c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0 );
+        v = v * 16 + std::uint32_t( std::max( strkern::hexDigitValue( c ), 0 ) );   // a non-hex byte counts as 0
     }
     return v;
 }

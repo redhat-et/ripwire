@@ -560,7 +560,7 @@ private:
             for( std::size_t at = 0; at < body.size(); at = std::min( body.find( '\n', at ), body.size() ) + 1, ++lineNo )
             {
                 const std::string_view l = body.substr( at, std::min( body.find( '\n', at ), body.size() ) - at );
-                lines.push_back( BodyLine{ l, std::uint32_t( std::min( l.find_first_not_of( " \t" ), l.size() ) ), lineNo } );
+                lines.push_back( BodyLine{ l, std::uint32_t( strkern::kTrimBlank.skip( l ) ), lineNo } );
             }
             const NodeId owner = m_classes.ownerOf( w.id );
             for( std::size_t i = 0; i < lines.size(); ++i )

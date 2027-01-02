@@ -4,6 +4,7 @@
 #endif
 
 #include "infra/firedlist.h"   // commaJoin — VrUsings::directivesJoined
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 // ingest_valuerefs.h — REFERENCE-AS-VALUE capture: a function NAMED in a value position (a struct-field or
 // dict/object/array initialiser, a call argument, an assignment's right-hand side, a parameter default, a
@@ -3221,10 +3222,7 @@ private:
             {
                 v.remove_prefix( 1 );
             }
-            while( !v.empty() && ( v.back() == ' ' || v.back() == '\t' || v.back() == '\n' || v.back() == '\r' ) )
-            {
-                v.remove_suffix( 1 );
-            }
+            v = strkern::kTrimLine.trimRight( v );
         };
         trim();
         if( name.empty() || v.size() < 6 || v.front() != '(' || v.back() != ')' )

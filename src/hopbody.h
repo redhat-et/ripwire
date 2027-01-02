@@ -27,6 +27,7 @@
 #include "nextverb.h"   // nextFlag
 #include "sarif.h"      // rootPrefixOf / rootRelativeUri — the --expand selector's path
 #include "serialize.h"  // packBodies, chargeSection, escapeXml
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <cstddef>
@@ -124,7 +125,7 @@ inline std::optional<std::string> renderBodyElement( const IngestResult& ing, No
 // comment line only as a block-comment continuation (`* text`, `*/`, a bare `*`), never a C store `*p = v;`; `--` only in Lua (F3).
 inline bool isStatementLine( std::string_view line, Lang lang ) noexcept
 {
-    const std::size_t a = line.find_first_not_of( " \t\r" );
+    const std::size_t a = strkern::kTrimBlankCr.firstNot( line );
     if( a == std::string_view::npos )
     {
         return false;
@@ -159,14 +160,14 @@ inline std::size_t bodyStatementLines( std::string_view body, Lang lang, std::si
         {
             continue;
         }
-        const std::string_view q = docAllowed ? pythonDocstringQuote( line.substr( line.find_first_not_of( " \t\r" ) ) ) : std::string_view();
+        const std::string_view q = docAllowed ? pythonDocstringQuote( line.substr( strkern::kTrimBlankCr.firstNot( line ) ) ) : std::string_view();
         docAllowed               = false;
         if( q.empty() )
         {
             ++statements;
             continue;
         }
-        const std::string_view tr   = line.substr( line.find_first_not_of( " \t\r" ) );
+        const std::string_view tr   = line.substr( strkern::kTrimBlankCr.firstNot( line ) );
         const std::size_t      open = tr.find( q );
         docClose = q.size() == 3 && tr.find( q, open + q.size() ) == std::string_view::npos ? q : std::string_view();
     }

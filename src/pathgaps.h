@@ -1709,10 +1709,7 @@ inline NodeId handlerRulePassee( const IngestResult& ing, const HandlerRules& hr
     if( const std::size_t eq = read.find( '=' ); eq != std::string_view::npos && read.find( "==" ) == std::string_view::npos )
     {
         local = read.substr( 0, eq );
-        while( !local.empty() && ( local.front() == ' ' || local.front() == '\t' ) )
-        {
-            local.remove_prefix( 1 );
-        }
+        local = strkern::kTrimBlank.trimLeft( local );
         while( !local.empty() && local.back() == ' ' )
         {
             local.remove_suffix( 1 );

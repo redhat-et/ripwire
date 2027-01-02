@@ -357,11 +357,7 @@ inline void forEachKeywordCall( std::string_view text, std::string_view keyword,
         {
             continue;
         }
-        std::size_t p = at + keyword.size();
-        while( p < text.size() && strkern::isAsciiSpace( text[p] ) )
-        {
-            ++p;
-        }
+        std::size_t p = strkern::kTrimSpace.skip( text, at + keyword.size() );
         if( p >= text.size() || text[p] != '(' )
         {
             continue;
@@ -497,10 +493,7 @@ inline void harvestValueConstant( ConstTable& table, std::string_view line )
     const std::string_view lhs     = line.substr( 0, eq );
     const bool             isDecl  = containsWord( lhs, "constexpr" ) || containsWord( lhs, "const" );
     std::size_t            nameEnd = eq;
-    while( nameEnd > 0 && strkern::isAsciiSpace( line[nameEnd - 1] ) )
-    {
-        --nameEnd;
-    }
+    nameEnd = strkern::kTrimSpace.skipBack( line, nameEnd );
     std::size_t nameStart = nameEnd;
     while( nameStart > 0 && identByte( (unsigned char)line[nameStart - 1] ) )
     {
@@ -734,10 +727,7 @@ private:
 
     static void skipWs( std::string_view s, std::size_t& i )
     {
-        while( i < s.size() && strkern::isAsciiSpace( s[i] ) )
-        {
-            ++i;
-        }
+        i = strkern::kTrimSpace.skip( s, i );
     }
 
     // Every operator is checked: an extent is source text, so `(0-1099511627776)*8388608` reaches INT64_MIN and a
@@ -1847,11 +1837,7 @@ inline std::vector<std::string> templateParamsAt( std::string_view src, const De
     }
     else
     {
-        std::size_t back = site.headStart;
-        while( back > 0 && strkern::isAsciiSpace( src[back - 1] ) )
-        {
-            --back;
-        }
+        std::size_t back = strkern::kTrimSpace.skipBack( src, site.headStart );
         if( back == 0 || src[back - 1] != '>' )
         {
             return out;
@@ -2822,8 +2808,7 @@ inline std::string_view withoutTemplateHead( std::string_view s )
 inline bool opensAttrSpecifier( std::string_view s, std::size_t at )
 {
     static constexpr std::string_view kAttrKeywords[] = { "alignas", "__attribute__", "decltype" };
-    std::size_t wordEnd = at;
-    while( wordEnd > 0 && strkern::isAsciiSpace( s[wordEnd - 1] ) ) { --wordEnd; }
+    std::size_t wordEnd = strkern::kTrimSpace.skipBack( s, at );
     std::size_t wordStart = wordEnd;
     while( wordStart > 0 && identByte( (unsigned char)s[wordStart - 1] ) ) { --wordStart; }
     const std::string_view word = s.substr( wordStart, wordEnd - wordStart );

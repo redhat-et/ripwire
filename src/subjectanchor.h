@@ -38,6 +38,7 @@
 #include "model.h"
 #include "queryshape.h"
 #include "serialize.h"         // kForAnchorBodyBudgetBytes
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <cstddef>
@@ -443,11 +444,7 @@ inline bool opensScopeNamed( std::string_view bytes, std::string_view seg )
     // the identifier ending at `end` after whitespace, line breaks included (`namespace\nrw {`, CodeRabbit 4570578087), as [start, end)
     const auto wordBefore = [ & ]( std::size_t end )
     {
-        std::size_t e = end;
-        while( e > 0 && ( bytes[ e - 1 ] == ' ' || bytes[ e - 1 ] == '\t' || bytes[ e - 1 ] == '\n' || bytes[ e - 1 ] == '\r' ) )
-        {
-            --e;
-        }
+        std::size_t e = strkern::kTrimLine.skipBack( bytes, end );
         std::size_t b = e;
         while( b > 0 && identAt( b - 1 ) )
         {

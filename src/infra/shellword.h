@@ -7,24 +7,16 @@
 
 #include <cstddef>
 #include <string_view>
-#include "strkern.h"   // isAscii* — the C-locale byte classes
+#include "strkern.h"   // isAscii* — the C-locale byte classes; kTrimSpace — the isspace trim
 
 namespace rw::shellword
 {
 
-// s without its leading and trailing ASCII whitespace (the C locale's isspace: space \t \n \v \f \r).
-inline std::string_view trimView( std::string_view s )
+// s without its leading and trailing ASCII whitespace (the C locale's isspace: space \t \n \v \f \r) — strkern's kTrimSpace,
+// kept under this name for its callers (darkflags.h, shstatus.h and the readers that import it from there).
+inline std::string_view trimView( std::string_view s ) noexcept
 {
-    std::size_t a = 0, b = s.size();
-    while( a < b && strkern::isAsciiSpace( s[a] ) )
-    {
-        ++a;
-    }
-    while( b > a && strkern::isAsciiSpace( s[b - 1] ) )
-    {
-        --b;
-    }
-    return s.substr( a, b - a );
+    return strkern::kTrimSpace.trim( s );
 }
 
 // `<f`, `>f`, `2>f`, `<`: a redirection word (^\d*[<>]), which ends a keyword's name list (`read -r line < VERSION`

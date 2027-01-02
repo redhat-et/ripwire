@@ -427,11 +427,7 @@ inline std::string unwrapParagraphs( std::string_view s )
         {
             continue;
         }
-        std::size_t at = i + 1;
-        while( at < out.size() && ( out[at] == ' ' || out[at] == '\t' ) )
-        {
-            ++at;
-        }
+        std::size_t at = strkern::kTrimBlank.skip( out, i + 1 );
         const char n = at < out.size() ? out[at] : '\n';
         // a fence opens with three backticks or tildes; a line that starts with one backticked name continues the paragraph
         const bool fence = out.compare( at, 3, "```" ) == 0 || out.compare( at, 3, "~~~" ) == 0;

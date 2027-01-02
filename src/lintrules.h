@@ -406,19 +406,11 @@ namespace lintdetail
 
 inline std::string_view rtrim( std::string_view s ) noexcept
 {
-    while( !s.empty() && ( s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n' ) )
-    {
-        s.remove_suffix( 1 );
-    }
-    return s;
+    return strkern::kTrimLine.trimRight( s );
 }
 inline std::string_view ltrim( std::string_view s ) noexcept
 {
-    while( !s.empty() && ( s.front() == ' ' || s.front() == '\t' ) )
-    {
-        s.remove_prefix( 1 );
-    }
-    return s;
+    return strkern::kTrimBlank.trimLeft( s );
 }
 inline std::string_view trim( std::string_view s ) noexcept { return rtrim( ltrim( s ) ); }
 
@@ -426,12 +418,7 @@ inline std::string_view trim( std::string_view s ) noexcept { return rtrim( ltri
 // block-scalar boundary test; we never mix tabs and spaces in the fixtures).
 inline std::size_t indentOf( std::string_view line ) noexcept
 {
-    std::size_t n = 0;
-    while( n < line.size() && ( line[n] == ' ' || line[n] == '\t' ) )
-    {
-        ++n;
-    }
-    return n;
+    return strkern::kTrimBlank.skip( line );
 }
 
 // strip surrounding matched quotes from a scalar value (either '...' or "..."). No escape processing —
@@ -1236,9 +1223,7 @@ inline constexpr std::array<ErrorMaskRule, 11> kErrorMaskRules = { {
 // already failed.
 inline bool errorMaskBlockIsCommentOnly( std::string_view collapsed ) noexcept
 {
-    std::string_view t = collapsed;
-    while( !t.empty() && ( t.front() == ' ' || t.front() == '\t' ) ) { t.remove_prefix( 1 ); }
-    while( !t.empty() && ( t.back()  == ' ' || t.back()  == '\t' ) ) { t.remove_suffix( 1 ); }
+    const std::string_view t = strkern::kTrimBlank.trim( collapsed );
     if( t.size() < 2 || t.front() != '{' || t.back() != '}' )
     {
         return false;
@@ -1258,7 +1243,7 @@ inline bool errorMaskBlockIsCommentOnly( std::string_view collapsed ) noexcept
     {
         return false;   // content that is not a comment at all
     }
-    return mid.substr( 0, first ).find_first_not_of( " \t" ) == std::string_view::npos;
+    return strkern::kTrimBlank.firstNot( mid.substr( 0, first ) ) == std::string_view::npos;
 }
 
 // ── the EXACT answer, over the block's UNFLATTENED bytes (CodeRabbit #127 / 3985249701) ─────────────
