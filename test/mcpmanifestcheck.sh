@@ -389,7 +389,9 @@ tools = json.loads( line )[ "result" ][ "tools" ]
 # integration-1218 (2026-12-18): the two lines above meet. Both were measured from 40,138 B; the merged manifest is 40,802 B =
 #   40,138 + 216 (explain_rank, main) + 448 (given on for/explore, task on situational_awareness/edit_check, fn074): every byte
 #   attributed, descriptions unchanged. Ceiling = measured + 30 B.
-CEILING = 40832
+# case-mode (2027-01-01, #1203): +141 B, every byte attributed — `grep` (live) and its batch sub-query stanza gain the
+#   `case` string: measured 40,831 -> 40,972 B, descriptions unchanged (15,162 B). Ceiling = measured + 30 B.
+CEILING = 41002
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 descBytes   = sum( len( t[ "description" ] ) for t in tools )
 schemaBytes = sum( len( json.dumps( t[ "inputSchema" ], separators = ( ",", ":" ) ) ) for t in tools )

@@ -61,6 +61,7 @@ help@--bodies --rows cfebd6431e9c14ce47205ebf23d1dfc55998a80f29928bb76217ac39e78
 help@--cache --map-diff 8790fc10e594bcfe0069c424de7481a64d03f3ef01d78cdb3916725459cdc006
 help@--callees --callers 426488ffb342c7887e59684a7c6a75c1983f88cc8941e75eda3ecdf699543d00
 help@--callers --around 31b9c490a51d57927b19b2b37987054c66a2e5f06357c6b301ae8a67f92bec6b
+help@--case --grep-in 259e6d1d197896705c2b81a97062d09fcecb506675c9e98a853997263833d278
 help@--clones --hotspots 3d627f1f9366cebf32e877ad1af9663be491fe228ee4cbc5e9ffcf376747a087
 help@--cochange --comment-coherence 1c1b0ee24c6498fbb9cd0c87c11e659889c21d73ba476f573cb9f87f50453343
 help@--cochange-groups --cochange-recur 840dd7299d555b13d0d8c7fd2f1623c6ebdcfad547b1eaf1dbf877bbfb898827
@@ -117,7 +118,7 @@ help@--grep --test-gate 92df959b4485fecf6d59fe1912054ab62bb98dc45592f5493ac6d724
 help@--grep-context --grep 529c203be38ce38ce6150f9061d4f251949ec0ec1d4edf33270dadbb04e2d045
 help@--grep-in --grep-scope 5d02b9cae6a2bb85a7aaffe2a74217dbb03de3a8e2c3790543be5044326fb43f
 help@--grep-scope --not f2584f1ddd40c9b00286d2c3fa41f061256123fbdc4ef8c65c52fae8ee9f4840
-help@--handles --grep-in d80ef094003ba1ffd256a9b1af9fad460031a372c5e63a6efa71fd186b5915e0
+help@--handles --case d80ef094003ba1ffd256a9b1af9fad460031a372c5e63a6efa71fd186b5915e0
 help@--handoff --situ c8d050bd5bba3ab6ca942d5f5cba3530d30c5f8ff3d1bbcd58806046df2fe2f7
 help@--help-task --token-budget c962355b6c066c52ad61902aa48c5e96ce4cddade731e8b01a48f50c3b5bf428
 help@--hotspots --dump-graph 350f1947ed6ca4a4a82283730dc252b048ccf9aa42c2573c31777ca81ea3a102
@@ -278,6 +279,7 @@ help_all@--bodies --rows 04b20616619ffac5758be6d5ab2b86ea85f20de14a1c7663ae6e7bb
 help_all@--cache --map-diff 8790fc10e594bcfe0069c424de7481a64d03f3ef01d78cdb3916725459cdc006
 help_all@--callees --callers e4efc6f2686cee85590201bad9d70a34c4b36343b24c04e4ffd8cdfa2b80e8f5
 help_all@--callers --around ef2378f2b1efd3afce70d2ee4d78fd661213d2f8f17a72cd93a6e82dddeeef5c
+help_all@--case --grep-in 4d1ca0670f6e57a24812ee2dd63e69c447dcf4ae5a3e2732204cde2d9a3df0e3
 help_all@--clones --hotspots 51029ad7e7a7fa40a788280dc88e240c2c0fada41e5637fc4408039e36b9693a
 help_all@--cochange --comment-coherence cd84f8a71726d8091b40269f1e8db434c965684c21edda8f2b70d14d4bf37030
 help_all@--cochange-groups --cochange-recur 625e811970d1c09c3999dd3fae26272f0ff895f5eba7eb3f2a90c3326070420f
@@ -334,7 +336,7 @@ help_all@--grep --test-gate 98a5e8dc1848e79a6d2430cfd73402d61ff64ddd2a84c1aeffb3
 help_all@--grep-context --grep 529c203be38ce38ce6150f9061d4f251949ec0ec1d4edf33270dadbb04e2d045
 help_all@--grep-in --grep-scope be9c2acdd2f7cbe25b6dc8a65246cef698e6b8d3574771770f13bb8d886f0bc6
 help_all@--grep-scope --not 0185b730eeaf568d3a95a09cf71121da5ca0885db9628482175b5c51124febbc
-help_all@--handles --grep-in c1ed8082e78b7d66336ed2415c2dbd88fffd8e29304b58fc99e66ca98ecad189
+help_all@--handles --case c1ed8082e78b7d66336ed2415c2dbd88fffd8e29304b58fc99e66ca98ecad189
 help_all@--handoff --situ 4a72a3d3d7218dd4881fa63e6d4fd5b66eda8de6904a7bc5e0cc294f650f8523
 help_all@--help-task --token-budget 0523b775b88df1051bc3225ab2eb6b950c36b4ed383a1a5fdbaf11ec81d52981
 help_all@--hotspots --dump-graph ae97aa1bf282872783ac465b55ddb19fe17620a406a704fdb3b03ec420fa64a6
