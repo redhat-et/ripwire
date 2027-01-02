@@ -4034,6 +4034,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     std::vector<NodeId> elixirDefs = resolveAllByNameQualified( ing, symbol );
     std::erase_if( elixirDefs, [ & ]( NodeId node ) { return ing.symbols[ node ].lang != Lang::Elixir; } );
     const UsesValueFilter valueFilter( ing, sym, defs, &valueRefIndexOf( ix ) );   // the CLI --uses' value-site filter, shared (valuerefs.h)
+    const UsesInternalLinkageFilter linkageFilter( ing, defs );   // the CLI --uses' internal-linkage filter, shared (valuerefindex.h)
     const ValueRefIndex::DepthCuts usDepthCut = valueRefIndexOf( ix ).depthCutsFor( defs );   // the CLI --uses' depth cut, off the same index
     for( std::uint32_t refIndex = 0; refIndex < ing.references.size(); ++refIndex )
     {
@@ -4047,9 +4048,10 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         {
             continue;
         }
-        if( r.isCompose || r.isDocLink || !forwardCounts( r, refIndex, ix.g.keptForwards ) )
+        if( r.isCompose || r.isDocLink || !forwardCounts( r, refIndex, ix.g.keptForwards ) || linkageFilter.skip( r ) )
         {
-            continue; // type edge / doc mention / a forwarded call buildGraph dropped (model.h forwardCounts, the CLI --uses' rule) — not a use-site
+            continue; // type edge / doc mention / a forwarded call buildGraph dropped (model.h forwardCounts, the CLI --uses' rule) / a .c static's
+                      // name in another language (UsesInternalLinkageFilter, the CLI --uses' rule) — not a use-site
         }
         if( externalCallSkipped( r, refIndex, ix.g.externalCallSites ) )
         {

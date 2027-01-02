@@ -667,7 +667,9 @@ inline bool worktreePriorOn( bool reportInvalid ) noexcept
 // behaviour, and test/knownitemcheck.sh asserts that roster is both complete and discriminating.
 inline bool needsValueUses( const Config& cfg ) noexcept
 {
-    return !cfg.usesSym.empty() || cfg.metrics || !cfg.forTask.empty() || !cfg.exemplar.empty()
+    // --safe-delete's uses= is --uses' own site scan (verbs_navigate.h collectUseSites): run lean, it read no role="read" site, so
+    // `reg( (void*)handler )` was a read on --uses and uses="0" risk="none-found" on --safe-delete (CU-2). The two verbs share an ingest.
+    return !cfg.usesSym.empty() || !cfg.safeDeleteSym.empty() || cfg.metrics || !cfg.forTask.empty() || !cfg.exemplar.empty()
            || cfg.contextRatio || cfg.nonlocalState || cfg.qualityPanel
            || !cfg.verifyClaim.empty()          // uses()/unused() claims count read/write use-sites
            || cfg.evalRetrieval || !cfg.evalMined.empty() || !cfg.evalSkills.empty()

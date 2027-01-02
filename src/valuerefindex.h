@@ -3,6 +3,7 @@
 // ValueRefIndex, the rows every surface serves, the --uses filter and the --path count. No rendering and no
 // serialize.h, so quality.h (the --quality-delta dead kind) can include it without an include cycle.
 
+#include "docparse.h"          // docparse::detail::readWholeFile — UsesInternalLinkageFilter reads a row's file once
 #include "graph.h"             // jsImportKey — the "fileId#name" key, reused for containers
 #include "mention.h"           // pathStem — a module path's file stem
 #include "resolve.h"           // includerDir, resolvePreciseInclude — a module path's file
@@ -3413,6 +3414,99 @@ public:
 private:
     std::vector<std::uint32_t> m_accepted;   // ascending (built in index order)
     std::vector<std::uint64_t> m_sites;
+};
+
+// CU2-CX6 (test/recallshapecheck.sh CX6, test/safedeleteagreecheck.sh X arms): a C-family function with internal linkage
+// has no exported symbol, so a name-matched read, write or import in a file of ANOTHER language family is no use of it.
+// The --uses / --safe-delete walk (verbs_navigate.h collectUseSites) and the MCP uses verb (mcpverbs.h usesText) skip such
+// a row through this one filter. Armed only when it is exact, and a row is KEPT whenever another language can reach the
+// function:
+//   1. every def is a Function of a language whose facts row says staticLinkage, with Symbol::internalLinkage set;
+//   2. every def's file is a translation-unit source (resolve.h cxxSourceFile: a header's `static inline` is compiled into
+//      Swift's Clang importer, cgo's preamble and cffi's set_source unit), and no #include of the tree names its basename
+//      (a unity build or a cgo preamble including the .c) or is a macro spelling that may expand to it (`#include LKM_IMPL`,
+//      test/safedeleteagreecheck.sh X11: a quote-form C-family target with no extension, or a function-like one), and no FFI binding declaration (IngestResult::bindingAliases:
+//      pybind, extern "C", ctypes) targets its name;
+//   3. the row's language is a code language (model.h isCodeLang: an import row carries none, and a row with no known
+//      language keeps) outside the defs' family (graph.h langCompatible);
+//   4. the row is a Read, Write or Import — a call and a value the resolver bound are never skipped here;
+//   5. the row's file text does not name any def's file basename (cffi `set_source( …, '#include "s.c"' )`, a cgo preamble
+//      the include capture does not read); an unreadable file keeps its rows.
+class UsesInternalLinkageFilter
+{
+public:
+    UsesInternalLinkageFilter( const IngestResult& ing, std::span<const NodeId> defs ) : m_ing( ing )
+    {
+        const auto internal = [ & ]( NodeId d )
+        {
+            const Symbol& s = ing.symbols[ d ];
+            return s.kind == SymKind::Function && s.internalLinkage != 0 && langFacts( s.lang ).staticLinkage && cxxSourceFile( ing.files[ s.fileId ] );
+        };
+        if( defs.empty() || !std::ranges::all_of( defs, internal ) )
+        {
+            return;
+        }
+        for( const NodeId d : defs )
+        {
+            m_defLangs.push_back( ing.symbols[ d ].lang );
+            m_baseNames.emplace_back( namesplit::afterLast( ing.files[ ing.symbols[ d ].fileId ], "/" ) );
+        }
+        const auto includesDefFile = [ & ]( const Include& inc )
+        {
+            std::string_view written = namesplit::afterLast( inc.target, "/" );   // the directive as captured: trim any quote or angle
+            while( !written.empty() && ( written.back() == '"' || written.back() == '>' || written.back() == ' ' ) )
+            {
+                written.remove_suffix( 1 );
+            }
+            if( cChainIncluder( rootRelPath( ing, inc.fileId ) ) && !inc.isAngle && !inc.isSymbolic
+                && ( written.find( '.' ) == std::string_view::npos || inc.target.find( '(' ) != std::string::npos ) )
+            {
+                return true;   // PR #1223 review: `#include LKM_IMPL` is stored as the macro's name (includePathOf), never the file it expands to
+            }
+            return std::ranges::any_of( m_baseNames, [ & ]( std::string_view b ) { return written == b; } );
+        };
+        const auto boundByName = [ & ]( const BindingAlias& b )
+        {
+            return std::ranges::any_of( defs, [ & ]( NodeId d ) { return b.targetName == ing.symbols[ d ].name; } );
+        };
+        m_armed = std::ranges::none_of( ing.includes, includesDefFile ) && std::ranges::none_of( ing.bindingAliases, boundByName );
+    }
+    // True when reference `r` is NOT a use-site row of this answer.
+    bool skip( const Reference& r ) const
+    {
+        if( !m_armed || ( r.role != RefRole::Read && r.role != RefRole::Write && r.role != RefRole::Import ) || !isCodeLang( r.lang )
+            || std::ranges::any_of( m_defLangs, [ & ]( Lang l ) { return langCompatible( r.lang, l ); } ) )
+        {
+            return false;
+        }
+        return !fileNamesDefFile( r.fileId );
+    }
+
+private:
+    bool fileNamesDefFile( std::uint32_t fileId ) const
+    {
+        if( fileId >= m_ing.files.size() )
+        {
+            return true;   // no file to read: keep the row
+        }
+        if( m_named.empty() )
+        {
+            m_named.assign( m_ing.files.size(), kUnread );
+        }
+        if( m_named[ fileId ] == kUnread )
+        {
+            const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( m_ing, fileId ) );
+            m_named[ fileId ] = ( !text || std::ranges::any_of( m_baseNames, [ & ]( std::string_view b ) { return text->find( b ) != std::string::npos; } ) ) ? kNames : kSilent;
+        }
+        return m_named[ fileId ] == kNames;
+    }
+
+    static constexpr std::uint8_t kUnread = 0, kNames = 1, kSilent = 2;   // kNames: names a def's basename, or unreadable
+    const IngestResult&               m_ing;
+    bool                              m_armed = false;
+    std::vector<Lang>                 m_defLangs;
+    std::vector<std::string>          m_baseNames;
+    mutable std::vector<std::uint8_t> m_named;   // per file, read once: sized on the first row the family test passes
 };
 
 // --path / path_between: with NO directed call path (`unreachable`), how often `dstDefs` are used as values (0 when a

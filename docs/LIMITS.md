@@ -2237,7 +2237,7 @@ Discloses: `capped`, `count_capped`, `ellipsis_capped`, `findings_capped`, `hits
 
 ### `src/verbs_navigate.h`
 
-Discloses: `capped`, `importers_capped`, `to_capped`
+Discloses: `capped`, `importers_capped`, `to_capped`, `via_macro_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
