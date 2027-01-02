@@ -958,6 +958,7 @@ for _g in \
     nestedqualcheck \
     nestprofilecheck \
     nextaposcheck \
+    nextcrawlscopecheck \
     nextverbcheck \
     noaliascheck \
     nocacheevictcheck \
