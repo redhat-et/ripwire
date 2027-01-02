@@ -6804,7 +6804,9 @@ namespace flagclass_detail
 {
 inline constexpr std::string_view kHelpAndVersion[] = { "--help", "--help=all", "--version" };
 // How many times `flag` is listed: kSafeFlags by binary search (sortutil's, the house search), kActingFlags by scan.
-consteval int timesClassified( std::string_view flag )
+// constexpr, not consteval: the lambdas below call it with their own parameter, which GCC 13 (no P2564) rejects for a
+// consteval callee. It is still evaluated only at compile time, through the static_assert.
+constexpr int timesClassified( std::string_view flag )
 {
     return int( rw::sortutil::binarySearch( kSafeFlags, flag ) ) + int( std::ranges::count( kActingFlags, flag ) );
 }
