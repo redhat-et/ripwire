@@ -32,6 +32,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 echo "receiverfixescheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" receiverfixescheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 [ -d "$ROOT/test/receiverfixesfix" ] || { echo "fixture missing: test/receiverfixesfix"; exit 2; }
 

@@ -46,6 +46,7 @@ unset RIPWIRE_NO_HOP_CONTEXT RIPWIRE_HOP_STATS RIPWIRE_TEST_FILETEXT_UNREAD RIPW
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" hopcontextcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "hopcontextcheck: SKIP (no python3)"; exit 0; }
 echo "hopcontextcheck: BIN=$BIN"
 SCR="$( mktemp -d -t hopcontextcheck.XXXXXX )" || { echo "mktemp failed"; exit 2; }

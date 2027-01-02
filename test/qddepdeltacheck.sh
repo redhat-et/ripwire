@@ -35,6 +35,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 echo "qddepdeltacheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" qddepdeltacheck   # a binary that cannot run fails every arm: stop before them
 g(){ git -C "$1" -c user.email=t@t -c user.name=t "${@:2}"; }
 
 # ── the fixture: every manifest type at its base, then the change ────────────────────────────────────────────────────────────

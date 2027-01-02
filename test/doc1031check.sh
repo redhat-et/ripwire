@@ -39,6 +39,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "doc1031check: no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" doc1031check   # a binary that cannot run fails every arm: stop before them
 T="$( mktemp -d )"; trap 'rm -rf "$T"' EXIT
 fails=0
 ok()   { echo "  ok   $1"; }

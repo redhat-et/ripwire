@@ -49,6 +49,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 skip(){ printf '  SKIP  %s\n' "$*"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" pymodulealiascheck   # a binary that cannot run fails every arm: stop before them
 echo "pymodulealiascheck: BIN=$BIN  FIX=$FIX  TMP=$TMP"
 
 _n=0

@@ -59,6 +59,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "FAIL: no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" reexportcheck   # a binary that cannot run fails every arm: stop before them
 echo "reexportcheck: $( "$BIN" --version 2>/dev/null )"
 
 ask(){ ( cd "$FIX" || exit 1; HOME="$TMP" "$BIN" "$FIX" --no-cache "$@" </dev/null 2>/dev/null ); }

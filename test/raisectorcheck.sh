@@ -37,6 +37,7 @@ ok(){ echo "  PASS  $1" || { fail=1; echo "  FAIL  could not write the PASS line
 no(){ echo "  FAIL  $1"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" raisectorcheck   # a binary that cannot run fails every arm: stop before them
 
 DIR="$( mktemp -d )"; trap 'rm -rf "$DIR"' EXIT
 PY="$DIR/py"; mkdir -p "$PY/pkg"   # the corpus — outputs live in $DIR, never inside it

@@ -39,6 +39,7 @@ FULL_BLOCK_SHA=d9e78a3b0e386d31845cf8297f683f654a732a1a083f572dabfbf7ac07864828
 FULL_BLOCK_BYTES=4050   # the pre-diet block with its Legend posture line as of LEGEND-FULL-LEAK (f3588be87); 3,934 B before it
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" prefixbudgetcheck   # a binary that cannot run fails every arm: stop before them
 
 # listing DIR [lines] — the bytes Claude Code's skill listing spends on DIR's ripwire skills: "- NAME: DESC\n" per
 # non-contributor skill, DESC whitespace-normalized as a client renders a folded block scalar. Prints "count bytes", or with

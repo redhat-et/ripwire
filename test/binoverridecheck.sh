@@ -38,7 +38,7 @@ command -v python3 >/dev/null 2>&1 || { no "python3 is required by binoverridech
 
 python3 - "$ROOT" <<'PY' || fail=1
 import concurrent.futures as cf
-import json, os, re, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile, time
 
 ROOT = sys.argv[1]
 T = os.path.join( ROOT, "test" )
@@ -191,15 +191,166 @@ if grown:
 else:
     ok( "(2b) no pinned exemption shows a grown binary invocation (static check, %d rows exempted from the check itself by name — see comment)" % len( STATICALLY_UNREACHABLE ) )
 
-# ── (3) per-gate timeout budget. Default is generous for a stub that fails in milliseconds; the six
-#    headbinlib.sh gates (crossdirinclude/pyimportprecise/rustimportprecise/tsimportprecise/nestedimport/
-#    preproccond) build a SECOND, real binary from git HEAD regardless of RIPWIRE_BIN (that build is what
-#    they diff the broken stub against), so they need headroom for the one-time ~50s build even though
-#    the sentinel side of the comparison fails instantly. hookcheck.sh / skillinstallcheck.sh /
-#    agentloopclaudecheck.sh do enough fixture setup around their (few) real invocations to earn a little
-#    more room too. vendorpatchcheck.sh's real cost is NOT the (instant) sentinel invocation — it's the
-#    repo-wide patch/scanner static-analysis loops (arms A-E, H) that run regardless of binary state;
-#    measured at 60s+ against the sentinel, given headroom rather than tuned to the edge. A gate that
+# ── (2c) the fail-fast probe. test/lib/binlive.sh's binlive_or_exit stops a gate at once when `$BIN --version` fails,
+#    so against the sentinel a probed gate goes red at the probe instead of minutes later in its arms (lane
+#    BINOVERRIDE-COST, 2027-01-01: 2,056 s of sentinel work, most of it after the first failure).
+#
+#    What the default (probe-on) run still proves: the probe runs the $BIN the gate resolved, so a gate that ignores
+#    RIPWIRE_BIN probes ./build/ripwire, passes, runs its arms on that binary and stays green, and (4) reports it.
+#    What it no longer proves: before the probe, a red gate meant one of its ARMS had run the sentinel, end to end
+#    proof that an arm consumed RIPWIRE_BIN. With the probe on, a red gate proves only that the probe line ran it. Two
+#    shapes go red here and still test the wrong binary, or none: a gate whose arms never run the probed variable, and
+#    a gate that probes the variable and then reassigns it before its arms (langidentitycheck did until 2027-01-02: it
+#    probed RIPWIRE_BIN, then took HEAD from its BASE HEAD arguments). BINOVERRIDE_FULL=1 restores the old proof: it
+#    exports BINLIVE_OFF=1 to every gate, the probe returns at once, and every gate must go red in its own arms (about
+#    25 min at 2 workers on an M2, against about 1.5 min with the probe on).
+#    The static rules below close those two shapes for the ordinary spelling, in both modes. Not exhaustive:
+#      coverage  every non-comment binlive_or_exit call names its variable in a form PROBE_RE reads ("$V", "${V}", $V,
+#                ${V}), and the probed-gate count equals the calling-gate count and exceeds PROBE_FLOOR, so a PROBE_RE
+#                that stopped matching cannot pass with (0).
+#      use       each probed variable is RUN on some other line. Not a use: a comment or trailing comment, a
+#                plain assignment, a [ ] test, `test -x`, a `: "$V"` no-op, `ls`, an echo/printf message or an
+#                ok/no/skip/warn/note/info/die call, `case "$V" in`. A use: any other command line naming $V, an env
+#                prefix handing it on (V="$V" python3 ...), or an echo/printf line writing a shim that execs $V.
+#      reassign  no plain top-level `V=...` after the first probe line (an env prefix, or a line inside a
+#                here-document, is not one).
+PROBE_FLOOR = 600
+CALL_RE  = re.compile( r'(?:^|[;&|{(]|\b(?:then|do|else)\b)\s*binlive_or_exit\b' )     # a call, not a mention
+PROBE_RE = re.compile( r'binlive_or_exit\s+("?)\$(?:\{(\w+)\}|(\w+))\1(?=[\s;]|$)' )   # and the variable it probes
+MSG_RE   = r'\b(?:ok|no|skip|warn|note|info|die)\s+("[^"]*"|\'[^\']*\')'
+def stripTail( line ):                                   # drop a trailing # comment that sits outside quotes
+    q, prev = None, " "
+    for i, c in enumerate( line ):
+        if q:
+            if c == q and ( q == "'" or line[i - 1] != "\\" ):
+                q = None
+        elif c in "\"'":
+            q = c
+        elif c == "#" and prev in " \t;":
+            return line[:i]
+        prev = c
+    return line
+def runsVar( line, var ):
+    if CALL_RE.search( line ):
+        return False
+    s = stripTail( line )
+    if re.match( r'\s*(#|$)', s ):
+        return False
+    V = r'\$(?:%s\b|\{%s\})' % ( var, var )              # never ${VAR#/} or ${VAR:-..}
+    if re.match( r'\s*(echo|printf)\b', s ):             # a message, unless it writes a shim that execs the binary
+        return bool( re.search( r'(?:\\n|\b)exec\b', s ) and re.search( V, s ) )
+    noise = ( r'\[\[? [^]]*\]\]?'
+              r'|\btest\s+-\w+\s+("[^"]*"|\S+)'
+              r'|\b%s=("[^"]*"|[^\s;]*)(?=\s*(;|&&|\|\||\}|\)|$))'     # a plain assignment; an env prefix stays a use
+              r'|\b(echo|printf)\s+("[^"]*"|\'[^\']*\')'
+              r'|%s'
+              r'|(?:^|[;&|{]|\bthen\b|\bdo\b)\s*:\s[^;&|]*'
+              r'|\bls\b[^;&|]*'
+              r'|\bcase "\$%s" in' ) % ( var, MSG_RE, var )
+    return bool( re.search( V, re.sub( noise, "", s ) ) )
+def topLevel( L, start ):                                # lines from start on that are shell, not here-document bodies
+    end = None
+    for l in L[start:]:
+        if end is not None:
+            if l.strip() == end:
+                end = None
+            continue
+        m = re.search( r'<<-?\s*[\'"]?([A-Za-z_]\w*)[\'"]?', l )
+        if m:
+            end = m.group( 1 )
+        yield l
+def scan2c( texts ):                                     # {gate: text} -> callers, probed, unparsed, probeOnly, reassigned
+    callers, probed, unparsed, probeOnly, reassigned = [], [], [], [], []
+    for g in sorted( texts ):
+        L = texts[g].splitlines()
+        calls = [ ( i, l ) for i, l in enumerate( L ) if not l.lstrip().startswith( "#" ) and CALL_RE.search( l ) ]
+        if not calls:
+            continue
+        callers.append( g )
+        vs = set()
+        for _, l in calls:
+            pv = { m.group( 2 ) or m.group( 3 ) for m in PROBE_RE.finditer( l ) }
+            if not pv and g not in unparsed:
+                unparsed.append( g )
+            vs |= pv
+        if not vs:
+            continue
+        probed.append( g )
+        if not all( any( runsVar( l, v ) for l in L ) for v in vs ):
+            probeOnly.append( g )
+        plain = re.compile( r'(?:export\s+)?(?:%s)=("(?:\$\([^)]*\)|[^"])*"|\'[^\']*\'|\$\([^)]*\)|[^\s;]*)\s*(;|&&|\|\||#|$)'
+                            % "|".join( sorted( vs ) ) )
+        if any( plain.match( l ) for l in topLevel( L, calls[0][0] + 1 ) ):
+            reassigned.append( g )
+    return callers, probed, unparsed, probeOnly, reassigned
+#    Planted controls, so no rule is vacuous: each planted gate is scanned alone and must land in exactly the
+#    lists its row names.
+HEADP = ( 'ROOT=r\nBIN="${1:-${RIPWIRE_BIN:-build/ripwire}}"\n[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"\n'
+          '[ -x "$BIN" ] || { echo "no ripwire binary at $BIN"; exit 2; }\n' )
+PROBE = '. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" planted\n'
+ARM = '"$BIN" . --deps\n'
+HEADF = 'ROOT=r\nHEAD="${RIPWIRE_BIN:-build/ripwire}"\n'                    # the langidentitycheck shape (F1)
+PROBEH = 'if [ -x "$HEAD" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$HEAD" planted; fi\n'
+REASSIGN = 'case $# in 1) HEAD="$1" ;; esac\nHEAD="$( abspath "$HEAD" )"\n'
+ARMH = '"$HEAD" . --deps\n'
+PLANTS = {   # name: (text, expected [unparsed, probeOnly, reassigned] membership)
+    "probe-only":         ( HEADP + PROBE + 'echo "planted: BIN=$BIN"\n./build/ripwire . --deps\n', ( 0, 1, 0 ) ),
+    "one arm":            ( HEADP + PROBE + ARM, ( 0, 0, 0 ) ),
+    "env-prefix arm":     ( HEADP + PROBE + 'BIN="$BIN" W="$WORK" python3 - <<\'PY\'\nBIN="${1:?}"\nPY\n', ( 0, 0, 0 ) ),
+    "${BIN} probe":       ( HEADP + PROBE.replace( '"$BIN"', '"${BIN}"' ) + ARM, ( 0, 0, 0 ) ),
+    "${BIN} probe-only":  ( HEADP + PROBE.replace( '"$BIN"', '"${BIN}"' ), ( 0, 1, 0 ) ),
+    "unquoted probe-only": ( HEADP + PROBE.replace( '"$BIN"', '$BIN' ), ( 0, 1, 0 ) ),
+    "unreadable probe":   ( HEADP + PROBE.replace( '"$BIN"', '"$(pick)"' ) + ARM, ( 1, 0, 0 ) ),
+    "message-only use":   ( HEADP + PROBE + 'no "the arm needs $BIN"\n: "$BIN"\ntest -x "$BIN" || exit 2\n', ( 0, 1, 0 ) ),
+    "shim use":           ( HEADP + PROBE + '    printf \'#!/bin/sh\\nexec "%s" "$@"\\n\' "$BIN" >"$SHIM"\n', ( 0, 0, 0 ) ),
+    "reassigned after":   ( HEADF + PROBEH + REASSIGN + ARMH, ( 0, 0, 1 ) ),
+    "probe after reassign": ( HEADF + REASSIGN + PROBEH + ARMH, ( 0, 0, 0 ) ),
+}
+plantBad = []
+for name, ( text, want ) in sorted( PLANTS.items() ):
+    _, _, u, po, ra = scan2c( { "planted.sh": text } )
+    got = ( int( bool( u ) ), int( bool( po ) ), int( bool( ra ) ) )
+    if got != want:
+        plantBad.append( "%s: got unparsed/probe-only/reassigned=%s, want %s" % ( name, got, want ) )
+#    and the coverage count: one readable and one unreadable probe must read as a mismatch (2 callers, 1 probed)
+mc, mp, _, _, _ = scan2c( { "a.sh": PLANTS["one arm"][0], "b.sh": PLANTS["unreadable probe"][0] } )
+if ( len( mc ), len( mp ) ) != ( 2, 1 ):
+    plantBad.append( "count mismatch: got callers=%d probed=%d, want 2 and 1" % ( len( mc ), len( mp ) ) )
+if plantBad:
+    no( "(2c) planted controls failed, the static rules cannot tell the shapes apart: %s" % "; ".join( plantBad ) )
+else:
+    ok( "(2c) planted controls: %d planted gates and the count-mismatch pair each land where they should" % len( PLANTS ) )
+texts = {}
+for g in toRun:
+    with open( os.path.join( T, g ), errors="replace" ) as fh:
+        texts[g] = fh.read()
+callers, probed, unparsed, probeOnly, reassigned = scan2c( texts )
+if unparsed or len( probed ) != len( callers ) or len( probed ) <= PROBE_FLOOR:
+    no( "(2c) probe coverage: %d gate(s) call binlive_or_exit, %d name a variable PROBE_RE reads (floor > %d); unreadable: %s"
+        % ( len( callers ), len( probed ), PROBE_FLOOR, ", ".join( unparsed ) or "none" ) )
+else:
+    ok( "(2c) probe coverage: all %d gates that call binlive_or_exit name a variable PROBE_RE reads (floor > %d)" % ( len( callers ), PROBE_FLOOR ) )
+if probeOnly:
+    no( "(2c) gate(s) call binlive_or_exit but run the probed binary nowhere else, so the probe would be their only use of it: %s" % ", ".join( probeOnly ) )
+else:
+    ok( "(2c) every probed gate (%d) also runs the probed binary in its own arms (static check)" % len( probed ) )
+if reassigned:
+    no( "(2c) gate(s) reassign the probed variable after the probe, so the probe checked a different binary than the arms run: %s" % ", ".join( reassigned ) )
+else:
+    ok( "(2c) no probed gate reassigns the probed variable after its probe line (static check)" )
+
+# ── (3) per-gate timeout budget. Default is generous for a stub that fails in milliseconds. The six headbinlib.sh
+#    gates with a 300 s row build a SECOND, real binary from git HEAD (what they diff the stub against) when
+#    RIPWIRE_HEADBIN is unset and its cache is cold, about 50 s or more. In the default run none of them gets that far:
+#    the four that call the fail-fast probe (crossdirinclude/pyimportprecise/rustimportprecise/tsimportprecise) stop
+#    at it, and nestedimport/preproccond exit 2 on an empty --deps before the build. Under BINOVERRIDE_FULL=1 the four
+#    probed gates do build it, which is what their rows are for; the nestedimport/preproccond rows are headroom only.
+#    (A fifth probed builder, pymodulealiascheck, has no row: under BINOVERRIDE_FULL=1 it gets the 60 s default and may
+#    time out, which counts as detecting the break, as on main before the probe.) hookcheck.sh / skillinstallcheck.sh /
+#    agentloopclaudecheck.sh do enough fixture setup around their (few) real invocations to earn a little more room
+#    too (the first two are probed, so that only applies under BINOVERRIDE_FULL=1). vendorpatchcheck.sh's real cost is
+#    NOT the (instant) sentinel invocation: it is the repo-wide patch/scanner static-analysis loops (arms A-E, H),
+#    measured at 60s+ against the sentinel; it is probed, so it pays that only under BINOVERRIDE_FULL=1. A gate that
 #    still times out is reported, not silently retried.
 DEFAULT_TIMEOUT = 60
 BUDGET = {
@@ -215,10 +366,20 @@ BUDGET = {
     "vendorpatchcheck.sh":       150,
 }
 
+#    BINOVERRIDE_FULL=1 (2027-01-02): the pre-probe proof. Every gate gets BINLIVE_OFF=1, so the fail-fast probe
+#    returns at once and each gate must go red in its own arms (see (2c)); about 16x slower. Otherwise BINLIVE_OFF is
+#    removed from the gates' environment, so an exported BINLIVE_OFF cannot switch the default run's mode unannounced.
+FULL = os.environ.get( "BINOVERRIDE_FULL" ) == "1"
+
 def run_one( g ):
     env = dict( os.environ )
     env["RIPWIRE_BIN"] = SENTINEL
+    if FULL:
+        env["BINLIVE_OFF"] = "1"
+    else:
+        env.pop( "BINLIVE_OFF", None )
     limit = BUDGET.get( g, DEFAULT_TIMEOUT )
+    t0 = time.monotonic()
     try:
         p = subprocess.run(
             [ "bash", os.path.join( T, g ) ],
@@ -227,7 +388,7 @@ def run_one( g ):
         rc, out = p.returncode, ( p.stdout + p.stderr ).decode( "utf-8", "replace" )
     except subprocess.TimeoutExpired:
         rc, out = 124, "TIMEOUT after %ds pointed at the sentinel" % limit
-    return g, rc, out[-800:]
+    return g, rc, out[-800:], time.monotonic() - t0
 
 # ── (4) run every non-exempt gate pointed at the sentinel, modest parallelism (this gate is itself one
 #    entry in test/pargates.py's own -j budget, competing with the rest of the suite for CPU) ────────────
@@ -255,10 +416,26 @@ except ValueError:
     JOBS = 2
     no( "BINOVERRIDE_JOBS=%r is not a whole number (ran with 2 workers)" % os.environ.get( "BINOVERRIDE_JOBS" ) )
 print( "  INFO  (4) %d worker(s) (BINOVERRIDE_JOBS)" % JOBS, flush=True )
+print( "  INFO  (4) mode: %s" % ( "BINOVERRIDE_FULL=1, probe off (BINLIVE_OFF=1): every gate must fail in its own arms" if FULL
+                                 else "default, fail-fast probe on (BINOVERRIDE_FULL=1 runs the probe-off proof)" ), flush=True )
 results = {}
+seconds = {}
 with cf.ThreadPoolExecutor( max_workers=JOBS ) as ex:
-    for g, rc, out in ex.map( run_one, toRun ):
+    for g, rc, out, sec in ex.map( run_one, toRun ):
         results[g] = ( rc, out )
+        seconds[g] = sec
+#    BINOVERRIDE_WEIGHTS_OUT=<path> (2027-01-01, lane BINOVERRIDE-COST): write this run's {gate: seconds} to <path> in the
+#    shape of .github/binoverride-weights.json, so the hints above are refreshed from a measured run instead of by hand.
+#    Off by default; it changes no verdict.
+weightsOut = os.environ.get( "BINOVERRIDE_WEIGHTS_OUT" )
+if weightsOut:
+    try:
+        with open( weightsOut, "w" ) as fh:
+            json.dump( { g: round( seconds[g], 1 ) for g in sorted( seconds ) }, fh, indent=1, sort_keys=True )
+            fh.write( "\n" )
+        print( "  INFO  wrote %d per-gate seconds to %s (BINOVERRIDE_WEIGHTS_OUT)" % ( len( seconds ), weightsOut ) )
+    except OSError as e:
+        no( "BINOVERRIDE_WEIGHTS_OUT=%s could not be written: %s" % ( weightsOut, e ) )
 
 offenders = sorted( g for g, ( rc, _ ) in results.items() if rc == 0 )
 timeouts  = sorted( g for g, ( rc, _ ) in results.items() if rc == 124 )

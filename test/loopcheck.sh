@@ -49,6 +49,7 @@ fails=0
 ok() { echo "PASS $*"; }
 no() { echo "FAIL $*"; fails=$(( fails + 1 )); }
 [ -x "$BIN" ] || { echo "FAIL loopcheck: no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" loopcheck   # a binary that cannot run fails every arm: stop before them
 
 # One repository per run: a seed commit, then the given files as one commit, so every site is new.
 mkrepo()   # mkrepo DIR SRCDIR...

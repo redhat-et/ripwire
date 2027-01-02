@@ -55,6 +55,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "FAIL: no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" importspellingcheck   # a binary that cannot run fails every arm: stop before them
 echo "importspellingcheck: $( "$BIN" --version 2>/dev/null )"
 
 mkdir -p "$FIX"

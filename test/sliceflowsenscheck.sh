@@ -40,6 +40,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" sliceflowsenscheck   # a binary that cannot run fails every arm: stop before them
 [ -f "$EXPECT" ] || { echo "no expectations at $EXPECT"; exit 2; }
 echo "sliceflowsenscheck: BIN=$BIN"
 

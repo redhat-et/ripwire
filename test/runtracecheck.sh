@@ -42,6 +42,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" runtracecheck   # a binary that cannot run fails every arm: stop before them
 command -v xmllint >/dev/null 2>&1 || { echo "runtracecheck: xmllint required"; exit 2; }
 
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT

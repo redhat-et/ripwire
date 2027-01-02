@@ -24,6 +24,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
 [ -x "$BIN" ] || { echo "qdtransientcheck: no binary at $BIN" >&2; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" qdtransientcheck   # a binary that cannot run fails every arm: stop before them
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }

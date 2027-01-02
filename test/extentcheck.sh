@@ -79,6 +79,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 . "$ROOT/test/lib/cxxflags.sh"                          # the ONE flags.make parse (CWE-78: never eval a generated file)
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" extentcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 echo "extentcheck: BIN=$BIN"
 

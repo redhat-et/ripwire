@@ -57,6 +57,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" javamethodrefcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no fixture at $FIX"; exit 2; }
 [ -f "$FIX/A.java" ] && [ -f "$FIX/Widget.java" ] && [ -f "$FIX/Outer.java" ] \
     && [ -f "$FIX/Util.java" ] && [ -f "$FIX/Builder.java" ] \

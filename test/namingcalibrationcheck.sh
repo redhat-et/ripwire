@@ -52,6 +52,7 @@ MIN_RULE_FIRES=10
 SCORED_RULES="naming-short naming-wordy naming-underscore naming-case naming-predicate naming-setter"
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" namingcalibrationcheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null 2>&1 || { echo "namingcalibrationcheck: SKIP — no git on PATH"; exit 0; }
 
 # one row per line, so the usual per-attribute sed works on a minified one-line document

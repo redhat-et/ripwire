@@ -144,6 +144,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "fnslotcheck: BIN=$BIN ($( "$BIN" --version 2>/dev/null | grep -o 'built_from=[^)]*' ))"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" fnslotcheck   # a binary that cannot run fails every arm: stop before them
 FIX="$ROOT/test/fnslotfix"
 [ -d "$FIX" ] || { echo "  FAIL  fixture dir missing: $FIX"; exit 2; }
 fail=0

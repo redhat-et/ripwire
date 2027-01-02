@@ -48,6 +48,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" stdreceivercheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX/tree" ] && [ -d "$FIX/mixed" ] && [ -d "$FIX/rival" ] || { echo "fixture missing: $FIX"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 echo "stdreceivercheck: BIN=$BIN  FIX=$FIX"

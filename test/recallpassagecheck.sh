@@ -160,6 +160,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" recallpassagecheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 for f in large_late_answer.md nested_headings.md small_fits.md degenerate_single.md small_fits.golden; do
     [ -f "$FIX/$f" ] || { echo "missing fixture: $FIX/$f — regenerate test/fixtures/recallpassage/"; exit 2; }

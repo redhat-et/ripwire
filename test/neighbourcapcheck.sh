@@ -66,6 +66,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 attr(){ printf '%s' "$2" | grep -oE "(^|[^_a-z])$1=\"[^\"]*\"" | head -1 | sed -E "s/.*$1=\"//; s/\"$//"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" neighbourcapcheck   # a binary that cannot run fails every arm: stop before them
 echo "neighbourcapcheck: BIN=$BIN"
 
 # ── the sandbox: one hub with 64 callers, 4 of them SOURCE and 60 of them tests ────────────────────────

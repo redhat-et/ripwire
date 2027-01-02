@@ -24,6 +24,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" expandrangecheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$CORPUS" ] || { echo "no test/expandrangefix directory"; exit 2; }
 
 echo "expandrangecheck: BIN=$BIN  CORPUS=$CORPUS"

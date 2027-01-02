@@ -42,6 +42,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 export RIPWIRE_DEV=1
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" anchorcheck   # a binary that cannot run fails every arm: stop before them
 echo "anchorcheck: BIN=$BIN"
 
 # fixture copy: sources only (never the golden itself), relative path, outside any git repo

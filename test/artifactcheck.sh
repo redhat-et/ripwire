@@ -47,6 +47,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 note(){ printf '  NOTE  %s\n' "$*"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" artifactcheck   # a binary that cannot run fails every arm: stop before them
 
 echo "artifactcheck: BIN=$BIN  TMP=$TMP"
 

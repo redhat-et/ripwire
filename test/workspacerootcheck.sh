@@ -80,6 +80,7 @@ no(){ fail=1; rows+=1; printf '  FAIL  %s\n' "$*"; }
 EXPECTED_ROWS=20   # 7 arms x 2 decision rows (W1 W2 W3 W4 W5 W6 W7) + W8's 6
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" workspacerootcheck   # a binary that cannot run fails every arm: stop before them
 
 # canonical spelling: the server names canonical paths, and a symlinked TMPDIR (GNU mktemp keeps its spelling) would not match
 TMP="$( cd "$( mktemp -d )" && pwd -P )" || exit 2

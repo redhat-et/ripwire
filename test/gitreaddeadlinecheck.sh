@@ -54,6 +54,7 @@ case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
 case "${RIPWIRE_BASE_BIN:-}" in ''|/*) ;; *) RIPWIRE_BASE_BIN="$PWD/$RIPWIRE_BASE_BIN" ;; esac
 [ -z "${RIPWIRE_BASE_BIN:-}" ] || [ -x "$RIPWIRE_BASE_BIN" ] || { echo "gitreaddeadlinecheck: RIPWIRE_BASE_BIN=$RIPWIRE_BASE_BIN is not executable"; exit 2; }
 [ -x "$BIN" ] || { echo "gitreaddeadlinecheck: no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" gitreaddeadlinecheck   # a binary that cannot run fails every arm: stop before them
 command -v perl >/dev/null 2>&1 || { echo "gitreaddeadlinecheck: perl is required (the per-run timeout)"; exit 2; }
 TMP="$( mktemp -d "${TMPDIR:-/tmp}/rw-gitread.XXXXXX" )"; trap 'rm -rf "$TMP"' EXIT
 fail=0; pass=0

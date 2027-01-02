@@ -16,6 +16,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" toolcallroutecheck   # a binary that cannot run fails every arm: stop before them
 HOOK="$ROOT/hooks/ripwire-claude-toolroute.sh"
 CORPUS="$ROOT/test/toolcallroutefix/corpus.jsonl"
 [ -x "$HOOK" ] || { echo "no $HOOK"; exit 2; }

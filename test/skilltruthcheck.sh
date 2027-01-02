@@ -9,6 +9,7 @@ ok(){ echo "  PASS  $1" || { fail=1; echo "  FAIL  could not write the PASS line
 no(){ echo "  FAIL  $1"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no executable ripwire binary: $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" skilltruthcheck   # a binary that cannot run fails every arm: stop before them
 
 SEC="$ROOT/skills/ripwire-security-scan/SKILL.md"
 EFF="$ROOT/skills/ripwire-orient/map-before-you-read.md"

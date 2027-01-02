@@ -24,6 +24,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" jsdefnamingcheck   # a binary that cannot run fails every arm: stop before them
 echo "jsdefnamingcheck: BIN=$BIN  FIX=$FIX"
 
 run(){ local sub="$1"; shift; ( cd "$FIX/$sub" && "$BIN" "$FIX/$sub" --no-cache "$@" 2>&1 ); }

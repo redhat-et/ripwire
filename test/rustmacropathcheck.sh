@@ -31,6 +31,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIN=${1:-${RIPWIRE_BIN:-$HERE/../build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$HERE/lib/binlive.sh"; binlive_or_exit "$BIN" rustmacropathcheck; fi   # a binary that cannot run fails every arm: stop before them
 echo "rustmacropathcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "rustmacropathcheck: no binary at $BIN"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "rustmacropathcheck: python3 required"; exit 2; }

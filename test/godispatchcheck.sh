@@ -78,6 +78,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "godispatchcheck: BIN=$BIN  FIX=$FIX"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" godispatchcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "no fixture at $FIX"; exit 2; }
 
 # verb VERB SYM → the answer (legend comments dropped) in $TMP/o; rc in $rc

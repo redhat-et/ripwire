@@ -22,6 +22,7 @@ fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" scoutkeycheck   # a binary that cannot run fails every arm: stop before them
 echo "scoutkeycheck: BIN=$BIN"
 
 # L1 (2026-09-19): the CLI default legend is compact and spells `<pair a= b= conflicts= risks=>` inside its comment; pairline reads the real row, so it asks for the full legend.

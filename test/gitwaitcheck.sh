@@ -37,6 +37,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 [ -x "$BIN" ] || { echo "gitwaitcheck: no binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" gitwaitcheck   # a binary that cannot run fails every arm: stop before them
 BASEBIN="${RIPWIRE_GITWAIT_BASEBIN:-}"
 echo "gitwaitcheck: BIN=$BIN ($( "$BIN" --version 2>/dev/null | head -1 ))${BASEBIN:+ BASEBIN=$BASEBIN}"   # status: a label for the log
 command -v git >/dev/null 2>&1 || { echo "gitwaitcheck: git missing (gate cannot run)"; exit 2; }

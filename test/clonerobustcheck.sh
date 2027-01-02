@@ -29,6 +29,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" clonerobustcheck   # a binary that cannot run fails every arm: stop before them
 FIX="$ROOT/test/clonerobustfix"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 export TMPDIR="$TMP/cache"; mkdir -p "$TMPDIR"

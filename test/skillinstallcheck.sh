@@ -10,6 +10,10 @@
 # Exits non-zero on any failure. Does NOT edit regression.sh or ~/.claude.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"          # allow a repo-relative RIPWIRE_BIN (check 5's binary, resolved here so the probe runs first)
+[ -x "$BIN" ] || BIN="$( command -v ripwire 2>/dev/null || true )"
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" skillinstallcheck; fi   # a binary that cannot run fails every arm: stop before them
 . "$ROOT/test/lib/clean-env.sh"
 SK="$ROOT/skills"
 fail=0
@@ -181,9 +185,6 @@ grep -rqiE 'install\.sh' "$ROOT/README.md" "$SK"/ripwire-router/SKILL.md 2>/dev/
 # ever discovers it. Every flag in `ripwire --help` must appear in at least one skills/*/SKILL.md (or a
 # companion .md, e.g. quality-metrics.md), OR be named below with a one-word reason it's deliberately
 # unrouted. A flag that is neither is the drift this gate exists to catch.
-BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
-[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"          # allow a repo-relative RIPWIRE_BIN
-[ -x "$BIN" ] || BIN="$( command -v ripwire 2>/dev/null || true )"
 
 # UNROUTED allowlist — every entry needs a one-word reason a new flag can't just hide behind.
 UNROUTED="

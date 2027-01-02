@@ -172,6 +172,7 @@ else
     no "(m1/m2) multilang rules:"; printf '%s\n' "$out" | sed 's/^/        /'
 fi
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"   # $1, else RIPWIRE_BIN (regression.sh and binoverridecheck pass the binary that way), else the dev build
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" learnedreprocheck; fi   # a binary that cannot run fails every arm: stop before them
 if [ -n "$BIN" ] && [ -x "$BIN" ]; then
     FX="$TMP/mlfx"; mkdir -p "$FX/src"
     printf '%s\n' 'package p;' '' 'class A {' '    int f(int x) {' '        Runnable r = new Runnable() {' '            public void run() {' \

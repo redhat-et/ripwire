@@ -254,6 +254,7 @@ OUT3H2="$( run_hook "$READ_JSON" "$NO_RIPWIRE" "$T3H2" )"; RC3H2=$?
 # the REAL binary (the stub cannot emit a wrap recipe), so it is skipped when one isn't available.
 REALBIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${REALBIN#/}" = "$REALBIN" ] && REALBIN="$ROOT/$REALBIN"
+if [ -x "$REALBIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$REALBIN" hookcheck; fi   # a binary that cannot run fails every arm: stop before them
 if [ -x "$REALBIN" ]; then
     RBIN="$TMP/realbin"; mkdir -p "$RBIN"; ln -sf "$REALBIN" "$RBIN/ripwire"
     # The primer stays silent when a CLAUDE.md Claude Code loads already holds the block (3i6); the user-level one is

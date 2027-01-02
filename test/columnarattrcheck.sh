@@ -33,6 +33,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "columnarattrcheck: BIN=$BIN"
 [ -x "$BIN" ] || { no "binary not executable: $BIN"; echo "FAILURES ABOVE"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" columnarattrcheck   # a binary that cannot run fails every arm: stop before them
 command -v xmllint >/dev/null 2>&1 || { no "xmllint is REQUIRED by this gate (well-formedness is the assertion) — not found"; echo "FAILURES ABOVE"; exit 1; }
 command -v python3  >/dev/null 2>&1 || { no "python3 is REQUIRED to build the sandbox tree — not found"; echo "FAILURES ABOVE"; exit 1; }
 

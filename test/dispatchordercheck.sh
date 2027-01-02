@@ -40,6 +40,7 @@ export RIPWIRE_NO_CORE_LEGEND=1
 
 . "$( cd "$( dirname "$0" )" && pwd )/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-./build/ripwire}}"   # CA4: this gate ignored $1, so a caller passing a binary
+if [ -x "$BIN" ]; then . "$( cd "$( dirname "$0" )" && pwd )/lib/binlive.sh"; binlive_or_exit "$BIN" dispatchordercheck; fi   # a binary that cannot run fails every arm: stop before them
 SRCFIX="${FIX:-test/queryfix}"                 # positionally silently measured build/ripwire instead (trap #20)
 fails=0
 

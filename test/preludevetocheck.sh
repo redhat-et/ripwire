@@ -19,6 +19,7 @@ BIN=${1:-${RIPWIRE_BIN:-$HERE/../build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
 echo "preludevetocheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "preludevetocheck: no binary at $BIN"; exit 2; }
+. "$HERE/lib/binlive.sh"; binlive_or_exit "$BIN" preludevetocheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "preludevetocheck: python3 required"; exit 2; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/preludevetocheck.XXXXXX")
 trap 'rm -rf "$T"' EXIT

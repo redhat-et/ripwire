@@ -37,6 +37,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 echo "localdeclcheck: BIN=$BIN"
 FIX="$ROOT/test/localdeclfix"
 [ -x "$BIN" ] || { echo "FAIL: no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" localdeclcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$FIX" ] || { echo "FAIL: no fixture at $FIX"; exit 2; }
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0

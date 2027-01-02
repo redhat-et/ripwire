@@ -37,6 +37,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 show(){ { perl -0pe 's/<!--.*?-->//gs' "$1"; echo; } | grep -v '^[[:space:]]*$' | sed 's/^/        | /'; }
 
 [ -x "$BIN" ] || { echo "FAIL: no binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" phpaliascallcheck   # a binary that cannot run fails every arm: stop before them
 echo "phpaliascallcheck: $( "$BIN" --version 2>/dev/null )"
 
 # the query's own exit status is every arm's premise: a selector that is no longer indexed answers nonzero, and a

@@ -42,6 +42,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "locatoragentcheck: no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" locatoragentcheck   # a binary that cannot run fails every arm: stop before them
 JQ="$( command -v jq )" || { echo "locatoragentcheck: jq is required"; exit 2; }
 AGENT="$ROOT/skills/agents/ripwire-locator.md"
 HOOK="$ROOT/hooks/ripwire-nudge.sh"

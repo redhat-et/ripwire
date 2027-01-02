@@ -54,6 +54,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "workflowhookcheck: no ripwire binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" workflowhookcheck   # a binary that cannot run fails every arm: stop before them
 JQ="$( command -v jq )" || { echo "workflowhookcheck: jq is required"; exit 2; }
 GIT="$( command -v git )" || { echo "workflowhookcheck: git is required"; exit 2; }
 BASHBIN="$( command -v bash )" || { echo "workflowhookcheck: bash is required"; exit 2; }   # by path: the arms' PATHs hold no bash

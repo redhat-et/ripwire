@@ -47,6 +47,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 ROSTER_BIN="${LEGENDREF_ROSTER_BIN:-$BIN}"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" legendrefcheck   # a binary that cannot run fails every arm: stop before them
 echo "legendrefcheck: BIN=$BIN"
 fail=0
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }

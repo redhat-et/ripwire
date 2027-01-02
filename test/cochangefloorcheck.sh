@@ -34,6 +34,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" cochangefloorcheck   # a binary that cannot run fails every arm: stop before them
 echo "cochangefloorcheck: BIN=$BIN $( "$BIN" --version 2>/dev/null | head -1 )"
 command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
 command -v xmllint >/dev/null 2>&1 || { echo "xmllint required"; exit 2; }

@@ -87,6 +87,7 @@ case ${#POS[@]} in
 esac
 [ -n "$BASE" ] && BASE="$( abspath "$BASE" )"
 HEAD="$( abspath "$HEAD" )"
+if [ -n "$HEAD" ] && [ -x "$HEAD" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$HEAD" langidentitycheck; fi   # after BASE HEAD positional args: probe the binary the arms run, stop before them if it cannot run
 
 # -- static arm 1: the manifest. Runs with or without a BASE. --
 manifest_check(){

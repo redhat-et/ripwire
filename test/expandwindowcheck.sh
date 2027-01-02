@@ -39,6 +39,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" expandwindowcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$CORPUS" ] || { echo "no test/expandwindowfix directory"; exit 2; }
 command -v python3 >/dev/null || { echo "  FAIL  python3 not found: every arm here needs it (a SKIP would be a vacuous green)"; exit 1; }
 echo "expandwindowcheck: BIN=$BIN  CORPUS=$CORPUS"

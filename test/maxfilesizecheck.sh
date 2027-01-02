@@ -26,6 +26,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" maxfilesizecheck   # a binary that cannot run fails every arm: stop before them
 echo "maxfilesizecheck: BIN=$BIN  ROOT=$ROOT"
 
 # ── 1. a low ceiling drops files and MUST disclose how many

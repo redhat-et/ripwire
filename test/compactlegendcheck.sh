@@ -74,6 +74,7 @@ unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --us
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "compactlegendcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "compactlegendcheck: no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" compactlegendcheck   # a binary that cannot run fails every arm: stop before them
 FIX="$ROOT/test/fixture"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 # HERMETIC HOME (0.6.6 review M2): the (U)/(UG) probe runs bare --scan-skills, which walks the skill homes under $HOME

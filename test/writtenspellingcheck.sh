@@ -24,6 +24,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" writtenspellingcheck   # a binary that cannot run fails every arm: stop before them
 echo "writtenspellingcheck: BIN=$BIN  FIX=$FIX"
 
 # bind SUB SPEC WANT [NOT...]: --callees=SPEC on FIX/SUB exits 0, names helper WANT, and names none of NOT

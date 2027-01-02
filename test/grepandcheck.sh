@@ -36,6 +36,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" grepandcheck   # a binary that cannot run fails every arm: stop before them
 echo "grepandcheck: BIN=$BIN"
 
 # G1: extract "path:line" rows in document order from a grouped (<f p=…><hit l=…>) grep answer, past the

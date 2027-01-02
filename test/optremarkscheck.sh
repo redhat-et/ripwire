@@ -26,6 +26,8 @@
 
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+BIN="${RIPWIRE_BIN:-$ROOT/build/ripwire}"   # the training-workload arms' binary (resolved here so the probe below runs first)
+if [ -x "$BIN" ]; then . "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" optremarkscheck; fi   # a binary that cannot run fails every arm: stop before them
 FIX="$ROOT/test/optremarksfix"
 TRIAGE="$ROOT/scripts/optremarks.py"
 fail=0
@@ -248,7 +250,6 @@ fi
 # into the list makes every published PGO number train-on-test. Each gets a behavioural check, not a grep
 # of the script's text, and each check has an arm that proves it can fail.
 PGOSH="$ROOT/scripts/pgobuild.sh"
-BIN="${RIPWIRE_BIN:-$ROOT/build/ripwire}"
 GENPY="$ROOT/scripts/pgocorpus.py"
 python3 "$GENPY" "$TMP/syn1" >/dev/null && python3 "$GENPY" "$TMP/syn2" >/dev/null && python3 "$GENPY" "$TMP/syn3" --seed 7 >/dev/null \
     || no "scripts/pgocorpus.py exited non-zero"

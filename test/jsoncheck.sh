@@ -38,6 +38,7 @@ ok(){ printf '  PASS  %s\n' "$*" >&2 || { fail=1; printf '  FAIL  could not writ
 no(){ printf '  FAIL  %s\n' "$*" >&2; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" jsoncheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found — required to validate JSON"; exit 2; }
 echo "jsoncheck: BIN=$BIN"
 

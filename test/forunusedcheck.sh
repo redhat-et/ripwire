@@ -25,6 +25,7 @@ if [ ! -x "$RIPWIRE" ]; then
   echo "FAIL no ripwire binary at $RIPWIRE — build first (cmake --build build -j) or pass the binary as \$1"
   exit 2
 fi
+. "$( cd "$( dirname "$0" )/.." && pwd )/test/lib/binlive.sh"; binlive_or_exit "$RIPWIRE" forunusedcheck   # a binary that cannot run fails every arm: stop before them
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" TMPDIR="$T/"; mkdir -p "$HOME"
 fails=0

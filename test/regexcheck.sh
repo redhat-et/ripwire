@@ -28,6 +28,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" regexcheck   # a binary that cannot run fails every arm: stop before them
 [ -d "$CORPUS" ] || { echo "no test/regexfix dir — fixture missing"; exit 2; }
 cd "$ROOT"   # repo-relative paths in the XML, so the oracle paths line up
 

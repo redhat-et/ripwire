@@ -42,6 +42,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 info(){ printf '  INFO  %s\n' "$*"; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN (build first)"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" graphlegendbudgetcheck   # a binary that cannot run fails every arm: stop before them
 echo "graphlegendbudgetcheck: BIN=$BIN"
 # PROCESS rule 5 (lane ls2-size-targets): each budget below is a STAIR-STEP TARGET (exceed = a registered present-only clause in
 # test/legend_over_target.tsv, printed OVER-TARGET, or FAIL) under a hard RUNAWAY GUARD of 2 x the target rounded up to 500 B;

@@ -100,6 +100,7 @@ is_sanitized(){ LC_ALL=C grep -q -a '__asan_init' "$1" 2>/dev/null; }
 bin_tag(){ is_sanitized "$1" && printf 'asan' || printf 'plain'; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" crashsweepcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
 echo "crashsweepcheck: BIN=$BIN  ASAN_BIN=${ASAN_BIN:-none}  SRC=$SRC"

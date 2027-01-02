@@ -105,6 +105,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" pagingsweepcheck   # a binary that cannot run fails every arm: stop before them
 # Inherited from a hook running the suite, GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_COMMON_DIR would aim
 # every git and ripwire call below at the caller's repository (GIT_COMMON_DIR too: it redirects refs even
 # when GIT_DIR is unset) — the paging fixture's own init/commit/branch calls, and the ref scans of the

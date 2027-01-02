@@ -26,6 +26,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 say(){ if [ "$1" = 0 ]; then ok "$2"; else no "$3"; fi; }
 echo "mcpforroutecheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" mcpforroutecheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "  FAIL  python3 required"; exit 1; }
 
 # ── fixtures (written here; forverbroutecheck's shapes) ─────────────────────────────────────────────────────────────

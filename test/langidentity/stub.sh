@@ -6,9 +6,12 @@
 #   stderr  base plus one extra stderr line (must read DIFF)
 #   msg     base with the notice text changed, tag untouched (must read DIFF)
 #   stdout  base with one stdout byte changed on every --callers= argv (must read DIFF)
-#   rc      base with the same output but exit code 1 on every argv but the --json map (must read ERROR)
+#   rc      base with the same output but exit code 1 on every argv but the --json map and --version (must read ERROR)
+# Every variant answers --version with exit 0, as any ripwire that starts does: langidentitycheck probes its HEAD
+# binary with test/lib/binlive.sh before the arms, and a stub that failed that probe would stop the harness early.
 v="$1"; shift
 case " $* " in
+    " --version ") printf 'ripwire stub %s\n' "$v"; exit 0 ;;
     *" --json "*)
         printf '%s\n' '{"r":[{"p":"test/gdscriptfix/stub.gd","s":[{"n":"<file-scope>","t":"modscope","k":9},{"n":"alpha","t":"fn","k":5},{"n":"beta","t":"fn","k":4}]}]}'
         exit 0 ;;

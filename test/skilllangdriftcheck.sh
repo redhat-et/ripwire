@@ -53,6 +53,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "skilllangdriftcheck: no executable ripwire binary: $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" skilllangdriftcheck   # a binary that cannot run fails every arm: stop before them
 command -v python3 >/dev/null 2>&1 || { echo "skilllangdriftcheck: python3 required"; exit 2; }
 T="$( mktemp -d "${TMPDIR:-/tmp}/skilllangdrift.XXXXXX" )" || exit 2
 trap 'rm -rf "$T"' EXIT

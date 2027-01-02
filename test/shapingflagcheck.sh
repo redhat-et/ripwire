@@ -57,6 +57,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 fnorm(){ stripDoctorVolatile "$1" | sed -E 's/ duration_ms="[0-9]+"//g'; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" shapingflagcheck   # a binary that cannot run fails every arm: stop before them
 . "$ROOT/test/lib/doctorvolatile.sh"                  # F6: the ONE --doctor strip list, read out of the document
 cd "$ROOT"
 echo "shapingflagcheck: BIN=$BIN"

@@ -68,6 +68,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 bug(){ printf '  REAL BUG (pinned, not asserted-correct)  %s\n' "$*"; bugs=$((bugs+1)); }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" narrowlangcheck   # a binary that cannot run fails every arm: stop before them
 cd "$ROOT"
 [ -d "$CPPFIX" ] || { echo "no test/importnarrowfix directory"; exit 2; }
 [ -d "$PYFIX" ]  || { echo "no test/narrowlangfix/py directory"; exit 2; }

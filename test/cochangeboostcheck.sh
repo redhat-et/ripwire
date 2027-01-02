@@ -36,6 +36,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 export RIPWIRE_DEV=1
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" cochangeboostcheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null || { echo "cochangeboostcheck: git not on PATH"; exit 2; }
 echo "cochangeboostcheck: BIN=$BIN"
 

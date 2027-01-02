@@ -56,6 +56,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" recalltotalcheck   # a binary that cannot run fails every arm: stop before them
 command -v git >/dev/null 2>&1 || { echo "recalltotalcheck: git missing (the corpus is a clean extraction of HEAD)"; exit 2; }
 
 # A missing prerequisite must never read as a clean tree: name it and exit 2, never 0.

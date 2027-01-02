@@ -23,6 +23,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 skip(){ printf '  SKIP  %s\n' "$*"; }
 
 [ -x "$BIN" ] || { echo "structlayoutcheck: no ripwire binary at $BIN — build first"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" structlayoutcheck   # a binary that cannot run fails every arm: stop before them
 command -v "$CXX" >/dev/null 2>&1 || { echo "structlayoutcheck: no C++ compiler at $CXX"; exit 2; }
 LAYOUT_TYPE_COUNT="$( grep -oF 'RIPWIRE_LAYOUT_TYPE_ENTRY(' "$ROOT/src/model.h" | wc -l | tr -d ' ' )"
 [ "$LAYOUT_TYPE_COUNT" -gt 0 ] || { echo "structlayoutcheck: no registered layout types in $ROOT/src/model.h"; exit 2; }

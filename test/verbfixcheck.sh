@@ -39,6 +39,7 @@ count(){ printf '%s' "$1" | grep -oF -- "$2" | wc -l | tr -d ' '; }
 
 echo "verbfixcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" verbfixcheck   # a binary that cannot run fails every arm: stop before them
 
 # ── the corpus, written here (no file of this tree is read as a fixture) ─────────────────────────────────────────────
 # u/  util.h declares close_exec(); util.c defines it WITHOUT including util.h (the identity rule's include proof fails: untied);

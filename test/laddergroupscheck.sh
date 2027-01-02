@@ -37,6 +37,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" laddergroupscheck   # a binary that cannot run fails every arm: stop before them
 echo "laddergroupscheck: BIN=$BIN"
 
 TMP="$( mktemp -d )" || { echo "laddergroupscheck: mktemp -d failed"; exit 2; }

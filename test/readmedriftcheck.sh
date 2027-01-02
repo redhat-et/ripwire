@@ -82,6 +82,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "readmedriftcheck: no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" readmedriftcheck   # a binary that cannot run fails every arm: stop before them
 [ -f "$README_MD" ] || { echo "readmedriftcheck: missing $README_MD"; exit 2; }
 [ -f "$REFGUIDE" ] || { echo "readmedriftcheck: missing $REFGUIDE — the reference guide is half of the advertised-prose surface (README-RESTRUCTURE 2026-11-17)"; exit 2; }
 [ -f "$LINEAGE" ] || { echo "readmedriftcheck: missing $LINEAGE — arm (E) has no ground truth to check against"; exit 2; }

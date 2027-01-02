@@ -57,6 +57,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" torchopbridgecheck   # a binary that cannot run fails every arm: stop before them
 export XDG_CACHE_HOME="$TMP/xdg" TMPDIR="$TMP/tmpdir"; mkdir -p "$XDG_CACHE_HOME" "$TMPDIR"
 CORPUS="$TMP/torchopbridgefix"; cp -R "$ROOT/test/torchopbridgefix" "$CORPUS"
 echo "torchopbridgecheck: BIN=$BIN  CORPUS=$CORPUS"

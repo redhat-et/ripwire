@@ -41,6 +41,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 [ -x "$BIN" ] || { echo "gitspawncheck: no binary at $BIN"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" gitspawncheck   # a binary that cannot run fails every arm: stop before them
 echo "gitspawncheck: BIN=$BIN ($( "$BIN" --version 2>/dev/null | head -1 ))"   # status: a label for the log; (P) proves the binary runs
 command -v git >/dev/null 2>&1 || { echo "gitspawncheck: git missing (gate cannot run)"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "gitspawncheck: python3 missing (gate cannot run)"; exit 2; }

@@ -47,6 +47,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "bodydialectcheck: no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+. "$ROOT/test/lib/binlive.sh"; binlive_or_exit "$BIN" bodydialectcheck   # a binary that cannot run fails every arm: stop before them
 
 # 2026-09-07: WARM, PRIVATE CACHE. Arm (A) alone is 6 tasks x 5 budgets x 2 dialects = 60 --pack-task runs over
 # the whole repository, and every invocation here used to pass --no-cache: 60+ COLD parses of ~1,600 files.
