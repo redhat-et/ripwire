@@ -28,7 +28,6 @@
 #include "resolve.h"     // trimWs — the one blank-trimmer
 #include "redact.h"      // redactInPlace — the top-level text is file text, redacted like any served body
 #include "infra/tablelookup.h"   // isOneOf — the one "is this word in the table" predicate
-#include "infra/strkern.h"       // lowerFoldedEquals — the house A-Z fold (a stem word that is also a symbol's name, any spelling)
 #include "serialize.h"   // escapeXml, appendCdataSafe, cleanSig, truncateUtf8WithEllipsis
 
 #include <algorithm>
