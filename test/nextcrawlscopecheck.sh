@@ -32,7 +32,7 @@ python3 -I - "$BIN" "$WORK" "$ROOT" <<'PY' || fail=1
 import os, re, shlex, subprocess, sys
 BIN, WORK, ROOT = sys.argv[1], sys.argv[2], sys.argv[3]
 bad = [0]
-seen = {"grep": 0, "held": 0, "tree": 0, "for": 0, "lint": 0, "clones": 0, "ext": 0, "zoom": 0, "flags": 0, "budget": 0, "control": 0, "det": 0, "docdrift": 0, "lintfn": 0, "callers": 0, "callees": 0, "uses": 0, "impact": 0, "defs": 0, "flagscmd": 0, "editcheck": 0, "testgate": 0, "forfile": 0, "forroute": 0, "whereis": 0, "qd": 0, "forbody": 0, "path": 0, "grepregexshape": 0, "packtask": 0, "packtaskbody": 0, "expand": 0}
+seen = {"grep": 0, "held": 0, "tree": 0, "for": 0, "lint": 0, "clones": 0, "ext": 0, "zoom": 0, "flags": 0, "budget": 0, "control": 0, "det": 0, "docdrift": 0, "lintfn": 0, "callers": 0, "callees": 0, "uses": 0, "impact": 0, "defs": 0, "flagscmd": 0, "editcheck": 0, "testgate": 0, "forfile": 0, "forroute": 0, "whereis": 0, "qd": 0, "forbody": 0, "path": 0, "grepregexshape": 0, "packtask": 0, "packtaskbody": 0, "expand": 0, "lossy": 0, "forbudget": 0}
 def ok(m): print("  PASS  " + m)
 def no(m): print("  FAIL  " + m); bad[0] = 1
 
@@ -208,6 +208,76 @@ want = "--grep=DISCLOSE --offset=%s --legend=compact" % attr(r, "next_offset")
 if nx != want:
     no("(O) the default next= moved: %r (want %r)" % (nx, want))
 else: seen["control"] += 1; ok("(O) the default next= is unchanged: %r" % nx)
+
+# ── (Q) the two CodeRabbit re-review findings ──────────────────────────────────────────────────────────────
+# (Q1) a --exclude holding an invalid UTF-8 byte cannot ride a next= verbatim (XML scrubs it to '?', JSON to
+#      U+FFFD), so the answer that prints the continuation DISCLOSES it — and a clean scope says nothing.
+def hubcorpus():
+    d = os.path.join(WORK, "hub")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "t.c"), "w") as f:
+        f.write("struct ops { void (*run)( void ); };\nconst struct ops *get( void );\nvoid sink( void ) { }\n"
+                "const struct ops S = { .run = sink };\nvoid hubf( void ) { const struct ops *o = get(); o->run(); }\n")
+        for i in range(1, 21):
+            f.write("void c%d( void ) { hubf(); }\n" % i)
+        f.write("void p1( void ) { sink(); } void p2( void ) { sink(); } void p3( void ) { sink(); }\n")
+    return d
+def runin(d, argv):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    p = subprocess.run([BIN.encode(), d.encode(), b"--no-cache"] + list(argv), cwd=d, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+    return p.returncode, p.stdout.decode("utf8", "replace"), p.stderr.decode("utf8", "replace")
+HUB = hubcorpus()
+rc, clean_xml, _ = runin(HUB, ["--impact=sink"])
+rc2, lossy_xml, _ = runin(HUB, [b"--impact=sink", b"--exclude=bad\xff"])   # a RAW byte: chr(0xff) would encode to valid UTF-8
+if "next_scope_scrubbed" in clean_xml:
+    no("(Q1) a clean scope carried the scrub disclosure")
+elif "next_scope_scrubbed=\"1\"" not in lossy_xml:
+    no("(Q1) an --exclude byte the scrub rewrites was not disclosed in XML: %r" % lossy_xml[:200])
+elif not wf(lossy_xml):
+    no("(Q1) the disclosed XML is not well-formed")
+else:
+    seen["lossy"] += 1; ok("(Q1) XML discloses a scope the scrub rewrites, and is well-formed")
+rc3, clean_json, _ = runin(HUB, ["--impact=sink", "--json"])
+rc4, lossy_json, _ = runin(HUB, [b"--impact=sink", b"--exclude=bad\xff", b"--json"])
+if "next_scope_scrubbed" in clean_json:
+    no("(Q1) the JSON twin disclosed a clean scope")
+elif "\"next_scope_scrubbed\":true" not in lossy_json:
+    no("(Q1) the JSON twin did not disclose the scrubbed scope: %r" % lossy_json[:200])
+else:
+    import json as _json
+    try:
+        _json.loads(lossy_json)
+    except ValueError as e:
+        no("(Q1) the disclosed JSON is not parseable: %s" % e)
+    else:
+        seen["lossy"] += 1; ok("(Q1) the JSON twin discloses it and still parses")
+
+# (Q2) the --for table's element byte budget PAYS for the crawl scope it appends. With a scope long enough to
+#      push the element past the 40,000-byte cap the walk must skip that anchor rather than print an element
+#      that busts it — without the reserve the element prints at 39,411 bytes (measured; mutation-checked).
+TF = os.path.join(WORK, "tfix")
+os.makedirs(os.path.join(TF, "internal", "lang"), exist_ok=True)
+with open(os.path.join(TF, "internal", "lang", "functions.go"), "w") as f:
+    f.write("package lang\n\nfunc (s *Scope) Functions() map[string]Function {\n"
+            "\tbaseFunctions := map[string]Function{\n"
+            "\t\t\"abspath\":  funcs.AbsPathFunc,\n"
+            "\t\t\"basename\": funcs.BaseNameFunc,\n"
+            "\t\t\"concat\":   funcs.ConcatFunc,\n"
+            "\t}\n\treturn baseFunctions\n}\n")
+TASK = "--for=add a new function; use `abspath` as the model"
+rc, plain, _ = runin(TF, [TASK, b"--token-budget=1000000"])
+if "shape=\"table\"" not in plain:
+    no("(Q2) the fixture task did not reach the table walk — the arm would prove nothing")
+else:
+    rc2, big, _ = runin(TF, [TASK, b"--token-budget=1000000", b"--exclude=" + b"z" * 39000])
+    sizes = [len(m.group(0)) for m in re.finditer(r"<lit [^>]*>.*?</lit>", big, re.S)]
+    if not wf(big):
+        no("(Q2) the scoped table answer is not well-formed")
+    elif sizes and max(sizes) > 40000:
+        no("(Q2) a table element is %d bytes — the scope was appended outside the budget" % max(sizes))
+    else:
+        seen["forbudget"] += 1; ok("(Q2) a scope that would bust the cap skips the element instead (%d printed)" % len(sizes))
 
 # ── (D) determinism ────────────────────────────────────────────────────────────────────────────────────────
 _, a, _ = run(["--grep=DISCLOSE", "--exclude=test", "--limit=20"])
