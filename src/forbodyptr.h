@@ -86,6 +86,7 @@ struct Rewrite
     std::string_view    rootArg;
     std::vector<Source> cache;
     Applied             applied;
+    std::string_view    crawlScope;   // #1202: crawlScopeFlags( cfg ) — the pointer row's next= replays the corpus
 };
 inline const Source& sourceOf( Rewrite& job, std::uint32_t fileId )
 {
@@ -178,7 +179,7 @@ inline std::string pointerRow( Rewrite& job, const rowlines::OpenTag& t, std::si
         return x + "/>";
     }
     x += " next=\"";
-    appendNextValueXml( x, nextFlag( "--expand=", path + ":" + std::to_string( line ) + ":" + name ) );   // the selector the fold's skip row spells
+    appendNextValueXml( x, nextFlag( "--expand=", path + ":" + std::to_string( line ) + ":" + name ) + std::string( job.crawlScope ) );   // the selector the fold's skip row spells; #1202
     x += "\"/>";
     return x;
 }
@@ -392,14 +393,14 @@ inline void repricePointed( std::string& doc )
 
 // Rewrite `doc` — the bytes of a finished answer-first --for answer's first page — in place to the pointer form. Returns what it changed
 // (nothing: the page held no body, or it is not a first page of an answer-first answer, and it is served as it is).
-inline Applied pointBodies( std::string& doc, const IngestResult& ing, std::string_view rootArg )
+inline Applied pointBodies( std::string& doc, const IngestResult& ing, std::string_view rootArg, std::string_view crawlScope = {} )
 {
     const std::optional<answerfirst::RootBody> rb = detail::firstPageRoot( doc );
     if( !rb )
     {
         return {};
     }
-    detail::Rewrite                  job{ ing, rootArg, {}, {} };
+    detail::Rewrite                  job{ ing, rootArg, {}, {}, crawlScope };
     std::vector<std::string>         rows;
     const detail::Form               form{ .attr = kBodyFormAttr, .clause = kBodyPointerClause };
     std::optional<std::string>       out = detail::rewritePage( doc, *rb, job, form, rows );
@@ -575,7 +576,8 @@ inline void refreshActReadHint( std::string& doc )
 
 // Rewrite `doc` (as pointBodies takes it) to the edit-file form for `task`. Returns what it changed (nothing: not an edit task, no top
 // file, no body in it, or not a first page; the page is then served as it is).
-inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::string_view rootArg, std::string_view task )
+inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::string_view rootArg, std::string_view task,
+                                std::string_view crawlScope = {} )
 {
     const std::optional<answerfirst::RootBody> rb  = isEditTask( task ) ? detail::firstPageRoot( doc ) : std::nullopt;
     const std::string_view                     top = rb ? detail::topFile( doc, answerfirst::topLevelBlocks( doc, rb->openEnd + 1, rb->closeAt ) ) : std::string_view();
@@ -583,7 +585,7 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
     {
         return {};
     }
-    detail::Rewrite            job{ ing, rootArg, {}, {} };
+    detail::Rewrite            job{ ing, rootArg, {}, {}, crawlScope };
     std::vector<std::string>   rows;
     const detail::Form         form{ .onlyBodies = true, .file = top, .lean = true, .attr = kBodyEditFormAttr, .clause = kBodyEditClause };
     std::optional<std::string> out = detail::rewritePage( doc, *rb, job, form, rows );
@@ -613,9 +615,10 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
 // without the class cap), or "" when the form does not apply to it. MEASURED on int-071 r3 (tmp/orch-1204/early-rerun RESULT_R3 "Edit-target
 // act gap"): 52 of 93 dev edit rows went from body_form="edit" uncapped to "pointer" under the exploratory cap, and 24 of them lost
 // 34 act ranges, 6 of them the gold function's own.
-[[nodiscard]] inline std::string editFormRead( std::string uncappedPageOne, const IngestResult& ing, std::string_view rootArg, std::string_view task )
+[[nodiscard]] inline std::string editFormRead( std::string uncappedPageOne, const IngestResult& ing, std::string_view rootArg, std::string_view task,
+                                                std::string_view crawlScope = {} )
 {
-    if( pointEditBodies( uncappedPageOne, ing, rootArg, task ).bodies == 0 )
+    if( pointEditBodies( uncappedPageOne, ing, rootArg, task, crawlScope ).bodies == 0 )
     {
         return {};
     }
@@ -625,9 +628,10 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
 // The pointer form (pointBodies) for a page the class cap pointed, whose act line then holds every range of `editRead` — the uncapped
 // edit form's read= (editFormRead), in its order and folded by the same rule (appendActRanges) — so the cap never costs the edit task
 // a range: the page planner counts these bytes, and a page over its cap drops a row, not a range. `editRead` empty: pointBodies alone.
-inline Applied pointBodiesKeepingEdit( std::string& doc, const IngestResult& ing, std::string_view rootArg, std::string_view editRead )
+inline Applied pointBodiesKeepingEdit( std::string& doc, const IngestResult& ing, std::string_view rootArg, std::string_view editRead,
+                                       std::string_view crawlScope = {} )
 {
-    const Applied applied = pointBodies( doc, ing, rootArg );
+    const Applied applied = pointBodies( doc, ing, rootArg, crawlScope );
     std::vector<std::string> ranges;
     for( std::size_t from = 0; !editRead.empty() && from <= editRead.size(); )
     {

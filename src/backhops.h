@@ -1255,7 +1255,8 @@ inline ImpactRing impactSlotRing( const IngestResult& ing, const BackwardHops& h
 // The page window (rule (c)): under an explicit --limit, the proven <s> rows keep the page and the hedged rows take what is
 // left, hubs first (they carry most of the count), then <rh>; ring_cut= counts the rows cut and the root next= replays the
 // answer at the limit that shows them all (every proven row plus every ring row the default shows). No --limit: unchanged.
-inline void sizeImpactRing( ImpactRing& ring, int pageLimit, std::size_t provenShown, std::size_t provenTotal, std::string_view sym )
+inline void sizeImpactRing( ImpactRing& ring, int pageLimit, std::size_t provenShown, std::size_t provenTotal, std::string_view sym,
+                             std::string_view crawlScope = {} )
 {
     const std::size_t rowsDefault = std::min( ring.rows.size(), kImpactRingRowCap );
     ring.rowsShown = rowsDefault;
@@ -1269,7 +1270,9 @@ inline void sizeImpactRing( ImpactRing& ring, int pageLimit, std::size_t provenS
     budget -= ring.hubsShown;
     ring.rowsShown = std::min( ring.rowsShown, budget );
     ring.cut       = rowsDefault + ring.hubs.size() - ring.rowsShown - ring.hubsShown;
-    ring.cutNext   = ring.cut == 0 ? std::string() : nextFlag( "--impact=", sym ) + " --limit=" + std::to_string( provenTotal + rowsDefault + ring.hubs.size() );
+    ring.cutNext   = ring.cut == 0 ? std::string()
+                                    : nextFlag( "--impact=", sym ) + " --limit=" + std::to_string( provenTotal + rowsDefault + ring.hubs.size() )
+                                          + std::string( crawlScope );   // #1202: the ring replay replays the corpus
 }
 
 // The ring's root fields (XML attributes, or JSON members): reaches_hedged=, reaches_hedged_via="name-key" (present only when a counted
@@ -1294,7 +1297,8 @@ inline std::string impactHubSelector( const IngestResult& ing, const ImpactHubRo
 
 // The answer's root next=: the ring_cut replay while hedged rows were cut; else the widest hub's --impact when the hubs hold
 // more than half of reaches_hedged= (that is where the answer's weight sits); else `fallback` (--safe-delete=, as before).
-inline std::string impactRootNext( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string fallback )
+inline std::string impactRootNext( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string fallback,
+                                    std::string_view crawlScope = {} )
 {
     if( ring.cut > 0 )
     {
@@ -1303,14 +1307,17 @@ inline std::string impactRootNext( const IngestResult& ing, const ImpactRing& ri
     if( !ring.hubs.empty() && 2 * ring.hubbed > ring.hedged )
     {
         const auto widest = std::ranges::max_element( ring.hubs, [ ]( const ImpactHubRow& a, const ImpactHubRow& b ) { return a.behind < b.behind; } );
-        return nextFlag( "--impact=", impactHubSelector( ing, *widest, rr ) );
+        return nextFlag( "--impact=", impactHubSelector( ing, *widest, rr ) ) + std::string( crawlScope );   // #1202
     }
-    return fallback;
+    // #1202: the fallback call replays the crawl scope too; ring.cutNext already carries it.
+    return fallback + std::string( crawlScope );
 }
 
-inline std::string impactRingNext( const IngestResult& ing, const ImpactRing& ring )
+inline std::string impactRingNext( const IngestResult& ing, const ImpactRing& ring, std::string_view crawlScope = {} )
 {
-    return ring.rowsShown < ring.rows.size() ? nextFlag( "--callers=", ing.symbols[ ring.rows[ ring.rowsShown ].calls ].name ) : std::string();
+    return ring.rowsShown < ring.rows.size()
+               ? nextFlag( "--callers=", ing.symbols[ ring.rows[ ring.rowsShown ].calls ].name ) + std::string( crawlScope )   // #1202: the ring page reads the same corpus
+               : std::string();
 }
 
 // The deepest row listed: 3, 2, or 1 (only queue d=1 rows).
@@ -1339,7 +1346,7 @@ inline std::string impactHubSampleText( const IngestResult& ing, const ImpactHub
 
 // <ring d="2|3" total= shown=[ next=]><rh called_by= called_at= via= calls=[ d="3"] slot_fns=|cands=/>…</ring> (absent with no
 // shown row), then <hub n= via= d= behind= tested= sample= next=/> per shown hub; "" when neither rides.
-inline std::string impactRingXml( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr )
+inline std::string impactRingXml( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {} )
 {
     std::vector<char> esc;
     const auto        ex  = [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); };
@@ -1347,7 +1354,7 @@ inline std::string impactRingXml( const IngestResult& ing, const ImpactRing& rin
     if( ring.rowsShown > 0 )
     {
         out = "<ring d=\"" + std::to_string( impactRingDepth( ring ) ) + "\" total=\"" + std::to_string( ring.rows.size() ) + "\" shown=\"" + std::to_string( ring.rowsShown ) + "\""
-            + nextAttrXml( impactRingNext( ing, ring ) ) + ">";
+            + nextAttrXml( impactRingNext( ing, ring, crawlScope ) ) + ">";
         for( std::size_t i = 0; i < ring.rowsShown; ++i )
         {
             const ImpactRingRow& row = ring.rows[ i ];
@@ -1363,20 +1370,21 @@ inline std::string impactRingXml( const IngestResult& ing, const ImpactRing& rin
         const ImpactHubRow& hub = ring.hubs[ i ];
         out += "<hub n=\"" + ex( ing.symbols[ hub.fn ].name ) + "\" via=\"" + std::string( hopKind( hub.via ).name ) + "\" d=\"" + std::to_string( hub.depth )
              + "\" behind=\"" + std::to_string( hub.behind ) + "\" tested=\"" + std::to_string( hub.tested ) + "\" sample=\"" + ex( impactHubSampleText( ing, hub, ",", false ) ) + "\""
-             + nextAttrXml( nextFlag( "--impact=", impactHubSelector( ing, hub, rr ) ) ) + "/>";
+             + ( rw::xmlScrubIsLossy( crawlScope ) ? " next_scope_scrubbed=\"1\"" : std::string() )   // #1202: the scope cannot ride next= verbatim
+             + nextAttrXml( nextFlag( "--impact=", impactHubSelector( ing, hub, rr ) ) + std::string( crawlScope ) ) + "/>";
     }
     return out;
 }
 // The --json twin: `,"ring":{"d":2|3,"total":N,"shown":M[,"next":…],"rows":[{"called_by":…,"called_at":…,"via":…,"calls":…[,"d":3],"slot_fns"|"cands":K}]}`
 // then `,"hubs":[{"n":…,"via":…,"d":D,"behind":B,"tested":T,"sample":[…],"next":…}]`, each absent as its XML twin is.
-inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr );
-inline std::string impactRingJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr )
+inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {} );
+inline std::string impactRingJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope = {} )
 {
     std::string out;
     if( ring.rowsShown > 0 )
     {
         out = ",\"ring\":{\"d\":" + std::to_string( impactRingDepth( ring ) ) + ",\"total\":" + std::to_string( ring.rows.size() ) + ",\"shown\":" + std::to_string( ring.rowsShown );
-        if( const std::string next = impactRingNext( ing, ring ); !next.empty() )
+        if( const std::string next = impactRingNext( ing, ring, crawlScope ); !next.empty() )
         {
             out += ",\"next\":\"" + jsonStr( next ) + "\"";
         }
@@ -1392,17 +1400,22 @@ inline std::string impactRingJson( const IngestResult& ing, const ImpactRing& ri
         }
         out += "]}";
     }
-    return out + impactHubsJson( ing, ring, rr );
+    return out + impactHubsJson( ing, ring, rr, crawlScope );
 }
-inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr )
+inline std::string impactHubsJson( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string_view crawlScope )
 {
     std::string out;
+    if( ring.hubsShown > 0 && rw::xmlScrubIsLossy( crawlScope ) )
+    {
+        out += ",\"next_scope_scrubbed\":true";   // #1202: an --exclude the next= scrub rewrites, so the continuation excludes a DIFFERENT path
+    }
     for( std::size_t i = 0; i < ring.hubsShown; ++i )
     {
         const ImpactHubRow& hub = ring.hubs[ i ];
         out += std::string( i == 0 ? ",\"hubs\":[{" : ",{" ) + "\"n\":\"" + jsonStr( ing.symbols[ hub.fn ].name ) + "\",\"via\":\"" + std::string( hopKind( hub.via ).name )
              + "\",\"d\":" + std::to_string( hub.depth ) + ",\"behind\":" + std::to_string( hub.behind ) + ",\"tested\":" + std::to_string( hub.tested )
-             + ",\"sample\":[" + impactHubSampleText( ing, hub, ",", true ) + "],\"next\":\"" + jsonStr( nextFlag( "--impact=", impactHubSelector( ing, hub, rr ) ) ) + "\"}"
+             + ",\"sample\":[" + impactHubSampleText( ing, hub, ",", true ) + "],\"next\":\"" + jsonStr( nextFlag( "--impact=", impactHubSelector( ing, hub, rr ) ) + std::string( crawlScope ) )
+             + "\"}"   // #1202: the hub's next= replays the corpus
              + ( i + 1 == ring.hubsShown ? "]" : "" );
     }
     return out;

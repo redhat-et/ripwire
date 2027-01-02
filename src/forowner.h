@@ -340,7 +340,8 @@ inline void spliceBodySlotPick( std::string& xml, BodySlotPick pick )
 // The slot SKIPPED under an explicit target (its whole render did not fit the share the rows at the cut left it): the element
 // says so the house way — shown="0" of total="1", capped="1" — and next= is the call that serves the owner's body
 // (--expand=PATH:LINE:NAME, the entity, not just the name).
-inline std::string bodySlotSkippedXml( const IngestResult& ing, NodeId id, BodySlotPick pick, std::string_view rootArg )
+inline std::string bodySlotSkippedXml( const IngestResult& ing, NodeId id, BodySlotPick pick, std::string_view rootArg,
+                                       std::string_view crawlScope = {} )
 {
     EXPECTS( id < ing.symbols.size(), "a skipped slot names an indexed owner" );
     const Symbol&     s          = ing.symbols[id];
@@ -349,7 +350,7 @@ inline std::string bodySlotSkippedXml( const IngestResult& ing, NodeId id, BodyS
     std::string       x = "<bodies shown=\"0\" total=\"1\" capped=\"1\" pick=\"";
     x += kBodySlotPickNames[std::size_t( pick )];
     x += "\" next=\"";
-    appendNextValueXml( x, nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name ) );   // quoted only where a shell would split it; the one next= escaper
+    appendNextValueXml( x, nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name ) + std::string( crawlScope ) );   // quoted only where a shell would split it; the one next= escaper; #1202
     x += "\"></bodies>";
     return x;
 }
@@ -382,6 +383,7 @@ struct BodySlotInputs
     const std::vector<std::uint8_t>*  outProv           = nullptr;   // Graph::outProv (nullptr: no split labels)
     bool                              splitLegendInHead = false;     // the header already defines prov="split"
     const std::vector<std::uint8_t>*  outAnchor         = nullptr;   // Graph::outAnchorMiss (nullptr: no anchor="missing")
+    std::string_view                  crawlScope;                    // #1202: crawlScopeFlags( cfg ) — the skipped slot's next= replays the corpus
 };
 inline BodySlotRender renderForBodySlot( const BodySlotInputs& in, ForBodySlotOwner owner, std::optional<std::size_t> share )
 {
@@ -399,7 +401,7 @@ inline BodySlotRender renderForBodySlot( const BodySlotInputs& in, ForBodySlotOw
         { packBodies( f, in.ing, { owner.id }, kForBodySlotMaxBytes, in.outOff, in.outTargets, withAnchorEdge( CalleeEdgeBytes( in.outNameOnly, in.outProv, nullptr ), in.outAnchor ),
                       in.compress, in.redact, /*ranges=*/nullptr, in.notes, /*outEmitted=*/nullptr, /*truncateOversizedFirst=*/true,
                       /*withFileContext=*/false, in.rootArg, &in.lensRank, CalleeLegendsInHead( in.viaLegendInHead, in.splitLegendInHead ),
-                      /*bodyLineCap=*/kCappedBodyLines ); },
+                      /*bodyLineCap=*/kCappedBodyLines, /*windowLongBodies=*/false, in.crawlScope ); },
         kBytesPerTokenBody );
     if( !sec.isRendered )
     {
@@ -412,7 +414,7 @@ inline BodySlotRender renderForBodySlot( const BodySlotInputs& in, ForBodySlotOw
     if( share && sec.xml.size() > *share )
     {
         rw::redactTakeBack( in.redact, before, in.redact != nullptr ? std::optional<RedactCounts>( *in.redact ) : std::nullopt );   // not served
-        out.xml         = bodySlotSkippedXml( in.ing, owner.id, owner.pick, in.rootArg );
+        out.xml         = bodySlotSkippedXml( in.ing, owner.id, owner.pick, in.rootArg, in.crawlScope );
         out.markupBytes = out.xml.size();
         out.skipped     = true;
         return out;

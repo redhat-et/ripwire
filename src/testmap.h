@@ -2372,7 +2372,8 @@ inline constexpr std::string_view kClassNewLegend =
     "changed class); <new p= l= class=>: the test file, the construction line if exact, the class. The dispatch to the method is not "
     "proven, so never in tests=/reached=; nearest class first; a floor (Go T{}, C++ T x;, Ruby T.new are not read). ";
 template<class EscapeFn>
-inline std::string classNewGroupXml( const IngestResult& ing, std::span<const ClassNewRow> rows, std::string_view rootPrefix, EscapeFn ex )
+inline std::string classNewGroupXml( const IngestResult& ing, std::span<const ClassNewRow> rows, std::string_view rootPrefix, EscapeFn ex,
+                                     std::string_view crawlScope = {} )
 {
     if( rows.empty() )
     {
@@ -2391,7 +2392,7 @@ inline std::string classNewGroupXml( const IngestResult& ing, std::span<const Cl
                               : t.scope.empty()
                                   ? std::format( "{}.{}", c.name, t.name )
                                   : canonicalId( sarif::rootRelativeUri( ing.files[ t.fileId ], rootPrefix ), t.scope, t.name );
-        next = nextAttrXml( nextFlag( "--callers=", sel ) );   // checklist 34: the one continuation spelling and escaper
+        next = nextAttrXml( nextFlag( "--callers=", sel ) + std::string( crawlScope ) );   // checklist 34 + #1202: the scope replays the corpus
     }
     // the house window (total= shown= capped=): capped="1" exactly when rows were cut, beside the next= for the first cut row's class (not a list of the rest)
     std::string out = std::format( "<g via=\"class-new\" total=\"{}\" shown=\"{}\"{}{}>", rows.size(), shown,
@@ -2684,7 +2685,8 @@ inline constexpr std::string_view kNameBoundLegend =
     "name_bound_unread=1: a changed file could not be read back, so K is a floor. ";
 
 inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestResult& ing, const Graph& g,
-                                                  const std::string& root, std::string_view spec, bool singleRoot )
+                                                  const std::string& root, std::string_view spec, bool singleRoot,
+                                                  std::string_view crawlScope = {} )
 {
     EXPECTS( out != nullptr, "writeAffectedReport: the answer needs a stream to write to; the failure returns below write nothing, so a null sink would be silent" );
     // §P11.2a: the map was file-granular, so "which tests cover the function I am about to change?" had
@@ -2739,7 +2741,7 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
     const JoinedTestRows afRowsXml = testRowsList( runners, afRows, TestRowShape{ RowDialect::Xml, "test", {}, /*fold=*/true }, ex );
     const std::string    afRunFirst = runFirstField( answer.rows, answer.rows.size(), /*json=*/false );   // hono-20: the run-first head
     // IX-5 (hono-20): the class-new backstop, rendered apart from the proven rows above and counted in none of the root's counts
-    const std::string    afClassNew = classNewGroupXml( ing, classNewTestRows( ing, g, sel, answer ), afRootPrefix, ex );
+    const std::string    afClassNew = classNewGroupXml( ing, classNewTestRows( ing, g, sel, answer ), afRootPrefix, ex, crawlScope );
     const std::string    afUnused   = unusedItemRowsXml( classifyUnusedItems( ing, root, sel.unusedItems, afRootPrefix ), ex );   // AF5: empty when every item resolved
     const std::string    afNameBound = nameBoundAttrXml( nameBoundEntrySeeds( ing, g, seeds ) );   // lane G6: empty unless a seed is a caller-less GPU entry point
     // seeded_by= is the honesty half of the file-first rule: the two readings answer DIFFERENT questions

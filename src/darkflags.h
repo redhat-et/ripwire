@@ -4186,7 +4186,8 @@ inline void writeShellLegend( std::FILE* out, const FlagsResult& res )
 
 // P3 (nextverb.h): the ONE pasteable follow-up, and it is EXACT — the same gate filter (--flags=SUBSTR) and the
 // smallest --limit that cuts no gate's read or write list. Empty when nothing was cut, so an uncut root is byte-identical to what it was. Both dialects.
-inline std::string flagsNextInvocation( const FlagsResult& res, std::size_t maxSites, int pageOffset, std::string_view extra = {} )
+inline std::string flagsNextInvocation( const FlagsResult& res, std::size_t maxSites, int pageOffset, std::string_view extra = {},
+                                         std::string_view crawlScope = {} )
 {
     std::size_t widestCut = 0;
     for( const Gate& g : res.gates )
@@ -4201,7 +4202,9 @@ inline std::string flagsNextInvocation( const FlagsResult& res, std::size_t maxS
         }
     }
     const std::string flags = res.filter.empty() ? std::string( "--flags" ) : nextFlag( "--flags=", res.filter );   // keep the gate filter
-    return widestCut == 0 ? std::string() : flags + std::string( extra ) + " --limit=" + std::to_string( widestCut );
+    // #1202: the continuation replays the crawl scope, so the page it names reads the same corpus.
+    return widestCut == 0 ? std::string()
+                          : flags + std::string( extra ) + " --limit=" + std::to_string( widestCut ) + std::string( crawlScope );
 }
 
 // The legend for the root's counts of files whose gates are missing (unreadable=, oversize=): present only when one is.
@@ -4238,7 +4241,8 @@ inline std::string flagsScanCutAttrs( const FlagsResult& res )
          + ( res.oversize.files == 0 ? std::string() : " oversize_limit=\"" + std::to_string( res.oversize.limitBytes ) + "\"" );
 }
 
-inline void writeFlags( std::FILE* out, const FlagsResult& res, std::size_t maxSites, int pageOffset = 0 )
+inline void writeFlags( std::FILE* out, const FlagsResult& res, std::size_t maxSites, int pageOffset = 0,
+                         std::string_view crawlScope = {} )
 {
     std::vector<char> esc;
     const XmlEscaper  ex = [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); };
@@ -4279,7 +4283,7 @@ inline void writeFlags( std::FILE* out, const FlagsResult& res, std::size_t maxS
                                                         : ( " filter=\"" + std::string( rw::escapeXml( res.filter, fgEsc ) ) + "\"" );
     // P3 (nextverb.h): the ONE pasteable follow-up, and it is EXACT — the smallest --limit that cuts no
     // gate's site list. Empty when nothing was cut, so an uncut root is byte-identical to what it was.
-    const std::string flagsNext = nextAttrXml( flagsNextInvocation( res, maxSites, pageOffset ) );
+    const std::string flagsNext = nextAttrXml( flagsNextInvocation( res, maxSites, pageOffset, {}, crawlScope ) );
     // §SEC1 — absent when zero, so every repository without a hostile symlink keeps a byte-identical report.
     const std::string fgEscapedAttr = res.escapedRoot == 0 ? std::string()
                                                            : " escaped_root=\"" + std::to_string( res.escapedRoot ) + "\"";
@@ -4361,7 +4365,8 @@ inline void appendGateJson( std::string& doc, const Gate& g, std::size_t maxSite
 // child elements as keys ("alias_of", "aliases", "also", "more_reads", "more_writes"). Present-only attributes stay
 // present-only; the XML's 0/1 flags are JSON booleans. A machine consumer (a CI contract check joining Bash reads
 // against what a caller supplies) wants exactly the rows, so this twin carries no legend.
-inline void writeFlagsJson( std::FILE* out, const FlagsResult& res, std::size_t maxSites, int pageOffset = 0 )
+inline void writeFlagsJson( std::FILE* out, const FlagsResult& res, std::size_t maxSites, int pageOffset = 0,
+                             std::string_view crawlScope = {} )
 {
     const auto q = []( std::string_view v ) { return "\"" + jsonStr( v ) + "\""; };
     std::string doc = "{\"schema\":\"ripwire.flags/v1\",\"gates\":" + std::to_string( res.gates.size() )
@@ -4378,7 +4383,7 @@ inline void writeFlagsJson( std::FILE* out, const FlagsResult& res, std::size_t 
     if( res.escapedRoot != 0 )      { doc += ",\"escaped_root\":" + std::to_string( res.escapedRoot ); }
     if( res.cmakeScanFailed )       { doc += ",\"cmake_scan_failed\":true"; }
     if( !res.filter.empty() )       { doc += ",\"filter\":" + q( res.filter ); }
-    doc += nextFieldJson( flagsNextInvocation( res, maxSites, pageOffset, " --json" ) );
+    doc += nextFieldJson( flagsNextInvocation( res, maxSites, pageOffset, " --json", crawlScope ) );
     doc += ",\"gate\":[";
     for( std::size_t gateIndex = 0; gateIndex < res.gates.size(); ++gateIndex )
     {

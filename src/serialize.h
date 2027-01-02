@@ -5424,6 +5424,9 @@ struct SigRowFacts
                                                            //   absent in= means "not measured" (P2.4), so nothing is elided.
     const MemberOwners*               owners = nullptr;    // QUALNAME-1: a member row prints n="Owner.name" and no sc= (memberowner.h);
                                                            //   nullptr ⇒ n= bare and sc= as before.
+    // #1202: crawlScopeFlags( cfg ) — the r=1 row's --expand= next= replays the corpus the answer was read from.
+    // Last field so every existing positional initialiser keeps its meaning.
+    std::string_view                  crawlScope = {};
 };
 
 // Whether this row's zero cx=/ccx=/in= are omitted (SigRowFacts::elideZero): the lens asked AND in= is measured here.
@@ -5562,7 +5565,8 @@ inline std::string sigRowHead( const IngestResult& ing, NodeId id, const SigRowF
         head.pop_back();   // the '>'
         // L-W (forpage.h): a THIN answer hands over the file-grain widening page instead of the body — the follow-up
         // most likely to COMPLETE the answer, not the one most likely to be a body (L-N).
-        head += facts.topNext.empty() ? nextAttrXml( nextFlag( "--expand=", lensRowPath( ing, s.fileId, rootArg ) + ":" + s.name ) )
+        head += facts.topNext.empty() ? nextAttrXml( nextFlag( "--expand=", lensRowPath( ing, s.fileId, rootArg ) + ":" + s.name )
+                                                     + std::string( facts.crawlScope ) )   // #1202
                                       : nextAttrXml( facts.topNext );
         head += '>';
     }
@@ -6872,11 +6876,13 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
                             SigRowSpelling spelling = {},    // lean-answers lane: the --for lens's zero cx=/ccx=/in= omitted
                                                              //   (SigRowFacts::elideZero); its legend says absent = 0. Default ⇒
                                                              //   byte-identical (pack-task, from-trace and the map stay as they were).
-                            std::uint32_t rankBase = 0 )       // d1/paging (#294): 1-based GLOBAL candidate-rank base for the windowed
+                            std::uint32_t rankBase = 0,        // d1/paging (#294): 1-based GLOBAL candidate-rank base for the windowed
                                                              //   serving (0 = the un-windowed default, byte-identical) — a continuation
                                                              //   page's rows carry their GLOBAL r= (page 2's first row is r=201, not
                                                              //   r=1: the rank-adaptive doc/sig tiers and the r=1 row's next= hint key
                                                              //   on GLOBAL rank), so pages merge without duplicate r=
+                            std::string_view crawlScope = {} )  // #1202: crawlScopeFlags( cfg ) — the r=1 row's --expand=
+                                                             //   next= replays the corpus the answer was read from
 {
     const MemberOwners sigOwners( ing );   // QUALNAME-1: one owner pass per <sigs> block, a binary search per row
     const SigsCutContinuation* const cutNext = cutOut != nullptr ? cutOut->continuationRequest : nullptr;
@@ -7116,7 +7122,8 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
                     }
                 }
 
-                const SigRowFacts rowFacts{ metrics, fanIn, qbuf, pure, globalRank, topRowNext, spelling.elideZeroMetrics, &sigOwners };
+                const SigRowFacts rowFacts{ metrics, fanIn, qbuf, pure, globalRank, topRowNext, spelling.elideZeroMetrics, &sigOwners,
+                                            crawlScope };
                 std::string head = sigRowHead( ing, id, rowFacts, esc, rootArg );   // d1: rank fact (ladder path)
 
                 SymbolDocRead docRead = symbolDocRead( src, s );
@@ -8737,7 +8744,8 @@ inline BodyCut capBodyAtLines( std::string& body, std::uint32_t maxLines, std::u
 // The --expand call that serves lines [fromLine, toLine] of this definition: the partial-fetch selector
 // P:L:N:A-B (main.cpp parseExpandToken splits the range at the LAST ':', and file:line:name resolves one
 // definition). Unescaped — each dialect escapes its own way.
-inline std::string bodyNextCall( std::string_view path, const Symbol& s, std::uint32_t fromLine, std::uint32_t toLine )
+inline std::string bodyNextCall( std::string_view path, const Symbol& s, std::uint32_t fromLine, std::uint32_t toLine,
+                                  std::string_view crawlScope = {} )
 {
     std::string next( path );
     next += ':';
@@ -8748,7 +8756,8 @@ inline std::string bodyNextCall( std::string_view path, const Symbol& s, std::ui
     next += std::to_string( fromLine );
     next += '-';
     next += std::to_string( std::max( fromLine, toLine ) );
-    return nextFlag( "--expand=", next );   // quoted where a shell would split it (a path with a space or a quote), as every next= is
+    // quoted where a shell would split it (a path with a space or a quote), as every next= is; #1202: and it replays the corpus
+    return nextFlag( "--expand=", next ) + std::string( crawlScope );
 }
 
 // the reading of <b truncated="1">, written only into a document that carries it (the kBodylessBodiesLegend rule).
@@ -8791,6 +8800,7 @@ inline std::vector<std::uint32_t> nestedDefinitionLines( const IngestResult& ing
 }
 
 inline std::string windowBodyInPlace( std::string& body, std::size_t remainingBytes, std::string_view path, const Symbol& s, std::string& next,
+                                       std::string_view crawlScope,
                                       std::span<const std::uint32_t> nestedHeads )
 {
     WindowedBody w = windowLongBody( body, nestedHeads );
@@ -8799,7 +8809,7 @@ inline std::string windowBodyInPlace( std::string& body, std::size_t remainingBy
         return {};
     }
     body = std::move( w.text );
-    next = bodyNextCall( path, s, kExpandWindowHeadLines + 1, w.totalLines );
+    next = bodyNextCall( path, s, kExpandWindowHeadLines + 1, w.totalLines, crawlScope );
     // truncated="1": a window IS a cut (lines are elided), so it speaks the one cut vocabulary — <b truncated="1" next=> plus the
     // <bodies capped="1"> that rule (METHODOLOGY §9 #3) — and every reader that walks a cut body's next= walks this one too.
     std::string attrs = " win=\"" + std::to_string( w.shownLines ) + "/" + std::to_string( w.totalLines ) + "\" truncated=\"1\" next=\"";
@@ -8934,9 +8944,11 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
                                                            //   byte-identical by construction rather than by inspection. A body at
                                                            //   or under the cap is emitted exactly as before; only a body PAST it
                                                            //   changes, and it then carries cap_lines= naming the cause.
-                        bool windowLongBodies = false )   // EXPAND-WINDOW: an unsliced body over kExpandWindowOverLines lines rides as
+                        bool windowLongBodies = false,    // EXPAND-WINDOW: an unsliced body over kExpandWindowOverLines lines rides as
                                                            //   its window (windowBodyInPlace, <b win= next=>). false => INERT: only a
                                                            //   one-definition --expand passes true (main.cpp expandWindowApplies).
+                        std::string_view crawlScope = {} )   // #1202: crawlScopeFlags( cfg ) — the <b truncated="1" next=> and
+                                                             //   the window's next= replay the corpus the answer was read from
 {
     EXPECTS( !windowLongBodies || bodyLineCap == 0, "the window and the line cap cut different answers, never one body" );
     const std::vector<std::uint8_t>& outNameOnly     = outEdges.nameOnly;
@@ -9136,7 +9148,7 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         bool              lineCapped     = false;   // CB1: this body was cut by the LINE cap, not by the byte budget
         std::string       nextCall;   // the call that serves what a truncation cut; empty on a whole body
         // EXPAND-WINDOW (expandwindow.h): a long --expand body rides as its window when that fits; a SLICED body is the caller's range.
-        const std::string windowAttrs = windowLongBodies && !isSliced ? windowBodyInPlace( body, remainingBytes, pathRel( f ), s, nextCall, nestedDefinitionLines( ing, s, body, a ) )
+        const std::string windowAttrs = windowLongBodies && !isSliced ? windowBodyInPlace( body, remainingBytes, pathRel( f ), s, nextCall, crawlScope, nestedDefinitionLines( ing, s, body, a ) )
                                                                       : std::string();
 
         // CB1 — THE LINE CAP RUNS FIRST, AND IT IS THE REASON A LARGE BODY STOPS BEING DROPPED.
@@ -9164,7 +9176,7 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
                 hiLine     = capCut.hiLine;
                 truncated  = true;
                 lineCapped = true;
-                nextCall   = bodyNextCall( pathRel( f ), s, capCut.nextStart, askedHi );
+                nextCall   = bodyNextCall( pathRel( f ), s, capCut.nextStart, askedHi, crawlScope );
             }
         }
 
@@ -9193,7 +9205,7 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
             {
                 hiLine    = cut.hiLine;
                 truncated = true;
-                nextCall  = bodyNextCall( pathRel( f ), s, cut.nextStart, askedHi );
+                nextCall  = bodyNextCall( pathRel( f ), s, cut.nextStart, askedHi, crawlScope );
             }
         }
         anyTruncated   = anyTruncated || truncated;
@@ -9423,15 +9435,17 @@ struct HopOwners
                                                        //   what they leave of budgetBytes (never more than their own budget)
     std::size_t                   capCut      = 0;     // owners with a proven edge past the row cap (never seated)
     NodeId                        firstCapCut = kNoNode;
+    std::string                   crawlScope;           // #1202: crawlScopeFlags( cfg ) — an owner continuation replays the corpus
 };
 
 // The continuation that lists one owner's callees: the canonical id when the symbol has a scope (two same-named methods
 // of one file are two entities, and FILE:NAME would merge them), else FILE:NAME. Escaped for an attribute value.
-inline std::string ownerCalleesNext( const IngestResult& ing, const Symbol& s, std::string_view pathRel, std::string_view rootArg )
+inline std::string ownerCalleesNext( const IngestResult& ing, const Symbol& s, std::string_view pathRel, std::string_view rootArg,
+                                     std::string_view crawlScope = {} )
 {
     std::string target = s.scope.empty() ? std::string( pathRel ) + ":" + std::string( s.name ) : canonicalIdForEmit( ing, s, rootArg );
     std::string next;
-    appendNextValueXml( next, nextFlag( "--callees=", target ) );   // quoted only where a shell would split it (checklist 34); the one next= escaper
+    appendNextValueXml( next, nextFlag( "--callees=", target ) + std::string( crawlScope ) );   // quoted only where a shell would split it (checklist 34); the one next= escaper
     return next;
 }
 
@@ -9525,6 +9539,7 @@ inline OwnerHopRows packOwnerHopRows( const IngestResult& ing, const std::vector
     {
         return out;
     }
+    const std::string_view ownerScope = owners->crawlScope;   // #1202: the owner continuations replay the corpus
     const std::string rowRootPrefix = calleeRowRootPrefix( rootArg );   // BAND CF: the <c p=> rows' root
     EXPECTS( owners->words.size() == owners->rows, "one question word per owner row" );
     out.rows = std::min( owners->rows, nodes.size() );
@@ -9539,7 +9554,7 @@ inline OwnerHopRows packOwnerHopRows( const IngestResult& ing, const std::vector
         // forOwnerHopPlan seats only indexed symbols, each with a proven callee edge (hopSlotHasProvenEdge, read there)
         ASSUME( id < ing.symbols.size(), "the owner plan seats only indexed symbols (forOwnerHopPlan)" );
         const Symbol&     s    = ing.symbols[ id ];
-        const std::string next = ownerCalleesNext( ing, s, pathRel( s.fileId ), rootArg );
+        const std::string next = ownerCalleesNext( ing, s, pathRel( s.fileId ), rootArg, ownerScope );
         std::string       row  = "<h l=\"" + std::to_string( s.line ) + "\" p=\"";   // composed on std::string: no fixed buffer
         row += escapeXml( pathRel( s.fileId ), esc );
         row += "\" n=\"";
@@ -9576,7 +9591,7 @@ inline OwnerHopRows packOwnerHopRows( const IngestResult& ing, const std::vector
     if( out.cut > 0 )
     {
         ASSUME( first < ing.symbols.size(), "a counted owner cut names an indexed symbol (forOwnerHopPlan / the walk above)" );
-        out.cutNext = ownerCalleesNext( ing, ing.symbols[ first ], pathRel( ing.symbols[ first ].fileId ), rootArg );
+        out.cutNext = ownerCalleesNext( ing, ing.symbols[ first ], pathRel( ing.symbols[ first ].fileId ), rootArg, ownerScope );
     }
     return out;
 }
@@ -9690,6 +9705,7 @@ inline void packHops( std::FILE* out, const IngestResult& ing, const std::vector
     // ranked rows exactly as before, from the node the owners end at, on the budget and via charge the owners leave them
     const OwnerHopRows own = packOwnerHopRows( ing, nodes, owners, outOff, outTargets, withAnchorEdge( CalleeEdgeBytes( outNameOnly, outEdges.prov, &splitLegendCharged ), outEdges.anchor ),
                                                redact, rank, rootArg, budgetBytes, viaLegendCharged, pathRel, contentOf, esc, vals );
+    const std::string_view hopOwnerScope = owners != nullptr ? std::string_view( owners->crawlScope ) : std::string_view();   // #1202
     std::string children       = own.xml;
     std::size_t requestedCount = own.shown;
     std::size_t shownCount     = own.shown;
@@ -9730,7 +9746,7 @@ inline void packHops( std::FILE* out, const IngestResult& ing, const std::vector
         const Symbol& s = ing.symbols[ id ];
         // body-fold rider (forbudget-soft N3, rule 5): a cut listing names the call that lists every callee, as an owner row's does —
         // written only beside capped="1", and outside the budget walk (a disclosure never costs a callee row)
-        const std::string next = ownerCalleesNext( ing, s, pathRel( s.fileId ), rootArg );
+        const std::string next = ownerCalleesNext( ing, s, pathRel( s.fileId ), rootArg, hopOwnerScope );
         std::string   row;
         char          hdr[ 64 ];
         rw::formatTo( hdr, sizeof( hdr ), "<h l=\"{}\" p=\"", s.line );
@@ -10499,7 +10515,7 @@ struct ForSectionStubPlan
 };
 
 inline ForSectionStubPlan planForSectionStubs( std::string_view sections, std::string_view forTask, const ForStubbableSection& legoIn,
-                                               const ForStubbableSection& composeIn )
+                                               const ForStubbableSection& composeIn, std::string_view crawlScope = {} )
 {
     ForSectionStubPlan p;
     // a CANDIDATE has content and was not opted back in by --sections=; it collapses only when its stub is cheaper
@@ -10510,6 +10526,7 @@ inline ForSectionStubPlan planForSectionStubs( std::string_view sections, std::s
         p.nextInvocation = nextFlag( "--for=", forTask );
         p.nextInvocation += ' ';
         p.nextInvocation += nextFlag( "--sections=", "lego,compose" );
+        p.nextInvocation += crawlScope;   // #1202: the stub's next= replays the crawl scope
     }
     if( legoCandidate )
     {
@@ -10556,9 +10573,10 @@ inline std::string_view forSoftSectionsOptIn( std::string_view sections, std::si
 // lists, so a served stub's total= can only shrink (runForLens ENSURES it). A section served whole was charged at its
 // pre-narrow render, as it was before this change.
 inline ForSectionStubPlan forSectionsSigChargePlan( std::string_view sections, bool explicitCeiling, std::string_view forTask,
-                                                    const ForStubbableSection& legoIn, const ForStubbableSection& composeIn )
+                                                    const ForStubbableSection& legoIn, const ForStubbableSection& composeIn,
+                                                    std::string_view crawlScope = {} )
 {
-    return planForSectionStubs( explicitCeiling ? sections : std::string_view(), forTask, legoIn, composeIn );
+    return planForSectionStubs( explicitCeiling ? sections : std::string_view(), forTask, legoIn, composeIn, crawlScope );
 }
 
 // B6.3 HTTP-route cross-service view: for a set of relevant symbols, emit the synthesized route USE→DEF
@@ -11287,14 +11305,15 @@ inline LegoClosurePage legoClosurePage( const std::vector<std::vector<NodeId>>& 
 // same handle implementors_next= names, so the next page resolves the same definition whatever the reader typed.
 // `unwalkedSelector` (fix 2) is the file:name of the FIRST direct row the walk stopped below: transitive_unwalked=N counts
 // those rows (each also carries unwalked="1") and unwalked_next= is that first row's own --lego, which walks below it.
-inline std::string legoClosureAttrs( const LegoClosurePage& page, std::string_view selector, std::string_view unwalkedSelector, int pageLimit )
+inline std::string legoClosureAttrs( const LegoClosurePage& page, std::string_view selector, std::string_view unwalkedSelector, int pageLimit,
+                                    std::string_view crawlScope = {} )
 {
     const std::size_t total = page.deeper.size();
     std::string       other = page.otherBase == 0 ? std::string() : " transitive_other_base=\"" + std::to_string( page.otherBase ) + "\"";
     if( !page.unwalked.empty() )
     {
         other += " transitive_unwalked=\"" + std::to_string( page.unwalked.size() ) + "\"";
-        other += rw::nextAttrXml( nextFlag( "--lego=", unwalkedSelector ), "unwalked_next" );
+        other += rw::nextAttrXml( nextFlag( "--lego=", unwalkedSelector ) + std::string( crawlScope ), "unwalked_next" );   // #1202
     }
     if( total == 0 )
     {
@@ -11313,7 +11332,7 @@ inline std::string legoClosureAttrs( const LegoClosurePage& page, std::string_vi
     if( page.window.end < total )
     {
         out += " has_more=\"1\"";
-        out += rw::nextAttrXml( pagedNext( nextFlag( "--lego=", selector ), pageLimit, page.window.end ) );
+        out += rw::nextAttrXml( pagedNext( nextFlag( "--lego=", selector ) + std::string( crawlScope ), pageLimit, page.window.end ) );   // #1202
     }
     return out;
 }
@@ -11328,6 +11347,7 @@ struct LegoTargetedArgs
     const std::vector<std::vector<std::uint8_t>>* implementorBound = nullptr;   // fix 1: Graph::implementorBound (null: nothing proven)
     std::span<const RubyMainMixinRow> mainMixins;   // lane ruby-pair: Graph::rubyMainMixins (sorted by base) — the main-object rows (withMainRows)
     std::span<const std::uint32_t> decidedOutside;   // lane fc2-lego-extparent: Graph::baseOutsideClauses — clauses implementors_floor must not count
+    std::string_view                crawlScope;      // #1202: crawlScopeFlags( cfg ) — the lego continuations replay the corpus
     LegoTargetedArgs() = default;
     LegoTargetedArgs( std::string_view floorAttr, int limit = 0, int offset = 0, const std::vector<std::vector<std::uint8_t>>* bound = nullptr )
         : graphCountFloorAttr( floorAttr ), pageLimit( limit ), pageOffset( offset ), implementorBound( bound ) {}
@@ -11339,6 +11359,11 @@ struct LegoTargetedArgs
     LegoTargetedArgs&& withDecidedOutside( std::span<const std::uint32_t> clauses ) && noexcept
     {
         decidedOutside = clauses;
+        return std::move( *this );
+    }
+    LegoTargetedArgs&& withCrawlScope( std::string_view scope ) && noexcept   // #1202
+    {
+        crawlScope = scope;
         return std::move( *this );
     }
 };
@@ -11534,7 +11559,7 @@ inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector
                 + legoTargetedImplementorsAttrs( isym.lang, impls.size() + ( mainRows.empty() ? 0u : 1u ) )
                 + legoClosureAttrs( deep, std::string( pathRel( isym.fileId ) ) + ":" + isym.name,
                                     deep.unwalked.empty() ? std::string() : std::string( pathRel( ing.symbols[ deep.unwalked.front() ].fileId ) ) + ":" + ing.symbols[ deep.unwalked.front() ].name,
-                                    targeted.pageLimit );
+                                    targeted.pageLimit, targeted.crawlScope );   // #1202
         }
         else
         {
@@ -11544,13 +11569,13 @@ inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector
                 // a cut, not a floor: the rest exist and the named verb lists every one of them
                 const std::string selector = std::string( pathRel( isym.fileId ) ) + ":" + isym.name;
                 hdr += " shown_implementors=\"" + std::to_string( cap ) + "\" implementors_capped=\"1\"";
-                hdr += rw::nextAttrXml( nextFlag( "--lego=", selector ), "implementors_next" );
+                hdr += rw::nextAttrXml( nextFlag( "--lego=", selector ) + std::string( targeted.crawlScope ), "implementors_next" );   // #1202
             }
         }
         if( implFloor[k] )
         {
             hdr += " implementors_floor=\"1\"";
-            hdr += rw::nextAttrXml( nextFlag( "--uses=", isym.name ), "floor_next" );
+            hdr += rw::nextAttrXml( nextFlag( "--uses=", isym.name ) + std::string( targeted.crawlScope ), "floor_next" );   // #1202
         }
         // Load the file and compute the member list BEFORE writing <iface> so unread_elems can ride on it.
         std::vector<const Symbol*> contractMembers;

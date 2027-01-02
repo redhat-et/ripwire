@@ -812,6 +812,10 @@ struct PackTaskInputs
     // CLI (runPackTask) and MCP (mcpverbs.h's packTaskText) cannot diverge — one assembler, one root.
     std::string_view                   rootArg;
 
+    // #1202: crawlScopeFlags( cfg ) — the <bn> pointer rows' next="--expand=…" and the JSON
+    // bodies_next entries replay the corpus the answer was read from. Empty ⇒ the default bytes.
+    std::string_view                   crawlScope;
+
     // PB1: KB1's key body for this task (forkeybody.h keyBodyFor), resolved by the caller — the first bodied source definition
     // the question's backtick spans (or its rule-E2 symbol) place. kNoNode: none placed, the top positive-score head serves.
     NodeId                             keyBody = kNoNode;
@@ -1359,13 +1363,14 @@ inline void setOpenTagAttr( std::string& tag, std::string_view name, std::string
 
 // A head cut to `kept` of `totalRows` rows says so on its open tag — shown= total= capped=1 and next= the --for call that prints
 // every row — and in the cut report the ledger reads; shownIds follows (the rows printed).
-inline void markHeadCut( PackHead& h, std::string& tag, std::size_t kept, std::size_t totalRows, std::string_view task )
+inline void markHeadCut( PackHead& h, std::string& tag, std::size_t kept, std::size_t totalRows, std::string_view task,
+                         std::string_view crawlScope = {} )
 {
     const std::size_t total = std::max<std::size_t>( totalRows, h.cut.total );
     setOpenTagAttr( tag, "shown", std::to_string( kept ) );
     setOpenTagAttr( tag, "total", std::to_string( total ) );
     setOpenTagAttr( tag, "capped", "1" );
-    h.cut.next = nextFlag( "--for=", task );
+    h.cut.next = nextFlag( "--for=", task ) + std::string( crawlScope );   // #1202: the re-run reads the same corpus
     std::string nextValue;
     appendNextValueXml( nextValue, h.cut.next );   // nextverb.h: the ONE next= value escape
     setOpenTagAttr( tag, "next", nextValue );
@@ -1378,7 +1383,8 @@ inline void markHeadCut( PackHead& h, std::string& tag, std::size_t kept, std::s
 }
 
 // The row-shape ladder and the bound, over the rendered <sigs> block (rows in `shownIds` order, one row element each).
-inline void packTaskShapeHead( PackHead& h, std::size_t boundBytes, std::string_view task, PackTaskRenderFaults& faults )
+inline void packTaskShapeHead( PackHead& h, std::size_t boundBytes, std::string_view task, PackTaskRenderFaults& faults,
+                               std::string_view crawlScope = {} )
 {
     const SectionOpenTag open = findSectionOpenTag( h.sigsStr, "<sigs" );
     if( open.end == std::string::npos || !h.sigsStr.ends_with( "</sigs>" ) || h.sigsStr[ open.end - 1 ] == '/' )
@@ -1475,7 +1481,7 @@ inline void packTaskShapeHead( PackHead& h, std::size_t boundBytes, std::string_
     std::string printedTag = tag;   // the pre-cut tag stays recorded: a later cap re-marks it from the same total
     if( kept < totalRows )
     {
-        markHeadCut( h, printedTag, kept, totalRows, task );
+        markHeadCut( h, printedTag, kept, totalRows, task, crawlScope );
     }
     std::string out = printedTag + lead;
     for( std::size_t k = 0; k < kept; ++k )
@@ -1647,7 +1653,7 @@ inline void recountFoldedSet( std::string& tag, std::string_view attr, std::size
     return v;
 }
 
-inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task )
+inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task, std::string_view crawlScope = {} )
 {
     const bool recorded = !h.rows.empty() && h.rows.size() == h.shownIds.size() && h.rowsPtr.size() == h.rows.size();
     const std::size_t kept = std::min( kPackTaskSigsRowCap, h.rows.size() );
@@ -1660,7 +1666,7 @@ inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task 
     {
         setOpenTagAttr( tag, "fold", std::to_string( h.rows.size() - kept ) );   // rows past rank 12 printed as file rows
         std::string nextValue;
-        appendNextValueXml( nextValue, nextFlag( "--for=", task ) );   // nextverb.h: the ONE next= value escape
+        appendNextValueXml( nextValue, nextFlag( "--for=", task ) + std::string( crawlScope ) );   // nextverb.h: the ONE next= value escape; #1202
         setOpenTagAttr( tag, "next", nextValue );                       // the same call a row cut names, so set either way
     }
     const std::vector<HeadFoldFile> folded = headFoldFiles( h.rowsPtr, kept );
@@ -1708,10 +1714,11 @@ inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task 
 // folded legend reading it adds — kPackTaskFoldLegendBytes, the bound packTaskFoldHead's admission charged — for the conceptual
 // class only; 0 for every other class, which keeps its bytes). `folded` reports whether the head was rebuilt. CodeRabbit #856: the
 // gross saving paid the legend twice, and what the tail left of it reflowed into <callers>; the caller spends this on tail rows only.
-inline std::size_t packTaskFoldForTail( PackHead& head, PackTaskClass asked, std::string_view task, bool& folded )
+inline std::size_t packTaskFoldForTail( PackHead& head, PackTaskClass asked, std::string_view task, bool& folded,
+                                        std::string_view crawlScope = {} )
 {
     const std::size_t before = head.sigsStr.size();
-    folded = asked != PackTaskClass::Off && packTaskFoldHead( head, asked == PackTaskClass::Name, task );
+    folded = asked != PackTaskClass::Off && packTaskFoldHead( head, asked == PackTaskClass::Name, task, crawlScope );
     const std::size_t freed = folded && head.sigsStr.size() < before ? before - head.sigsStr.size() : 0;
     return asked == PackTaskClass::Concept && freed > kPackTaskFoldLegendBytes ? freed - kPackTaskFoldLegendBytes : 0;
 }
@@ -1760,7 +1767,8 @@ inline PackHead renderPackHead( const IngestResult& ing, const std::vector<float
                         // payload grew with the header instead of shrinking (w3fixbudgetcheck arm 4: "bytes riding free").
                         hi.in->churn, hi.forClone, hi.in->tested, hi.in->amp, /*rankAdaptivePayload=*/true, /*payloadBudgetBytes=*/hi.boundBytes,
                         /*noteIndex=*/nullptr,   // notes are a DEDICATED section, never inline here (avoids double-emit)
-                        hi.in->rootArg, hi.rules, &out.droppedPositive, &out.shownIds, &out.capped, /*topRowNext=*/{}, &out.cut );
+                        hi.in->rootArg, hi.rules, &out.droppedPositive, &out.shownIds, &out.capped, /*topRowNext=*/{}, &out.cut,
+                        /*spelling=*/{}, /*rankBase=*/0, hi.in->crawlScope );   // #1202: the r=1 row's next= replays the corpus
     }, hi.in->renderFaults ).text;
     if( out.sigsStr.empty() )
     {
@@ -1769,7 +1777,8 @@ inline PackHead renderPackHead( const IngestResult& ing, const std::vector<float
         return out;
     }
     PackTaskRenderFaults headFaultsFallback;   // a caller that asked for no fault record gets a local one: never silent
-    packTaskShapeHead( out, hi.boundBytes, hi.task, hi.in->renderFaults ? *hi.in->renderFaults : headFaultsFallback );
+    packTaskShapeHead( out, hi.boundBytes, hi.task, hi.in->renderFaults ? *hi.in->renderFaults : headFaultsFallback,
+                       hi.in->crawlScope );   // #1202
     return out;
 }
 
@@ -1814,10 +1823,11 @@ inline NodeId packTaskKeyBody( const IngestResult& ing, NodeId keyed, const std:
 
 // The --expand selector of one definition, as the answer spells p= — hopbody.h expandSelectorOf's spelling (p:l:n), which this
 // header cannot include for the same reason.
-inline std::string packTaskExpandSelector( const IngestResult& ing, NodeId id, std::string_view rootArg )
+inline std::string packTaskExpandSelector( const IngestResult& ing, NodeId id, std::string_view rootArg, std::string_view crawlScope = {} )
 {
     const Symbol& s = ing.symbols[id];
-    return nextFlag( "--expand=", lensRowPath( ing, s.fileId, rootArg ) + ":" + std::to_string( s.line ) + ":" + s.name );
+    return nextFlag( "--expand=", lensRowPath( ing, s.fileId, rootArg ) + ":" + std::to_string( s.line ) + ":" + s.name )
+           + std::string( crawlScope );   // #1202
 }
 
 // The body candidates: the key body first, then the top positive-score heads, each once, at most
@@ -1855,7 +1865,8 @@ inline std::vector<NodeId> packTaskBodyCandidates( const IngestResult& ing, cons
 // not serve is a different kind of row — a pointer to the call that would serve it — so it gets its own name and is
 // counted in total= and in the ledger instead: `<bn t= n= p= l= next="--expand=p:l:n"/>`.
 template<class EscFn>
-inline std::string packTaskBodyPointers( const IngestResult& ing, const std::vector<NodeId>& ids, EscFn&& ex, std::string_view rootArg )
+inline std::string packTaskBodyPointers( const IngestResult& ing, const std::vector<NodeId>& ids, EscFn&& ex, std::string_view rootArg,
+                                          std::string_view crawlScope = {} )
 {
     std::string out;
     for( NodeId id : ids )
@@ -1865,7 +1876,7 @@ inline std::string packTaskBodyPointers( const IngestResult& ing, const std::vec
         out += "\" n=\"";   out += ex( s.name );
         out += "\" p=\"";   out += ex( lensRowPath( ing, s.fileId, rootArg ) );
         out += "\" l=\"";   out += std::to_string( s.line );
-        out += "\"";        out += nextAttrXml( packTaskExpandSelector( ing, id, rootArg ) );
+        out += "\"";        out += nextAttrXml( packTaskExpandSelector( ing, id, rootArg, crawlScope ) );
         out += "/>";
     }
     return out;
@@ -1908,7 +1919,7 @@ inline std::optional<std::string> packTaskFileViewRest( const IngestResult& ing,
     }
     // every other candidate keeps its <bn> row, served in the view or not: the omission list is the one the JSON twin (which never
     // takes a view) states, so the two dialects agree (test/bodydialectcheck.sh §H5)
-    return view.xml + packTaskBodyPointers( ing, std::vector<NodeId>( ask.bodyIds.begin() + 1, ask.bodyIds.end() ), ex, in.rootArg );
+    return view.xml + packTaskBodyPointers( ing, std::vector<NodeId>( ask.bodyIds.begin() + 1, ask.bodyIds.end() ), ex, in.rootArg, in.crawlScope );
 }
 
 // packBodies' own `<bodies …>` tag describes the one id it was handed; this restates it over the true candidate set and puts the
@@ -2192,7 +2203,7 @@ inline void packTaskJsonTail( std::string& j, const PackTaskJsonParts& p )
         j += ",\"bodies_next\":[";
         for( std::size_t i = p.bodiesKept == 0 ? 0 : 1, n = 0; i < p.bodyIds.size(); ++i, ++n )
         {
-            j += std::string( n == 0 ? "" : "," ) + "\"" + jsonStr( packTaskExpandSelector( p.ing, p.bodyIds[i], p.in.rootArg ) ) + "\"";
+            j += std::string( n == 0 ? "" : "," ) + "\"" + jsonStr( packTaskExpandSelector( p.ing, p.bodyIds[i], p.in.rootArg, p.in.crawlScope ) ) + "\"";
         }
         j += "]";
     }
@@ -3011,11 +3022,11 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     const std::size_t bodiesBudget = sectionBudget( kPackTaskQuotaBodiesPct, carry );
     if( !bodyIds.empty() )
     {
-        const std::string pointers   = packTaskBodyPointers( ing, std::vector<NodeId>( bodyIds.begin() + 1, bodyIds.end() ), ex, in.rootArg );
+        const std::string pointers   = packTaskBodyPointers( ing, std::vector<NodeId>( bodyIds.begin() + 1, bodyIds.end() ), ex, in.rootArg, in.crawlScope );
         // the key body's OWN pointer, built unconditionally: it rides whenever the body is not served — a share under the
         // floor, a failed render, or a <bodies> shape the restate cannot lift the body out of. A candidate counted in
         // total= but reachable from nowhere in the document would be a dead end, so no path may drop it silently.
-        const std::string keyPointer = packTaskBodyPointers( ing, { bodyIds.front() }, ex, in.rootArg );
+        const std::string keyPointer = packTaskBodyPointers( ing, { bodyIds.front() }, ex, in.rootArg, in.crawlScope );
         // the pointers are the section's disclosure, never its price: the key body gets the whole share (less the wrapper), and the
         // pointer bytes are charged to the bundle with the rest of the section (the tail, filled last, is what absorbs them)
         const std::size_t bodyBudget = bodiesBudget > kPackTaskWrapReserve ? bodiesBudget - kPackTaskWrapReserve : 0;
@@ -3033,7 +3044,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
                   packBodies( m, ing, { bodyIds.front() }, bodyBudget, g.outOff, g.outTargets, g.outNameOnly, in.compress, in.redact,
                               /*ranges=*/nullptr, /*noteIndex=*/nullptr, &emittedBodies, /*truncateOversizedFirst=*/true,
                               /*withFileContext=*/false, in.rootArg, in.calleeRank, /*legendsInHead=*/{},
-                              /*bodyLineCap=*/kCappedBodyLines );
+                              /*bodyLineCap=*/kCappedBodyLines, /*windowLongBodies=*/false,
+                              in.crawlScope );   // #1202: the truncated body's next= replays the corpus
               }, in.renderFaults );
         if( !bodies.ok )
         {
@@ -3109,7 +3121,7 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
         // <partners>: up to its cap, out of what the sections above left and then the tail's reserve. Its candidate set never
         // depends on budgetTokens and `remaining` is non-decreasing in it, so the same monotoneRoll treatment keeps it monotone.
         remaining = grantPackPartners( partners, remaining, quotaBase );
-        tail = computeFileTail( ing, rank, lr.evidence, head.shownIds, in.rootArg, task );
+        tail = computeFileTail( ing, rank, lr.evidence, head.shownIds, in.rootArg, task, /*rankOrder=*/false, nullptr, in.crawlScope );   // #1202
         // the whole tail fits with bytes to spare while the head is cut: the head takes them first (W2-K.2's lap, the head's
         // turn), and the tail is rebuilt from the rows the wider head shows — a file can only move from the tail into the head.
         if( sigsCapped && renderFileTailXml( tail, tail.paths.size(), esc ).size() < remaining )
@@ -3120,11 +3132,11 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
             {
                 remaining -= wider.sigsStr.size() - head.sigsStr.size();
                 head = std::move( wider );
-                tail = computeFileTail( ing, rank, lr.evidence, head.shownIds, in.rootArg, task );
+                tail = computeFileTail( ing, rank, lr.evidence, head.shownIds, in.rootArg, task, /*rankOrder=*/false, nullptr, in.crawlScope );   // #1202
             }
         }
         const std::size_t beforeGrant = remaining;
-        remaining += packTaskFoldForTail( head, asked, task, headFolded );   // PACK-TASK-BY-CLASS: the fold (a conceptual tail gets its bytes)
+        remaining += packTaskFoldForTail( head, asked, task, headFolded, in.crawlScope );   // PACK-TASK-BY-CLASS: the fold (a conceptual tail gets its bytes); #1202
         tailShown = packTaskTailRowsToFit( tail, remaining, esc );
         tailStr   = renderFileTailXml( tail, tailShown, esc );
         // THE TAIL'S next= ECHOES THE TASK, so it is a user-length PAYLOAD part — the same shape W3FIX M1 charged in the

@@ -575,7 +575,7 @@ inline void appendFileOpenTag( std::string& out, std::string_view rel, const Fil
 
 // one file's page: its defs in line order, then (a script) its top-level text
 inline void renderOneFile( std::string& out, const IngestResult& ing, const Graph& g, std::uint32_t f, RedactCounts* redact,
-                           bool withMainNext, std::vector<char>& esc )
+                           bool withMainNext, std::vector<char>& esc, std::string_view crawlScope = {} )
 {
     const std::string_view    rel = rootRelPath( ing, f );
     const FileText            t   = loadFileText( ing, f );
@@ -591,6 +591,7 @@ inline void renderOneFile( std::string& out, const IngestResult& ing, const Grap
         ? nextFlag( "--graph-query=", "not(and(file(all,\"" + re + "\"),or(kind(all,fn),kind(all,method))),callees(or(name(\"main\"),and(file(all,\"" + re
                                       + "\"),kind(all,modscope))),"
                                       + std::to_string( kForFilePageNextDepth ) + "))" )
+                + std::string( crawlScope )   // #1202: the graph-query follow-up replays the corpus
         : std::string();
     appendFileOpenTag( out, rel, t, defs.size(), mainNext, esc );
     for( std::size_t k = 0; k < defs.size() && k < kForFilePageDefRows; ++k )
@@ -614,7 +615,8 @@ inline void renderOneFile( std::string& out, const IngestResult& ing, const Grap
 } // namespace filepage
 
 // The page for a file-shaped subject ("" when the subject is not one or names nothing indexed).
-inline std::string renderForFilePage( const IngestResult& ing, const Graph& g, std::string_view task, RedactCounts* redact )
+inline std::string renderForFilePage( const IngestResult& ing, const Graph& g, std::string_view task, RedactCounts* redact,
+                                      std::string_view crawlScope = {} )
 {
     const std::vector<FileAnchor> anchors = resolveFileAnchors( ing, task );
     if( !forSubjectIsFileShaped( task, anchors ) )
@@ -643,7 +645,7 @@ inline std::string renderForFilePage( const IngestResult& ing, const Graph& g, s
             for( ; shown < room; ++shown )
             {
                 std::string one;
-                filepage::renderOneFile( one, ing, g, files[shown], redact, withMainNext, esc );
+                filepage::renderOneFile( one, ing, g, files[shown], redact, withMainNext, esc, crawlScope );
                 if( !fits( out.size() + body.size(), one.size() ) ) { dirCut = true; break; }
                 body += one;
             }
@@ -662,7 +664,7 @@ inline std::string renderForFilePage( const IngestResult& ing, const Graph& g, s
         }
         else if( a.picksOne() )
         {
-            filepage::renderOneFile( piece, ing, g, a.files.front(), redact, withMainNext, esc );
+            filepage::renderOneFile( piece, ing, g, a.files.front(), redact, withMainNext, esc, crawlScope );
             if( !fits( out.size(), piece.size() ) ) { bytesCut = true; break; }
         }
         else

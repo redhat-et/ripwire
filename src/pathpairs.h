@@ -587,7 +587,8 @@ struct PathPairsXml
     std::string rootAttrs;   // pairs_reaching= [alt= next=]
 };
 
-inline PathPairsXml pathPairsRootAttrs( const IngestResult& ing, const PathPairs& pp, bool singleRoot, std::string_view rootPrefix )
+inline PathPairsXml pathPairsRootAttrs( const IngestResult& ing, const PathPairs& pp, bool singleRoot, std::string_view rootPrefix,
+                                        std::string_view crawlScope = {} )
 {
     PathPairsXml out;
     if( pp.unlisted() )
@@ -596,7 +597,8 @@ inline PathPairsXml pathPairsRootAttrs( const IngestResult& ing, const PathPairs
         if( pp.nextTo != kNoNode )
         {
             out.rootAttrs += nextAttrXml( nextFlag( "--path=", pathPairSelector( ing, pp.nextFrom, singleRoot, rootPrefix ) + ","
-                                                               + pathPairSelector( ing, pp.nextTo, singleRoot, rootPrefix ) ) );
+                                                               + pathPairSelector( ing, pp.nextTo, singleRoot, rootPrefix ) )
+                                          + std::string( crawlScope ) );   // #1202
         }
         return out;
     }
@@ -615,14 +617,16 @@ inline PathPairsXml pathPairsRootAttrs( const IngestResult& ing, const PathPairs
         out.rootAttrs += " alt=\"" + std::to_string( pp.pairs.size() - kPathPairChains ) + "\""
                        + ( pp.pairs.size() - kPathPairChains > kPathPairAltRows ? " alt_capped=\"1\"" : "" )
                        + nextAttrXml( nextFlag( "--path=", pathPairSelector( ing, a.chain.front(), singleRoot, rootPrefix ) + ","
-                                                           + pathPairSelector( ing, a.chain.back(), singleRoot, rootPrefix ) ) );
+                                                           + pathPairSelector( ing, a.chain.back(), singleRoot, rootPrefix ) )
+                                     + std::string( crawlScope ) );   // #1202
     }
     return out;
 }
 
 // The root's pair attributes (pathPairsRootAttrs) with the test twin's (zed-03): a bound test/fixture copy is disclosed and the
 // continuation runs the source definition — it owns the root's one next= (alt= keeps its count and rows). No twin ⇒ `pairsAttrs`.
-inline std::string pathTestTwinRootAttrs( const IngestResult& ing, std::string pairsAttrs, const PathTestTwin& tw, bool singleRoot, std::string_view rootPrefix )
+inline std::string pathTestTwinRootAttrs( const IngestResult& ing, std::string pairsAttrs, const PathTestTwin& tw, bool singleRoot, std::string_view rootPrefix,
+                                          std::string_view crawlScope = {} )
 {
     if( !tw.any() )
     {
@@ -639,7 +643,8 @@ inline std::string pathTestTwinRootAttrs( const IngestResult& ing, std::string p
         pairsAttrs.replace( n, 6, pairsAttrs.find( " pairs_unlisted=\"" ) != std::string::npos ? " unlisted_next=" : " alt_next=" );
     }
     const auto side = [ & ]( NodeId twin, std::string_view typed ) { return twin != kNoNode ? pathPairSelector( ing, twin, singleRoot, rootPrefix ) : std::string( typed ); };
-    return pairsAttrs + flags + nextAttrXml( nextFlag( "--path=", side( tw.from, tw.srcN ) + "," + side( tw.to, tw.dstN ) ) );
+    return pairsAttrs + flags + nextAttrXml( nextFlag( "--path=", side( tw.from, tw.srcN ) + "," + side( tw.to, tw.dstN ) )
+                                             + std::string( crawlScope ) );   // #1202
 }
 
 // The <pair> chains and <alt> rows, written where the single path's hop rows go (the CLI's stdout, MCP's memstream).

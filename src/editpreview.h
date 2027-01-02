@@ -387,7 +387,7 @@ inline std::string overwriteChildXml( const std::string& src, std::size_t a, std
 inline Outcome run( const IngestResult& ing, const Graph& g, const std::string& root, std::size_t maxFileBytes,
                     const std::vector<std::string>& excludes, bool captureValueUses, std::string_view selector,
                     NodeId focus, const std::string& payload, const notes::NoteIndex* ni,
-                    int pageLimit = 0, int pageOffset = 0 )
+                    int pageLimit = 0, int pageOffset = 0, std::string_view crawlScope = {} )
 {
     namespace fs = std::filesystem;
 
@@ -510,7 +510,7 @@ inline Outcome run( const IngestResult& ing, const Graph& g, const std::string& 
                                    // answer does (editCheckOwnerNarrowed). It moves no rows_next= bytes: verdictOnly stays false, and
                                    // only the verdict-only answer (never taken on a preview) spells rows_next= from page.selector.
                                    EditCheckPage{ pageLimit, pageOffset, /*verdictOnly=*/false, selector }, previewUnprovenDefs, /*notesDegraded=*/false,
-                                   EditCheckSpliced{ newBytes, fsym.fileId, true } );   // the merged spans index the spliced bytes
+                                   EditCheckSpliced{ newBytes, fsym.fileId, true }, crawlScope );   // #1202: the preview's continuations replay the corpus
     // E3 (terminality round A, 2026-09-05): the CURRENT span an apply would replace, as the bytes are on disk, so
     // the Read an agent makes before an edit "to see what I am about to overwrite" is already in the preview.
     // Appended as the last child of the preview's own root — the post-hoc document cannot carry it (after the

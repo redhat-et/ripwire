@@ -97,7 +97,7 @@ std::optional<int> runAffected( const MainDispatch& d )
         // hand-copy-drift apart (see that function's own header comment). Only the two refusals stay here,
         // in the CLI's own stderr idiom (--affected=" prefix, did-you-mean, exit 1); the success bytes below
         // are unchanged from before this split.
-        const rw::AffectedReportResult r = rw::writeAffectedReport( stdout, ing, g, d.root, cfg.affectedFiles, afSingleRoot );
+        const rw::AffectedReportResult r = rw::writeAffectedReport( stdout, ing, g, d.root, cfg.affectedFiles, afSingleRoot, crawlScopeFlags( cfg ) );
         if( r.badSelector )
         {
             // §M7 (W3FIX): resolveAffectedSeeds accepts file:name and path::scope::name too, so a bad item gets
@@ -448,11 +448,11 @@ std::optional<int> runChangeViews( const MainDispatch& d )
         tg.unused             = std::move( gateUnused );
         if( cfg.json )
         {
-            rw::writeTestGateReportJson( stdout, ing, g, tg, root, cfg.pageLimit, cfg.pageOffset );
+            rw::writeTestGateReportJson( stdout, ing, g, tg, root, cfg.pageLimit, cfg.pageOffset, crawlScopeFlags( cfg ) );
         }
         else
         {
-            rw::writeTestGateReport( stdout, ing, g, tg, root, cfg.pageLimit, cfg.pageOffset );
+            rw::writeTestGateReport( stdout, ing, g, tg, root, cfg.pageLimit, cfg.pageOffset, crawlScopeFlags( cfg ) );
         }
         return rw::testGateExitCode( tg );   // AF5: 4 obligation, else 6 when a listed item was unusable, else 0
     }
@@ -1639,11 +1639,11 @@ std::optional<int> runCrossRef( const MainDispatch& d )
         const std::size_t flagsSiteCap = cfg.detail ? SIZE_MAX : std::size_t( rw::effectiveRowCap( cfg.pageLimit, int( darkflags::kMaxSitesShown ) ) );
         if( cfg.json )
         {
-            darkflags::writeFlagsJson( stdout, result, flagsSiteCap, cfg.pageOffset );   // the same rows, keys = the XML attribute names
+            darkflags::writeFlagsJson( stdout, result, flagsSiteCap, cfg.pageOffset, crawlScopeFlags( cfg ) );   // the same rows, keys = the XML attribute names
         }
         else
         {
-            darkflags::writeFlags( stdout, result, flagsSiteCap, cfg.pageOffset );
+            darkflags::writeFlags( stdout, result, flagsSiteCap, cfg.pageOffset, crawlScopeFlags( cfg ) );   // #1202: next= replays the corpus
         }
         return 0;
     }
@@ -1723,7 +1723,7 @@ std::optional<int> runCrossRef( const MainDispatch& d )
             result.nearMiss = didYouMean( d.ing, whereisSel );
         }
         crossref::writeWhereisPage( stdout, result, cfg.detail ? SIZE_MAX : crossref::kWhereisHits, cfg.pageLimit, cfg.pageOffset,
-                                    crossref::whereisListingOf( cfg.whereisListing ), d.redactPtr );
+                                    crossref::whereisListingOf( cfg.whereisListing ), d.redactPtr, crawlScopeFlags( cfg ) );   // #1202
         reportRedactions( stderr, d.redactCounts );   // REDACT-TOUCH: t= is a redacting seam
         return 0;
     }
@@ -1762,7 +1762,7 @@ std::optional<int> runDocDrift( const MainDispatch& d )
         return 1;
     }
     docdrift::writeDocDriftPage( stdout, result, d.cfg.detail ? SIZE_MAX : docdrift::kMaxAnchorsShown, d.cfg.gateabilityFlag,
-                                 d.cfg.pageLimit, d.cfg.pageOffset );
+                                 d.cfg.pageLimit, d.cfg.pageOffset, crawlScopeFlags( d.cfg ) );   // #1202: the detail page replays this run's corpus
     return 0;
 }
 

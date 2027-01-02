@@ -513,7 +513,7 @@ inline DcCutMutant dcCutMutant() { return DcCutMutant( envChoice( "RIPWIRE_TEST_
 // `columnar` (BAND DC): the asking answer is in the columnar form, so dc_next= keeps it — the page it names has the same form
 // (nextverb.h callHierarchyPageNext's rule), and past kDeclinedSiteCap sites that form carries them as the <dcols> arrays.
 inline DeclinedSiteCut declinedSiteCut( std::size_t total, int pageLimit, std::string_view verbFlag, std::string_view selector, std::size_t rowWindow,
-                                        bool columnar = false )
+                                        bool columnar = false, std::string_view crawlScope = {} )
 {
     DeclinedSiteCut   cut;
     const DcCutMutant mutant = dcCutMutant();
@@ -523,7 +523,9 @@ inline DeclinedSiteCut declinedSiteCut( std::size_t total, int pageLimit, std::s
     {
         // saturated at --limit's own ceiling, so the call it names is one the parser accepts (a billion sites is past any tree)
         const std::size_t limit = std::min( std::max( total, rowWindow ), std::size_t( kPageValueMax ) ) - ( mutant == DcCutMutant::NextShort ? 1 : 0 );
-        cut.next = nextFlag( verbFlag, selector ) + ( columnar ? " --format=columnar" : "" ) + " --limit=" + std::to_string( limit );
+        // #1202: dc_next= replays the crawl scope, so the listing it names reads the same corpus.
+        cut.next = nextFlag( verbFlag, selector ) + ( columnar ? " --format=columnar" : "" ) + " --limit=" + std::to_string( limit )
+                 + std::string( crawlScope );
     }
     ENSURES( cut.shown <= total && ( mutant != DcCutMutant::None || ( cut.shown == total ) == cut.next.empty() ) );
     return cut;
@@ -576,12 +578,12 @@ struct ImpactDeclinedRows
 };
 inline ImpactDeclinedRows impactDeclinedRows( const IngestResult& ing, const Graph& g, std::span<const NodeId> targets, std::size_t calls,
                                               int pageLimit, std::string_view sym, std::size_t rowWindow, const VrRender& vr, bool candidates,
-                                              bool columnar = false )
+                                              bool columnar = false, std::string_view crawlScope = {} )
 {
     auto [ named, sites ] = declinedCallsAndSites( ing, g, targets, /*wantCallers=*/true );
     EXPECTS( named == calls, "the impact answer's declined_calls= counts the same set (graph.h declinedCallsNaming)" );
     ImpactDeclinedRows out;
-    out.cut   = declinedSiteCut( sites.size(), pageLimit, "--impact=", sym, rowWindow, columnar );
+    out.cut   = declinedSiteCut( sites.size(), pageLimit, "--impact=", sym, rowWindow, columnar, crawlScope );
     out.views = declinedSiteViews( ing, g, std::span<const std::uint32_t>( sites ).first( out.cut.shown ), /*callersForm=*/true, targets, DefGroups{}, vr,
                                    candidates );
     out.sites = std::move( sites );

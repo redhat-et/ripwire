@@ -1685,7 +1685,8 @@ inline bool editCheckVerdictOnlyTaken( const EditCheckVerdictFacts& f ) noexcept
 // AT-STAMP-REUSE: `stampRead` receives the stamp whenever this reads it, so the full document built beside this candidate
 // carries the same value instead of starting the stamp's three git children again (test/editcheckstampcheck.sh).
 inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, const Graph& g, const std::string& root, const Symbol& fsym,
-                                             std::string_view relPath, bool singleRoot, std::optional<std::string>& stampRead )
+                                             std::string_view relPath, bool singleRoot, std::optional<std::string>& stampRead,
+                                             std::string_view crawlScope = {} )
 {
     if( !editCheckVerdictOnlyTaken( f ) )
     {
@@ -1711,7 +1712,8 @@ inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, con
     const auto        ex       = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
     const std::string_view rowsSel  = f.page.selector.empty() ? std::string_view( fsym.name ) : f.page.selector;
     const std::string      rowsNext = f.page.mcpSpelling ? "edit_check " + nextFlag( "symbol=", rowsSel ) + " limit=" + std::to_string( f.callers )
-                                                         : nextFlag( "--edit-check=", rowsSel ) + " --limit=" + std::to_string( f.callers );
+                                                         : nextFlag( "--edit-check=", rowsSel ) + " --limit=" + std::to_string( f.callers )
+                                                               + std::string( crawlScope );   // #1202: the rows window reads the same corpus
     std::string out = "<!-- ripwire edit-check: SYM's contract (param count + publicness) NOW vs git HEAD: status=\"unchanged\" "
                       "(nothing about the contract moved), and no 1-hop caller is flagged incompatible=\"1\" (flagged only when its "
                       "argument count was reliably counted and every candidate definition's arity range excludes it). That arity "
@@ -1732,7 +1734,7 @@ inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, con
         out += " root=\"" + ex( root ) + "\"";
     }
     out += nextAttrXml( rowsNext, "rows_next" );
-    out += nextAttrXml( nextFlag( "--test-gate=", relPath ) );
+    out += nextAttrXml( nextFlag( "--test-gate=", relPath ) + std::string( crawlScope ) );   // #1202: the follow-up replays the corpus
     out += "></edit-check>";
     editCheckPriceRoot( out );   // M11: unconditional, like the full document's
     return out;
@@ -1748,7 +1750,9 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
                                         // matching `ni`'s own nullptr default (the MCP verb passes neither today).
                                         bool notesDegraded = false,
                                         // the pre-apply preview's spliced file: its spans index these bytes, not the disk
-                                        const EditCheckSpliced& spliced = {} )
+                                        const EditCheckSpliced& spliced = {},
+                                        // #1202: crawlScopeFlags( cfg ) — the continuation this answer prints replays the corpus
+                                        std::string_view crawlScope = {} )
 {
     const int     pageLimit  = page.limit;
     const int     pageOffset = page.offset;
@@ -1811,7 +1815,8 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     // AT-STAMP-REUSE: one stamp per answer. Nothing between the candidate and the document writes to the work tree (both are
     // strings built in this call), so a second read could only repeat the first, three git children later.
     std::optional<std::string> stampRead;
-    const std::string verdictLine = editCheckVerdictOnlyText( verdictFacts, g, root, fsym, ecPathRel( fsym.fileId ), ecSingleRoot, stampRead );
+    const std::string verdictLine = editCheckVerdictOnlyText( verdictFacts, g, root, fsym, ecPathRel( fsym.fileId ), ecSingleRoot, stampRead,
+                                                             crawlScope );
 
     // card A1 — the preview sentence, FIRST, because every number below it is about bytes that are not on
     // disk and a reader who meets that fact at the end has already read the document as a fact about the tree.
@@ -1996,8 +2001,9 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     if( preview ) { out += " preview=\"1\""; }
     // P3 (L7, nextverb.h): the one follow-up — a contract-change wants the call SITES (--uses), anything else the
     // tests that reach the definition's file (--test-gate=FILE).
-    out += nextAttrXml( std::string_view( verdict.status ) == "contract-change" ? nextFlag( "--uses=", fsym.name )
-                                                                                : nextFlag( "--test-gate=", ecPathRel( fsym.fileId ) ) );
+    out += nextAttrXml( ( std::string_view( verdict.status ) == "contract-change" ? nextFlag( "--uses=", fsym.name )
+                                                                                   : nextFlag( "--test-gate=", ecPathRel( fsym.fileId ) ) )
+                        + std::string( crawlScope ) );   // #1202: the follow-up replays the corpus
     // 2026-09-10 — the CONTEXT listing's disclosure, appended past the end of every pre-existing attribute
     // group for the placement reason stated at root=/preview= above. Rule 1's noun-prefixed pair plus rule 6's
     // paging half (pageview.h), describing the UNFLAGGED rows and only those. Silent on an answer that fits.

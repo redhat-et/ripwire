@@ -2651,9 +2651,10 @@ KindsDisclosure kindsDisclosure( const rw::Config& cfg, const RefPairDelta& refs
 {
     using namespace rw;
     KindsDisclosure out;
-    const auto add = [ & ]( std::string_view name, const std::string& value, bool list )
+    std::vector<char> esc;
+    const auto        add = [ & ]( std::string_view name, const std::string& value, bool list )
     {
-        out.xml += " " + std::string( name ) + "=\"" + value + "\"";
+        out.xml += " " + std::string( name ) + "=\"" + std::string( escapeXml( value, esc ) ) + "\"";
         if( !list )
         {
             out.json += ",\"" + std::string( name ) + "\":\"" + rw::jsonesc::escapeMcp( value ) + "\"";
@@ -2719,7 +2720,11 @@ KindsDisclosure kindsDisclosure( const rw::Config& cfg, const RefPairDelta& refs
             {
                 out.kindsNext += " " + rw::nextFlag( "--scope=", cfg.qualityScope );   // the same partition, so the union keeps its gating
             }
-            add( "kinds_next", out.kindsNext, false );
+            out.kindsNext += crawlScopeFlags( cfg );   // #1202: the kinds replay reads the same corpus, or the union mixes two
+            // the continuation escaper, not escapeXml: kinds_next= can carry a quoted --exclude= value, and only
+            // nextAttrXml keeps the ' raw so the attribute still pastes into a shell as one argument.
+            out.xml += rw::nextAttrXml( out.kindsNext, "kinds_next" );
+            out.json += ",\"kinds_next\":\"" + rw::jsonesc::escapeMcp( out.kindsNext ) + "\"";
         }
     }
     out.peakOver = memguard::peakOverLimit();
@@ -3499,7 +3504,7 @@ QdRowModel qdRowModel( const rw::quality::Regression& r, bool gatingAllowed, std
 // the same member list (CR721: its "last :: segment" was "a | b", and p= belongs to the first member). Nor does a
 // FILE-anchored defect-shape row (top-level code: sym= is the path, and --expand=FILE:FILE matches no symbol). Empty when
 // the row offers no body.
-std::string qdExpandNextAttr( const rw::quality::Regression& r, const QdRowModel& m )
+std::string qdExpandNextAttr( const rw::quality::Regression& r, const QdRowModel& m, std::string_view crawlScope = {} )
 {
     if( !m.gating || !rw::quality::rowShowsLocator( r ) || r.kind == "new-clone-of-reused-helper" || ( r.kind == rw::quality::defectshape_kind::kName && r.sym == r.path ) )
     {
@@ -3507,14 +3512,14 @@ std::string qdExpandNextAttr( const rw::quality::Regression& r, const QdRowModel
     }
     const std::size_t sep  = r.sym.rfind( "::" );
     const std::string bare = sep == std::string::npos ? r.sym : r.sym.substr( sep + 2 );
-    return rw::nextAttrXml( rw::nextFlag( "--expand=", r.path + ":" + bare ) );
+    return rw::nextAttrXml( rw::nextFlag( "--expand=", r.path + ":" + bare ) + std::string( crawlScope ) );   // #1202: the body page reads the same corpus
 }
 
 // One XML <r> row. The attribute order is the contract every gate reads: kind/sym (or members/tokens), was/now with bar=,
 // then sev= facet= origin= and the P2.5 pair p= gating= (appended after every pre-r27 attribute), then the per-kind tail.
 // `ex` is the document's XML escaper.
 template<class Escape>
-void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRowModel& m, const Escape& ex )
+void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRowModel& m, const Escape& ex, std::string_view crawlScope = {} )
 {
     using namespace rw;
     // sev="minor" marks a below-materiality delta (never gates); absent = major.
@@ -3542,7 +3547,7 @@ void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRow
                         quality::cloneRowAttrs( r, /*json=*/false ) + quality::cloneLocationAttrs( r, /*json=*/false, ex ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );   // QD-IDIOM-ELEMTYPE: why= when the operand path demoted it
             return;
         case QdRowModel::RowShape::SymOnly:
-            rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\"{}{}/>", r.kind, ex( m.sym ), common, qdExpandNextAttr( r, m ) );
+            rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\"{}{}/>", r.kind, ex( m.sym ), common, qdExpandNextAttr( r, m, crawlScope ) );
             return;
         case QdRowModel::RowShape::WasNow:
             // P8 (L7): bar= is the threshold beside the number it judges, on the four numeric kinds (quality.h's
@@ -3552,7 +3557,7 @@ void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRow
             rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\" was=\"{}\" now=\"{}\"{}{}{}{}{}{}{}/>", r.kind, ex( m.sym ),
                         quality::rowValueText( r, r.was ), quality::rowValueText( r, r.now ), qdBarAttrOf( r.kind ), common,
                         r.ceiling != 0 ? " ceiling=\"" + std::to_string( r.ceiling ) + "\"" : std::string(), presentXmlAttr( "call", r.call, ex ),
-                        qdExpandNextAttr( r, m ), quality::cloneRowAttrs( r, /*json=*/false ) + quality::cloneLocationAttrs( r, /*json=*/false, ex ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );
+                        qdExpandNextAttr( r, m, crawlScope ), quality::cloneRowAttrs( r, /*json=*/false ) + quality::cloneLocationAttrs( r, /*json=*/false, ex ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );
             return;
     }
 }
@@ -3695,6 +3700,7 @@ std::optional<QdStaleFold> qdStaleFold( const QdReport& rep )
     {
         replay += " " + rw::nextFlag( "--scope=", c.cfg.qualityScope );
     }
+    replay += crawlScopeFlags( c.cfg );   // #1202: the stale-ack replay reads the same corpus
     return QdStaleFold{ .verdictOnly = qdNothingElseToDisclose( rep ),
                         .attrs       = " stale_by_kind=\"" + std::string( escapeXml( kinds, esc ) ) + "\"" + rw::nextAttrXml( replay + " --show-stale", "stale_next" ),
                         .json        = "\"stale_by_kind\":\"" + jsonStr( kinds ) + "\"" + rw::nextFieldJson( replay + " --show-stale --json", "stale_next" ) };
@@ -3919,6 +3925,7 @@ void emitQdDoneVerdictRow( std::FILE* out, const QdDoneVerdict& v, const Escape&
 // `fold` null renders every stale row; otherwise only the foreign-scope rows, with fold->attrs on the root.
 void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* fold, const QdDoneVerdict* verdict )
 {
+    const std::string crawlScope = crawlScopeFlags( rep.c.cfg );   // #1202: the rows' --expand= continuations replay the corpus
     using namespace rw;
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
@@ -3956,7 +3963,7 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
     }
     for( const quality::Regression& r : basis.regs )
     {
-        emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/true, basis.deltaRoot ), ex );
+        emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/true, basis.deltaRoot ), ex, crawlScope );
     }
     std::fputs( quality::improvedXml( basis.notes.improved, basis.deltaRoot, ex ).c_str(), out );   // QD-CREDIT-ROW: never a row, never gating
     std::fputs( quality::sectionXmlOf( basis.notes.namesakes, ex ).c_str(), out );   // Q4 near-namesake: never a row, never gating
@@ -3974,7 +3981,7 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                      c.part.outOfScope.size(), c.part.scopedOutGating );
         for( const quality::Regression& r : c.part.outOfScope )
         {
-            emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/false, basis.deltaRoot ), ex );
+            emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/false, basis.deltaRoot ), ex, crawlScope );
         }
         rw::emitRaw( out, "</out-of-scope>" );
     }
@@ -4959,7 +4966,8 @@ std::optional<int> runQualityViews( const MainDispatch& d )
             // UNUSED-IN-FILE (forunused.h): this verb answers for internal linkage; a filter that names a path is often asking about public defs, so it names the verb that does
             if( rw::forUnusedOn() && cfg.deadCodeDir.find_first_of( "./" ) != std::string_view::npos )
             {
-                dcFilterAttr += rw::nextAttrXml( rw::nextFlag( "--for=", std::string( "unused functions in " ) + std::string( cfg.deadCodeDir ) ) );
+                dcFilterAttr += rw::nextAttrXml( rw::nextFlag( "--for=", std::string( "unused functions in " ) + std::string( cfg.deadCodeDir ) )
+                                                 + std::string( crawlScopeFlags( cfg ) ) );   // #1202: the follow-up reads the same corpus
             }
         }
         // 0.6.6 D4: runner-root-excluded= is absent at 0, so a tree with no Python test/decorated root is byte-identical
@@ -5109,7 +5117,7 @@ std::optional<int> runEditCheck( const MainDispatch& d )
         }
         const rw::editpreview::Outcome preview = rw::editpreview::run( ing, d.g, d.root, cfg.maxFileBytes, cfg.excludes,
                                                                         d.valueUses, cfg.editCheckSym, focus, payload, d.notesPtr,
-                                                                        cfg.pageLimit, cfg.pageOffset );
+                                                                        cfg.pageLimit, cfg.pageOffset, crawlScopeFlags( cfg ) );
         if( !preview.ok )
         {
             rw::emitTo( stderr, "ripwire: --edit-check --dry-run: {}\n", preview.message.c_str() );
@@ -5127,7 +5135,7 @@ std::optional<int> runEditCheck( const MainDispatch& d )
                                                   // idea #11: an unchanged, unflagged contract is its verdict line under EVERY legend
                                                   // posture (L1: the legend dial never moves the payload); --limit lists the rows
                                                   EditCheckPage{ cfg.pageLimit, cfg.pageOffset, /*verdictOnly=*/true, cfg.editCheckSym },
-                                                  ecUnprovenDefs, d.notesDegraded );   // L3 follow-up (CodeRabbit 4053600616)
+                                                  ecUnprovenDefs, d.notesDegraded, /*spliced=*/{}, crawlScopeFlags( cfg ) );   // L3 follow-up (CodeRabbit 4053600616)
     if( !cfg.laneTask.empty() )
     {
         // LIKELY TO CHANGE TOO (forgiven.h): the --task's final --for order, SYM the one anchor — spliced after the contract part

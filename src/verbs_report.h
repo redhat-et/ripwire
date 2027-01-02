@@ -1221,7 +1221,8 @@ inline std::string clonesPageNext( const rw::Config& cfg, std::size_t windowEnd,
     {
         return {};
     }
-    return rw::pagedNext( cfg.packTopN > 0 ? "--clones --pack-top-n=" + std::to_string( cfg.packTopN ) : std::string( "--clones" ), cfg.pageLimit, windowEnd );
+    return rw::pagedNext( ( cfg.packTopN > 0 ? "--clones --pack-top-n=" + std::to_string( cfg.packTopN ) : std::string( "--clones" ) ) + crawlScopeFlags( cfg ),
+                          cfg.pageLimit, windowEnd );
 }
 
 // NEARCLONE-BLOCK: the block rows' sentence, present only when a block row exists (so every other answer keeps its bytes).
@@ -3677,7 +3678,7 @@ std::optional<int> runZoom( const MainDispatch& d )
         // printed, so both ride with the caller's --limit (rw::pagedNext).
         const std::string zoomCall    = ( cfg.zoomDepth > 0 ? "--zoom=" + std::to_string( cfg.zoomDepth ) : std::string( "--zoom" ) )
                                       + ( cfg.zoomLevelsSet ? " --zoom-levels=" + std::to_string( cfg.zoomLevels ) : std::string() );
-        const std::string zoomNext    = zoomCut ? rw::nextAttrXml( rw::pagedNext( zoomCall, cfg.pageLimit, zoomPw.end ) ) : std::string();
+        const std::string zoomNext    = zoomCut ? rw::nextAttrXml( rw::pagedNext( zoomCall + crawlScopeFlags( cfg ), cfg.pageLimit, zoomPw.end ) ) : std::string();
         char              zoomAb[ kPageDisclosureCap ];
         // cut-fix E: the <bridge> rows are a SECONDARY listing cut at kZoomBridgeCap (traffic desc, so the cut drops
         // the lightest pairs), and the cut was silent: no total, no flag. secondaryCutAttrs is the pair plus the
@@ -4324,7 +4325,7 @@ std::optional<int> runStructureText( const MainDispatch& d )
         // P4 (L7): kTreeRowCap is the DEFAULT window now (187,209 B / 3,773 rows on this repo before); --limit=N
         // raises it. discloseCap fires exactly when the window cut the list, so a tree that fits stays byte-identical.
         const bool        treeCut  = pw.end - pw.begin < ford.size();
-        const std::string treeNext = treeCut ? rw::nextAttrXml( rw::pagedNext( "--tree", cfg.pageLimit, pw.end ) ) : std::string();
+        const std::string treeNext = treeCut ? rw::nextAttrXml( rw::pagedNext( "--tree" + crawlScopeFlags( cfg ), cfg.pageLimit, pw.end ) ) : std::string();
         char              pab[ kPageDisclosureCap ];
         rw::emitTo( stdout, "<tree files=\"{}\" files_unlisted=\"{}\"{}{}{}{}>", F, filesUnlisted,
                      ( pageDisclosure( pab, sizeof( pab ), pw.end - pw.begin, ford.size(), pw.end,

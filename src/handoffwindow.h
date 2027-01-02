@@ -139,10 +139,11 @@ inline HandoffWindow handoffWindowOfVerbDoc( std::string_view doc, std::string_v
 }
 
 // The one call that lists every row of a windowing verb: the same rows in columnar form, at the limit that is their count.
-inline std::string completeCallInvocation( std::string_view flag, std::string_view selector, std::size_t total )
+inline std::string completeCallInvocation( std::string_view flag, std::string_view selector, std::size_t total,
+                                           std::string_view crawlScope = {} )
 {
     const std::size_t limit = handoffMutant() == HandoffMutant::LimitMinus1 ? total - 1 : total;
-    return nextFlag( flag, selector ) + " --format=columnar --limit=" + std::to_string( limit );
+    return nextFlag( flag, selector ) + " --format=columnar --limit=" + std::to_string( limit ) + std::string( crawlScope );   // #1202
 }
 
 // ── BAND DC (docs/EVALS.md, pre-registration 2026-11-17 amendment 10): the DIRECT roots ─────────────────────────────────────────────
@@ -157,10 +158,11 @@ inline std::string completeCallInvocation( std::string_view flag, std::string_vi
 // and 4,005 declined sites on one — taking the median bytes to a complete answer from 77,821 to 145,532. The named call
 // therefore lists every ROW; where it holds more declined sites it says so (shown_dc=) and dc_next= names the call that
 // lists them all, in the same form. "" when the page is the whole answer, or the lane is off.
-inline std::string directRootAllNext( std::string_view flag, std::string_view selector, bool windows, std::size_t rowTotal )
+inline std::string directRootAllNext( std::string_view flag, std::string_view selector, bool windows, std::size_t rowTotal,
+                                      std::string_view crawlScope = {} )
 {
     const bool on = handoffWindowOn() && ( windows || handoffMutant() == HandoffMutant::AllNextAlways );
-    return on ? completeCallInvocation( flag, selector, rowTotal ) : std::string();
+    return on ? completeCallInvocation( flag, selector, rowTotal, crawlScope ) : std::string();
 }
 
 // Its clause, exactly beside the attribute (`allNext` is directRootAllNext's value). A trailing space: it joins a clause run.
@@ -174,13 +176,14 @@ inline std::string_view allNextLegend( std::string_view allNext ) noexcept
 
 // ` windows="1" next_total="N" next="--VERB=X --format=columnar --limit=N"` for a windowing hand-off; the plain ` next="--VERB=X"`
 // otherwise (the bytes a hand-off printed before this lane).
-inline std::string handoffNextAttrsXml( std::string_view flag, std::string_view selector, const HandoffWindow& w )
+inline std::string handoffNextAttrsXml( std::string_view flag, std::string_view selector, const HandoffWindow& w,
+                                        std::string_view crawlScope = {} )
 {
     if( !w.windows )
     {
-        return nextAttrXml( nextFlag( flag, selector ) );
+        return nextAttrXml( nextFlag( flag, selector ) + std::string( crawlScope ) );   // #1202: the re-ask reads the same corpus
     }
-    return " windows=\"1\" next_total=\"" + std::to_string( w.total ) + "\"" + nextAttrXml( completeCallInvocation( flag, selector, w.total ) );
+    return " windows=\"1\" next_total=\"" + std::to_string( w.total ) + "\"" + nextAttrXml( completeCallInvocation( flag, selector, w.total, crawlScope ) );
 }
 
 // The clauses, present only beside a windowing hand-off. No "--": they ride inside an XML comment.

@@ -163,15 +163,17 @@ inline std::size_t distinctFilesOf( const IngestResult& ing, const std::vector<N
 // — the paging quintet still says how to continue, but the attribute itself is never truncated or dropped.
 // Folded onto pagedNext (nextverb.h), the same composer --tree/--zoom/--external-surface use, with
 // offsetAtZero=false: --for's page 0 must stay `--limit=N` with no `--offset=0` tail (forwidencheck.sh arm 5).
-inline std::string forPageInvocation( std::string_view task, int limit, int offset )
+// `scope` is crawlScopeFlags( cfg ) (#1202): the crawl-scope flags the run was given, so the next page is a
+// page of the SAME corpus instead of a re-crawl of the default one. Empty at the defaults.
+inline std::string forPageInvocation( std::string_view task, int limit, int offset, std::string_view scope = {} )
 {
-    return pagedNext( nextFlag( "--for=", task ), limit, std::size_t( std::max( offset, 0 ) ), /*offsetAtZero=*/false );
+    return pagedNext( nextFlag( "--for=", task ) + std::string( scope ), limit, std::size_t( std::max( offset, 0 ) ), /*offsetAtZero=*/false );
 }
 
 // the r=1 row's widening follow-up: the page at its default width
-inline std::string forWidenNext( std::string_view task )
+inline std::string forWidenNext( std::string_view task, std::string_view scope = {} )
 {
-    return forPageInvocation( task, kForPageRowsDefault, 0 );
+    return forPageInvocation( task, kForPageRowsDefault, 0, scope );
 }
 
 // ── THE BUDGETED-BUNDLE CANDIDATE PAGE (issue #294; the ruling + the #362 review round) ───────────
@@ -688,6 +690,7 @@ struct ForPageRenderParts
     int              offset;
     std::string_view rootArg;
     bool             compactLegend;
+    std::string_view scope;   // crawlScopeFlags( cfg ) (#1202): the crawl scope this page's next= replays, "" at the defaults
 };
 
 inline std::string renderForFilePageXml( const IngestResult& ing, const ForFilePage& page, const ForPageRenderParts& p )
@@ -712,7 +715,7 @@ inline std::string renderForFilePageXml( const IngestResult& ing, const ForFileP
     x += pageDisclosure( disc, sizeof( disc ), shown, total, window.end, p.limit, p.offset, /*discloseCap=*/true );
     if( window.end < total )
     {
-        x += nextAttrXml( forPageInvocation( p.task, p.limit > 0 ? p.limit : kForPageRowsDefault, int( window.end ) ) );
+        x += nextAttrXml( forPageInvocation( p.task, p.limit > 0 ? p.limit : kForPageRowsDefault, int( window.end ), p.scope ) );
     }
     x += ">";
     x.append( rootTail );   // "" unless the history walk was unread (historyread.h)
@@ -788,6 +791,7 @@ struct FileTail
     std::size_t               pageSkip = SIZE_MAX;   // code first: the first walked page row left unlisted (a doc row past the
                                                      //   plain page window); next= never continues past it
     std::string               task;      // the --for task: a cut tail's next= names the page
+    std::string               scope;     // crawlScopeFlags( cfg ) (#1202): the crawl scope the tail's next= replays, "" at the defaults
     // FOR-TAIL-WIDE (fix round 1, review F1/F2): the rows the old 40-row walk lists are a PREFIX — rank rows, page rows 1-40 (on a
     // code question: its first 40 code rows), then their doc rows — and the widened rows (p= only) follow all of them, in page
     // order. `oldRows` counts that prefix; oldPageSeen/oldPageSkip are what that walk's own counters read, so fileTailOldWalk
@@ -1481,11 +1485,12 @@ inline std::vector<float> tailTermTieRank( const Graph& g, std::string_view task
 // `termTieRank`: tailTermTieRank's vector; null or empty adds no TAIL-SYM-TERMS name (the old-walk reserve and rank-order callers).
 inline FileTail computeFileTail( const IngestResult& ing, const std::vector<float>& rank, const LexTermEvidence& ev,
                                  const std::vector<NodeId>& headIds, std::string_view rootArg, std::string_view task, bool rankOrder = false,
-                                 const std::vector<float>* termTieRank = nullptr )
+                                 const std::vector<float>* termTieRank = nullptr, std::string_view scope = {} )
 {
     FileTail          out;
     std::vector<char> listed( ing.files.size(), 0 );
-    out.task = std::string( task );
+    out.task  = std::string( task );
+    out.scope = std::string( scope );   // #1202: the tail's next= replays the crawl scope the run was given
     const ForFilePage page = computeForFilePage( ing, rank, ev );   // one ranking feeds both row kinds' sym=
     // CODE FIRST on a code question (filter.h taskAsksForDocText false): doc rows take no code row's slot;
     // they follow every code row, in their own allowance (the default regime prints every collected row; an explicit budget
@@ -1589,7 +1594,7 @@ inline std::string fileTailNextInvocation( const FileTail& t, std::size_t shown 
         }
     }
     offset = std::min( offset, t.pageSkip );
-    return forPageInvocation( t.task, kForPageRowsDefault, int( offset ) );
+    return forPageInvocation( t.task, kForPageRowsDefault, int( offset ), t.scope );
 }
 
 // The XML shape: `<tail total="T" shown="K" capped="0|1"[ next="…"]><t p="…" sym="…"/>…</tail>` — §P8 vocabulary, always

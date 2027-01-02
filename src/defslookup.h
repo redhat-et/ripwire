@@ -559,7 +559,8 @@ struct PathAlts
 // nothing is left to tell (0 bytes added). Not alternatives: the bound definition, a definition the answer prints as a pair
 // endpoint (`printed`), an untied C-family prototype (not a second candidate, as endpointDefinitionCount counts it).
 // `bound`: the definition the answer bound (kNoNode when it bound none: every candidate group is then an alternative).
-inline void defAltsXml( PathAlts& acc, const IngestResult& ing, const DefLookup& L, NodeId bound, std::string_view side, std::span<const NodeId> printed )
+inline void defAltsXml( PathAlts& acc, const IngestResult& ing, const DefLookup& L, NodeId bound, std::string_view side, std::span<const NodeId> printed,
+                        std::string_view crawlScope = {} )
 {
     if( defPickProvablyUnique( L ) )
     {
@@ -604,7 +605,7 @@ inline void defAltsXml( PathAlts& acc, const IngestResult& ing, const DefLookup&
     if( shown < total )
     {
         out += " shown_alts=\"" + std::to_string( shown ) + "\" alts_capped=\"1\" defs=\"" + std::to_string( L.defs() ) + "\""
-             + nextAttrXml( nextFlag( "--defs=", L.spec ) + " --offset=" + std::to_string( nextOffset ) );   // past page 1, never a replay of it
+             + nextAttrXml( nextFlag( "--defs=", L.spec ) + " --offset=" + std::to_string( nextOffset ) + std::string( crawlScope ) );   // #1202: the next page reads the same corpus
     }
     acc.xml += out + ">" + rows + "</alts>";
 }
@@ -613,18 +614,19 @@ inline void defAltsXml( PathAlts& acc, const IngestResult& ing, const DefLookup&
 // stands for every fitting definition by design (from_glob=), so it lists none. `bodyIds`: the definitions the answer's <bodies of=hops>
 // / <bodies of=route> elements rendered (RouteBodiesXml::ids), so an alternative is never listed beside its own printed body.
 inline PathAlts pathAltsOf( const IngestResult& ing, const Graph& g, std::string_view srcN, std::string_view dstN, bool srcGlob, bool dstGlob,
-                            NodeId srcBound, NodeId dstBound, const PathPairs& pairs, std::span<const NodeId> bodyIds )
+                            NodeId srcBound, NodeId dstBound, const PathPairs& pairs, std::span<const NodeId> bodyIds,
+                            std::string_view crawlScope = {} )
 {
     PathAlts            out;
     std::vector<NodeId> printed = pathPrintedEnds( pairs );
     printed.insert( printed.end(), bodyIds.begin(), bodyIds.end() );   // a <bodies of=hops|route> body is a definition the answer prints too
     if( !srcGlob )
     {
-        defAltsXml( out, ing, lookupDefs( ing, g, srcN ), srcBound, "from", printed );
+        defAltsXml( out, ing, lookupDefs( ing, g, srcN ), srcBound, "from", printed, crawlScope );
     }
     if( !dstGlob )
     {
-        defAltsXml( out, ing, lookupDefs( ing, g, dstN ), dstBound, "to", printed );
+        defAltsXml( out, ing, lookupDefs( ing, g, dstN ), dstBound, "to", printed, crawlScope );
     }
     return out;
 }

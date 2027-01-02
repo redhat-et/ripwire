@@ -93,7 +93,8 @@ inline bool hopBodiesOn()
 // the buffer failed or the span rendered nothing.
 inline std::optional<std::string> renderBodyElement( const IngestResult& ing, NodeId id, std::size_t capBytes, bool compress, RedactCounts* redact,
                                                      std::string_view rootArg, const std::vector<float>* rank,
-                                                     std::uint32_t bodyLineCap = 0 )   // CB1: 0 => INERT, so route/hops/launch
+                                                     std::uint32_t bodyLineCap = 0,
+                                                     std::string_view crawlScope = {} )   // CB1: 0 => INERT, so route/hops/launch
                                                                                         //   bodies are byte-identical; only the
                                                                                         //   "key" group opts in.
 {
@@ -103,7 +104,7 @@ inline std::optional<std::string> renderBodyElement( const IngestResult& ing, No
     ChargedSection sec = chargeSection( [ & ]( std::FILE* f )
         { packBodies( f, ing, { id }, capBytes, kNoOff, kNoTargets, CalleeEdgeBytes( kNoNameOnly ), compress, redact,
                       /*ranges=*/nullptr, /*notes=*/nullptr, /*outEmitted=*/nullptr, /*truncateOversizedFirst=*/capBytes > 0,
-                      /*withFileContext=*/false, rootArg, rank, {}, bodyLineCap ); },
+                      /*withFileContext=*/false, rootArg, rank, {}, bodyLineCap, /*windowLongBodies=*/false, crawlScope ); },
         kBytesPerTokenBody );
     if( !sec.isRendered )
     {
@@ -279,12 +280,12 @@ inline NodeId thinDelegate( const IngestResult& ing, const Graph& g, NodeId id )
 }
 
 // The --expand selector of one definition, as the answer spells p= (root-relative on a single root), unescaped.
-inline std::string expandSelectorOf( const IngestResult& ing, NodeId id, std::string_view rootArg )
+inline std::string expandSelectorOf( const IngestResult& ing, NodeId id, std::string_view rootArg, std::string_view crawlScope = {} )
 {
     const Symbol&     s          = ing.symbols[id];
     const std::string rootPrefix = rootArg.empty() ? std::string() : sarif::rootPrefixOf( rootArg );
     const std::string path       = rootArg.empty() ? std::string( ing.files[s.fileId] ) : std::string( sarif::rootRelativeUri( ing.files[s.fileId], rootPrefix ) );
-    return nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name );
+    return nextFlag( "--expand=", path + ":" + std::to_string( s.line ) + ":" + s.name ) + std::string( crawlScope );   // #1202
 }
 
 // Insert `attrs` in front of the '>' of the first open tag that starts with `openPrefix` (the fold's <b follow_of=>, the body slot's
@@ -372,13 +373,14 @@ inline std::vector<RouteBody> pathMiddleHops( const IngestResult& ing, const Gra
 
 // next= for a reached chain past the hop gate: the first middle hop's --expand (unescaped), "" when the chain has no middle or is
 // within the gate (its bodies print).
-inline std::string pathMiddleHopNext( const IngestResult& ing, std::span<const NodeId> chain, std::string_view rootArg )
+inline std::string pathMiddleHopNext( const IngestResult& ing, std::span<const NodeId> chain, std::string_view rootArg,
+                                      std::string_view crawlScope = {} )
 {
     if( chain.size() < 3 || chain.size() - 1 <= kPathHopBodyMaxHops )
     {
         return {};
     }
-    return expandSelectorOf( ing, chain[1], rootArg );
+    return expandSelectorOf( ing, chain[1], rootArg, crawlScope );   // #1202: the hop page reads the same corpus
 }
 
 // THE ONE BODY PRINTER (the reached path's middle hops and the unreached route alike): <bodies of=OF{rootAttrs} shown= total= capped=
@@ -394,7 +396,7 @@ struct RouteBodiesXml
 };
 inline RouteBodiesXml routeBodiesXml( const IngestResult& ing, std::span<const RouteBody> bodies, std::string_view of, std::string_view rootAttrs,
                                       std::size_t maxBodies, std::string_view rootArg, RedactCounts* redact,
-                                      std::uint32_t bodyLineCap = 0 )   // CB1: 0 => INERT. The "hops" and "route" groups keep the
+                                      std::uint32_t bodyLineCap = 0, std::string_view crawlScope = {} )   // CB1: 0 => INERT. The "hops" and "route" groups keep the
                                                                          //   default and move no byte; only forkeybody.h's "key"
                                                                          //   group passes kCappedBodyLines.
 {
@@ -407,11 +409,11 @@ inline RouteBodiesXml routeBodiesXml( const IngestResult& ing, std::span<const R
     {
         if( shown == maxBodies )
         {
-            next = expandSelectorOf( ing, rb.id, rootArg );
+            next = expandSelectorOf( ing, rb.id, rootArg, crawlScope );
             break;
         }
         if( std::optional<std::string> b = renderBodyElement( ing, rb.id, kHopBodyCapBytes, /*compress=*/false, redact, rootArg, nullptr,
-                                                              bodyLineCap ) )
+                                                              bodyLineCap, crawlScope ) )
         {
             if( !rb.hedge.empty() )
             {
@@ -435,9 +437,10 @@ inline RouteBodiesXml routeBodiesXml( const IngestResult& ing, std::span<const R
 }
 
 // THE PATH'S <bodies of="hops"> ELEMENT: every middle hop's body (a reached chain has at most kPathHopBodyMaxHops - 1 of them).
-inline RouteBodiesXml pathHopBodiesXml( const IngestResult& ing, std::span<const RouteBody> hops, std::string_view rootArg, RedactCounts* redact )
+inline RouteBodiesXml pathHopBodiesXml( const IngestResult& ing, std::span<const RouteBody> hops, std::string_view rootArg, RedactCounts* redact,
+                                        std::string_view crawlScope = {} )
 {
-    return routeBodiesXml( ing, hops, "hops", {}, kPathHopBodyMaxHops, rootArg, redact );
+    return routeBodiesXml( ing, hops, "hops", {}, kPathHopBodyMaxHops, rootArg, redact, /*bodyLineCap=*/0, crawlScope );
 }
 
 // The full dialect's clause for <bodies of="hops">, present-only (no "--": it rides inside the path's XML comment).
