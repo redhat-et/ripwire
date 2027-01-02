@@ -256,5 +256,28 @@ done
 MO_AFF="$( mcpfor "$DIR/aff" 'If I change src/timer.py, which tests should I run?' ',"no_verb_route":true' )"
 case "$MO_AFF" in *"<route "*) no "(an5) [N] MCP for no_verb_route=true routed affected-tests" ;; *"<ctx"*) ok "(an5) [N] MCP for no_verb_route=true stays on <ctx>" ;; *) no "(an5) [N] no answer: '${MO_AFF:0:200}'" ;; esac
 
+# Over-page MCP affected-tests parity (a4): windows on page 1 and continues on offset=K
+mkdir -p "$DIR/affbig/src"
+: >"$DIR/affbig/src/__init__.py"
+printf 'def core_step(x):\n    return x + 1\n' >"$DIR/affbig/src/core.py"
+for i in $( seq -w 1 240 ); do
+    d="$DIR/affbig/tests/pkg_${i}_alpha_beta_gamma_delta_epsilon_${i}"
+    mkdir -p "$d"
+    printf 'from src.core import core_step\n\ndef test_case_%s():\n    assert core_step(%d) == %d\n' "$i" "$((10#$i))" "$((10#$i + 1))" >"$d/test_affected_${i}_suite.py"
+done
+QA_BIG='If I change src/core.py, which tests should I run?'
+MA0="$( mcpfor "$DIR/affbig" "$QA_BIG" )"
+MA_OFF="$( printf '%s' "$MA0" | python3 -c 'import re,sys; d=re.sub(r"<!--.*?-->","",sys.stdin.read(),flags=re.S); m=re.search(r"<affected[^>]*>",d); n=re.search(r"\snext_offset=\"([0-9]+)\"",m.group(0)) if m else None; sys.stdout.write(n.group(1) if n else "")' )"
+if [ -n "$MA_OFF" ] && [ "$MA_OFF" -gt 0 ] 2>/dev/null; then
+    MA1="$( mcpfor "$DIR/affbig" "$QA_BIG" ",\"offset\":$MA_OFF" )"
+    ( cd "$DIR" && "$BIN" "$DIR/affbig" --for="$QA_BIG" --offset="$MA_OFF" 2>/dev/null ) >"$DIR/affbig_cli_p2.out"
+    [ "$( attr "$( printf '%s' "$MA0" | routeOf )" kind )" = affected-tests ] \
+      && [ "$( attr "$( printf '%s' "$MA1" | routeOf )" verb )" = "--affected=src/core.py --offset=$MA_OFF" ] \
+      && [ "$( printf '%s' "$MA1" | rows )" = "$( rows <"$DIR/affbig_cli_p2.out" )" ]
+    say $? "(a4) [P] MCP for over-page affected-tests windows at offset=$MA_OFF and matches CLI continuation" "(a4) [P] MCP over-page affected-tests mismatch: off=$MA_OFF route='$( printf '%s' "$MA1" | routeOf )'"
+else
+    no "(a4) [P] MCP over-page affected-tests did not window (next_offset='$MA_OFF'): '${MA0:0:220}'"
+fi
+
 if [ "$fail" = 0 ]; then echo "ALL PASS"; else echo "FAILURES ABOVE"; fi
 exit "$fail"

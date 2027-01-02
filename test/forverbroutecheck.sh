@@ -691,5 +691,48 @@ do
     fi
 done
 
+# (46) [P] #1028: over-page affected-tests answer windows cleanly with has_more=/next_offset=/next= and legend row,
+# and --offset=K continues without repeating page 1 rows.
+mkdir -p "$DIR/affbig/src"
+: >"$DIR/affbig/src/__init__.py"
+printf 'def core_step(x):\n    return x + 1\n' >"$DIR/affbig/src/core.py"
+for i in $( seq -w 1 240 ); do
+    d="$DIR/affbig/tests/pkg_${i}_alpha_beta_gamma_delta_epsilon_${i}"
+    mkdir -p "$d"
+    printf 'from src.core import core_step\n\ndef test_case_%s():\n    assert core_step(%d) == %d\n' "$i" "$((10#$i))" "$((10#$i + 1))" >"$d/test_affected_${i}_suite.py"
+done
+Q_AFFBIG='If I change src/core.py, which tests should I run?'
+if run affbig_p1 affbig --for="$Q_AFFBIG"; then
+    R="$( rootOpen "$DIR/affbig_p1.out" )"; F="$( firstChild "$DIR/affbig_p1.out" )"
+    NEXT_OFF="$( attr "$R" next_offset )"
+    NEXT_CALL="$( attr "$R" next )"
+    if case "$R" in "<affected "*) true ;; *) false ;; esac \
+       && [ "$( attr "$F" kind )" = affected-tests ] \
+       && [ "$( attr "$R" has_more )" = 1 ] \
+       && [ -n "$NEXT_OFF" ] && [ "$NEXT_OFF" -gt 0 ] 2>/dev/null \
+       && [ "$NEXT_CALL" = "--for='$Q_AFFBIG' --offset=$NEXT_OFF" ] \
+       && grep -q 'kind=affected-tests' "$DIR/affbig_p1.out"; then
+        ok "(46.1) [P] over-page affected-tests stays routed, windows at next_offset=$NEXT_OFF with next= and legend row"
+    else
+        no "(46.1) [P] over-page affected-tests wrong: root='${R:0:220}' first='${F:0:140}' next='$NEXT_CALL'"
+    fi
+    if [ -n "$NEXT_OFF" ] && run affbig_p2 affbig --for="$Q_AFFBIG" --offset="$NEXT_OFF"; then
+        R2="$( rootOpen "$DIR/affbig_p2.out" )"; F2="$( firstChild "$DIR/affbig_p2.out" )"
+        if case "$R2" in "<affected "*) true ;; *) false ;; esac \
+           && [ "$( attr "$F2" kind )" = affected-tests ] \
+           && [ "$( attr "$F2" verb )" = "--affected=src/core.py --offset=$NEXT_OFF" ] \
+           && [ "$( attr "$R2" offset )" = "$NEXT_OFF" ] \
+           && ! grep -q 'test_affected_001_suite\.py' "$DIR/affbig_p2.out"; then
+            ok "(46.2) [P] --for=Q --offset=$NEXT_OFF continues affected-tests without repeating page 1"
+        else
+            no "(46.2) [P] continuation wrong: root='${R2:0:220}' first='${F2:0:160}'"
+        fi
+    else
+        no "(46.2) [P] --for=Q --offset=$NEXT_OFF failed"
+    fi
+else
+    no "(46) [P] over-page affected-tests run exited non-zero"
+fi
+
 if [ "$fail" = 0 ]; then echo "ALL PASS"; else echo "FAILURES ABOVE"; fi
 exit "$fail"

@@ -97,7 +97,7 @@ std::optional<int> runAffected( const MainDispatch& d )
         // hand-copy-drift apart (see that function's own header comment). Only the two refusals stay here,
         // in the CLI's own stderr idiom (--affected=" prefix, did-you-mean, exit 1); the success bytes below
         // are unchanged from before this split.
-        const rw::AffectedReportResult r = rw::writeAffectedReport( stdout, ing, g, d.root, cfg.affectedFiles, afSingleRoot );
+        const rw::AffectedReportResult r = rw::writeAffectedReport( stdout, ing, g, d.root, cfg.affectedFiles, afSingleRoot, cfg.pageLimit, cfg.pageOffset );
         if( r.badSelector )
         {
             // §M7 (W3FIX): resolveAffectedSeeds accepts file:name and path::scope::name too, so a bad item gets

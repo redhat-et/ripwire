@@ -643,6 +643,23 @@ inline RoutedCount routedCount( std::string_view doc )
             c.rowBytes += b.end - b.begin;
         }
     }
+    if( root.tag == "affected" )
+    {
+        const std::string_view rootOpen = doc.substr( root.openBegin, root.openEnd - root.openBegin );
+        const std::string_view shown    = rw::partialwarn::detail::attrOf( rootOpen, "shown" );
+        const std::string_view countStr = shown.empty() ? rw::partialwarn::detail::attrOf( rootOpen, "tests" ) : shown;
+        std::size_t            logical  = 0;
+        bool                   ok       = !countStr.empty();
+        for( const char ch : countStr )
+        {
+            if( ch < '0' || ch > '9' ) { ok = false; break; }
+            logical = logical * 10 + std::size_t( ch - '0' );
+        }
+        if( ok && logical > c.rows )
+        {
+            c.rows = logical;
+        }
+    }
     return c;
 }
 

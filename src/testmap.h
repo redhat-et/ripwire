@@ -36,6 +36,8 @@
 #include "langfacts.h"    // constructorMethod — the class-new backstop's per-language construction row
 #include "graphlegend.h"  // lane/t10-mcp-coverage: unprovenDefsVerbLegend/unprovenDefsAttrXml/graphCountFloorBrief/
                           // rootRelPathsLegend — writeAffectedReport's shared legend vocabulary
+#include "nextverb.h"     // nextFlag / nextAttrXml — --affected pagination next= hint
+#include "pageview.h"     // pageWindow / pageDisclosure — windowed affected reports (routed --for)
 
 #include <algorithm>
 #include <cstdio>
@@ -2493,7 +2495,8 @@ struct AffectedReportResult
 };
 
 inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestResult& ing, const Graph& g,
-                                                  const std::string& root, std::string_view spec, bool singleRoot )
+                                                  const std::string& root, std::string_view spec, bool singleRoot,
+                                                  int pageLimit = 0, int pageOffset = 0 )
 {
     EXPECTS( out != nullptr, "writeAffectedReport: the answer needs a stream to write to; the failure returns below write nothing, so a null sink would be silent" );
     // §P11.2a: the map was file-granular, so "which tests cover the function I am about to change?" had
@@ -2537,10 +2540,15 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
     // (see TestRunnerIndex's own ctor comment). The caller-side half of this — counting the roots that SURVIVED
     // dedupe rather than the roots as typed — is in verbs_change.h::runChangeViews.
     const TestRunnerIndex   runners( ing, singleRoot ? std::string_view( root ) : std::string_view() );
+    const bool              windowed = pageLimit > 0 || pageOffset > 0;
+    const PageWindow        afPw     = windowed
+        ? pageWindow( answer.rows.size(), pageLimit, pageOffset )
+        : PageWindow{ 0, answer.rows.size() };
     std::vector<TestRowOut> afRows;
-    afRows.reserve( answer.rows.size() );
-    for( TestRow row : answer.rows )   // by value: a matched test file's changed= is spelled seed_kind="test" on this verb
+    afRows.reserve( afPw.end - afPw.begin );
+    for( std::size_t idx = afPw.begin; idx < afPw.end; ++idx )
     {
+        TestRow row           = answer.rows[ idx ];   // by value: a matched test file's changed= is spelled seed_kind="test" on this verb
         const std::uint32_t f = row.fileId;
         row.changed           = false;
         afRows.push_back( { f, std::string( afPathRel( f ) ), std::string( answer.isSeedTestFile[f] ? " seed_kind=\"test\"" : "" ) + testRowEvidence( row, EvDialect::Xml ) } );
@@ -2548,8 +2556,29 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
     const JoinedTestRows afRowsXml = testRowsList( runners, afRows, TestRowShape{ RowDialect::Xml, "test", {}, /*fold=*/true }, ex );
     const std::string    afRunFirst = runFirstField( answer.rows, answer.rows.size(), /*json=*/false );   // hono-20: the run-first head
     // IX-5 (hono-20): the class-new backstop, rendered apart from the proven rows above and counted in none of the root's counts
-    const std::string    afClassNew = classNewGroupXml( ing, classNewTestRows( ing, g, sel, answer ), afRootPrefix, ex );
-    const std::string    afUnused   = unusedItemRowsXml( classifyUnusedItems( ing, root, sel.unusedItems, afRootPrefix ), ex );   // AF5: empty when every item resolved
+    const std::string    afClassNew = ( !windowed || afPw.end >= answer.rows.size() )
+        ? classNewGroupXml( ing, classNewTestRows( ing, g, sel, answer ), afRootPrefix, ex )
+        : std::string();
+    const std::string    afUnused   = afPw.begin == 0
+        ? unusedItemRowsXml( classifyUnusedItems( ing, root, sel.unusedItems, afRootPrefix ), ex )   // AF5: empty when every item resolved
+        : std::string();
+    char afPageBuf[ kPageDisclosureCap ];
+    afPageBuf[ 0 ] = '\0';
+    std::string afNext;
+    if( windowed )
+    {
+        pageDisclosure( afPageBuf, sizeof afPageBuf, afPw.end - afPw.begin, answer.rows.size(), afPw.end,
+                        pageLimit, pageOffset, /*discloseCap=*/true );
+        if( afPw.end < answer.rows.size() )
+        {
+            std::string call = nextFlag( "--affected=", spec ) + " --offset=" + std::to_string( afPw.end );
+            if( pageLimit > 0 )
+            {
+                call += " --limit=" + std::to_string( pageLimit );
+            }
+            afNext = nextAttrXml( call );
+        }
+    }
     // seeded_by= is the honesty half of the file-first rule: the two readings answer DIFFERENT questions
     // over the same argument string and return different counts, so which one fired is a fact about the
     // measurement, not a detail. seeds= is the resolved seed-symbol count (1 for a lone function, ~84
@@ -2578,15 +2607,17 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
                  graphCountFloorBrief( rw::graphGaugeClauses( g ) ).c_str(), rootRelPathsLegend( singleRoot ) );
     rw::emitTo( out, "<affected changed=\"{}\" seeded_by=\"{}\" seeds=\"{}\" seed_test_files=\"{}\" tests=\"{}\" reached=\"{}\"{}{} script_gates_unmodelled=\"{}\""
                  "{}"   // hono-20: run_first=, where the run-first head ends; absent unless it splits
-                 " order=\"evidence\" partners=\"{}\"{}{}>",
+                 " order=\"evidence\" partners=\"{}\"{}{}{}{}>",
                  ex( spec ).c_str(), affectedSeededBy( sel ), seeds.size(), sel.seedTestFiles.size(), testFiles.size(), reach.size(),
                  unprovenDefsAttrXml( sel.unprovenDefs ).c_str(),   // H1: beside the zero it qualifies; absent at zero
                  afUnused.empty() ? std::string() : std::format( " unused=\"{}\"", sel.unusedItems.size() ),   // AF5: absent at zero
                  scriptGatesUnmodelledCount( ing ),
                  afRunFirst.c_str(),
                  testRowPartnerCount( answer.rows ),      // F1: how many rows stand on the name convention alone or as well
+                 rw::cstr( afPageBuf ),                   // #1028: shown=/capped=/total=/has_more=/next_offset=/offset=/limit= when windowed
                  afRootAttr.c_str(),                      // M12: root= says what every <test p=> below is relative to
-                 graphCountFloorAttrXml( g ).c_str()  );   // H5/M15: gauge + marker; tests=/reached= are a transitive-caller walk over the name-based CSR
+                 graphCountFloorAttrXml( g ).c_str(),     // H5/M15: gauge + marker; tests=/reached= are a transitive-caller walk over the name-based CSR
+                 afNext.c_str() );                        // #1028: next= continuation when windowed with more rows
     rw::emitRaw( out, afRowsXml.text.c_str() );   // E1: the rows rendered above — runner-less rows with equal evidence as ONE <g> row, the multiset unchanged
     rw::emitRaw( out, afClassNew.c_str() );       // IX-5: the hedged class-new group, after every proven row (empty when none)
     rw::emitRaw( out, afUnused.c_str() );         // AF5: the items this answer could not use, list order (empty when none)

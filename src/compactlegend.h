@@ -2178,6 +2178,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // a call-graph route's legend is unchanged. No warn= or why= rides them: they read no call-edge evidence.
     { "kind", "route kind=where-defined: the question asks where its subject is defined; verb= is the defs verb on it, every definition the name binds", true, "route", MapHeaderRead::No, "where-defined" },
     { "kind", "route kind=find-literal: the question asks where a quoted text is; verb= is the grep verb on it, the lines that hold it", true, "route", MapHeaderRead::No, "find-literal" },
+    { "kind", "route kind=affected-tests: the question asks which tests to run when an indexed file changes; verb= is the affected verb on it, the tests that reach it", true, "route", MapHeaderRead::No, "affected-tests" },
     // RT2 (verbs_forroute.h foldElementXml): the text gap, folded into the routed answer right after <route>. Present-only.
     { "n", "text_only n= capped=1: N files name the symbol as a whole word and no row above lists them (macro aliases, strings, shell, a call the resolver declined); text evidence, not resolved edges; capped=1: only the first 16 are listed", true, "text_only" },
     { "p", "tx p=FILE:LINE: a text-only file and its first whole-word line", true, "tx" },
