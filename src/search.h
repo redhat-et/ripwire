@@ -2658,20 +2658,54 @@ inline std::uint32_t grepCountCaseOnlyRows( const IngestResult& ing, const GrepC
 // therefore evaluate terms against uncapped text, which is what makes `--grep=X --and=X` the identity the
 // G3 header claims it is. `suppressedOut` receives the count of raw hits the filter removed — disclosed as suppressed= on
 // the root, a DIFFERENT honesty axis from hits_capped= (a budget ceiling, not a term rejection).
-// The line-start index both boolean filters (and the case-only probe) need: one shared builder so the three
-// copies of the same four-line loop cannot drift.
-inline void grepFillLineStarts( std::string_view text, std::vector<std::size_t>& lineStarts )
+// The per-file read both boolean filters share: the text, its line index and the FILE-scope verdict. One owner
+// so the two filters cannot drift (a clone of it is what the duplication gate flagged), and so a row whose file
+// cannot be read back is UNKNOWN rather than a term rejection in both.
+struct GrepTermFileRead
 {
-    lineStarts.clear();
-    lineStarts.push_back( 0 );
-    for( std::size_t i = 0; i < text.size(); ++i )
+    std::string              text;
+    std::vector<std::size_t> lineStarts;
+    std::string              key;
+    bool                     readable = false;
+    bool                     fileOk   = true;
+
+    void load( const std::string& nextKey, std::span<const GrepTerm> terms, GrepScope scope, bool caseFold )
     {
-        if( text[ i ] == '\n' )
+        if( nextKey == key )
         {
-            lineStarts.push_back( i + 1 );
+            return;
+        }
+        key = nextKey;
+        std::optional<std::string> bytes = docparse::detail::readWholeFile( key );
+        readable = bytes.has_value();
+        text     = readable ? std::move( *bytes ) : std::string();
+        lineStarts.clear();
+        lineStarts.push_back( 0 );
+        for( std::size_t i = 0; i < text.size(); ++i )
+        {
+            if( text[ i ] == '\n' )
+            {
+                lineStarts.push_back( i + 1 );
+            }
+        }
+        if( scope == GrepScope::File )
+        {
+            fileOk = readable && grepTextSatisfiesTerms( text, terms, caseFold );
         }
     }
-}
+
+    // the row's own verdict: FILE scope reads the whole file, LINE scope the row's WHOLE line (never the
+    // 512-byte display cap); a row past the file's line count is UNKNOWN, reported as false with *unknown set
+    bool rowKept( std::uint32_t line, std::span<const GrepTerm> terms, GrepScope scope, bool caseFold, bool* unknown ) const
+    {
+        if( !readable || line == 0 || line > lineStarts.size() )
+        {
+            *unknown = true;
+            return false;
+        }
+        return ( scope == GrepScope::File ) ? fileOk : grepTextSatisfiesTerms( grepWholeLine( text, lineStarts, line ), terms, caseFold );
+    }
+};
 
 inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollection collected,
                                              std::span<const GrepTerm> terms, GrepScope scope,
@@ -2685,39 +2719,18 @@ inline GrepCollection grepApplyBooleanTerms( const IngestResult& ing, GrepCollec
     std::vector<GrepRawHit> kept;
     kept.reserve( collected.raw.size() );
 
-    std::uint32_t             loadedFileId = UINT32_MAX;
-    std::string               fileText;
-    std::vector<std::size_t>  lineStarts;
-    bool                       fileOk = true;   // FILE scope verdict for the currently loaded file
-    const auto ensureFileLoaded = [ & ]( std::uint32_t f )
-    {
-        if( f == loadedFileId )
-        {
-            return;
-        }
-        loadedFileId = f;
-        fileText     = docparse::detail::readWholeFile( diskPath( ing, f ) ).value_or( std::string() );   // degrade: an unreadable file satisfies nothing rather than crashing
-        grepFillLineStarts( fileText, lineStarts );
-        if( scope == GrepScope::File )
-        {
-            fileOk = grepTextSatisfiesTerms( fileText, terms, caseFold );
-        }
-    };
-
+    GrepTermFileRead          file;
     for( const GrepRawHit& r : collected.raw )
     {
-        ensureFileLoaded( r.fileId );
-        const bool keep = ( scope == GrepScope::File )
-                         ? fileOk
-                         : grepTextSatisfiesTerms( grepWholeLine( fileText, lineStarts, r.line ), terms, caseFold );
-        if( keep )
+        file.load( diskPath( ing, r.fileId ), terms, scope, caseFold );
+        bool       unknown = false;
+        const bool keep    = file.rowKept( r.line, terms, scope, caseFold, &unknown );
+        if( unknown )
         {
-            kept.push_back( r );
+            continue;   // unreadable: UNKNOWN, never a rejection
         }
-        else
-        {
-            ++suppressedOut;
-        }
+        if( keep ) { kept.push_back( r ); }
+        else       { ++suppressedOut; }
     }
     collected.raw = std::move( kept );
     return collected;
@@ -2738,47 +2751,19 @@ inline GrepAuxCollection grepApplyBooleanTermsAux( GrepAuxCollection aux, std::s
     {
         return aux;
     }
-    std::vector<GrepAuxHit>  kept;
+    std::vector<GrepAuxHit> kept;
     kept.reserve( aux.hits.size() );
-    std::string              loadedPath;
-    bool                     fileReadable = false;
-    std::string              fileText;
-    std::vector<std::size_t> lineStarts;
-    bool                     fileOk = true;
-    const auto loadFile = [ & ]( const std::string& path )
-    {
-        if( path == loadedPath )
-        {
-            return;
-        }
-        loadedPath = path;
-        if( const std::optional<std::string> text = docparse::detail::readWholeFile( loadedPath ); text.has_value() )
-        {
-            fileText     = *text;
-            fileReadable = true;
-        }
-        else
-        {
-            fileText     = std::string();
-            fileReadable = false;
-        }
-        grepFillLineStarts( fileText, lineStarts );
-        if( scope == GrepScope::File )
-        {
-            fileOk = fileReadable && grepTextSatisfiesTerms( fileText, terms, caseFold );
-        }
-    };
+    GrepTermFileRead        file;
     for( const GrepAuxHit& h : aux.hits )
     {
-        loadFile( h.path );
-        if( !fileReadable || h.line == 0 || h.line > lineStarts.size() )
+        file.load( h.path, terms, scope, caseFold );
+        bool       unknown = false;
+        const bool keep    = file.rowKept( h.line, terms, scope, caseFold, &unknown );
+        if( unknown )
         {
             if( unreadOut != nullptr ) { ++*unreadOut; }   // UNKNOWN: neither kept nor counted as a rejection
             continue;
         }
-        const bool keep = ( scope == GrepScope::File )
-                        ? fileOk
-                        : grepTextSatisfiesTerms( grepWholeLine( fileText, lineStarts, h.line ), terms, caseFold );
         if( keep ) { kept.push_back( h ); }
         else       { suppressedOut += h.occ; }   // the counter's unit is raw HITS, and one aux row stands for occ of them
     }
