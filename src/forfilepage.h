@@ -269,10 +269,6 @@ inline std::string_view tierLabelOf( std::string_view rel ) noexcept
     return {};
 }
 
-// #1204 review round 4: the guard covers BOTH stem shapes anchorOfStem resolves — the one-file stem
-// (resolveStemFile) and the many-file one (its total>1 branch, which lists every code file with that stem).
-// Without the second arm a plain English word that repeats as a file stem (`scheduler`, `pipeline`, ...) got a
-// <named-files> block of test fixtures and turned a name-exact answer into a low-confidence file page.
 // Whether a PLAIN word (not a hyphen/snake stem token) is allowed to anchor. Two conditions, both from review:
 //  1. it must resolve to exactly ONE code file (resolveStemFile) — the many-file branch anchorOfStem takes for a
 //     hyphen/snake stem is a different, deliberate shape, and a plain word that repeats as a file stem is a word
@@ -280,6 +276,8 @@ inline std::string_view tierLabelOf( std::string_view rel ) noexcept
 //  2. that file must be SOURCE tier — pathTierOf counts bench/, benches/, fixture/, fixtures/ and testdata/ as
 //     TestOrBench beside isTestPath's test/ dirs, and anchoring a fixture turns a name-exact answer into a
 //     low-confidence file page.
+// A plain word therefore never reaches anchorOfStem's many-file shape; the hyphen/snake stem tokens that do
+// keep neither this uniqueness check nor the tier check.
 inline bool plainWordAnchors( const IngestResult& ing, std::string_view w )
 {
     std::uint32_t f = 0, total = 0;

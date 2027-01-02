@@ -107,8 +107,8 @@ w("py/src/decoything.py", "LEDGER_SYNC_TAGS = ['sync', 'ledger']\n\ndef sync_tag
 w("py/src/notesx.py", "def helper_two():\n    return 2\n")
 # S2's fixture: an 8+ char single-word stem that IS a symbol's name, so the symbol rule is what stops the anchor
 w("py/src/widgetprobe.py", "def widgetprobe():\n    return 4\n")
-# S5's fixtures: an 8+ char stem carried by TWO test-tier files (anchorOfStem's total>1 branch, which a plain
-# word no longer takes)
+# S5's fixtures: an 8+ char stem carried by TWO SOURCE-tier files. They must stay source tier: the tier rule
+# would reject a test-tier pair before the uniqueness rule could, and the arm would pass with the rule broken.
 w("py/src/dupealpha.py", "def h_a():\n    return 1\n")
 w("py/src/dupealpha.cpp", "int h_b() { return 2; }\n")
 # S6's fixtures: an 8+ char stem carried only by a bench/fixture directory (pathTierOf TestOrBench,
