@@ -287,7 +287,11 @@ inline bool plainWordAnchors( const IngestResult& ing, std::string_view w )
     const std::string_view rel = rootRelPath( ing, f );
     return tierLabelOf( rel ).empty() && pathTierOf( rel ) != PathTier::TestOrBench;   // pathTierOf also counts bench/fixture/testdata
 }
-inline std::vector<FileAnchor> resolveFileAnchors( const IngestResult& ing, std::string_view task )
+// `plainStems`: whether a PLAIN word may anchor a file stem (#1204). Off by default and on only for the two
+// callers that serve a file-shaped subject (`renderForFilePage`, `applyFileSubjectLift`): `renderForUnusedTable`
+// asks a different question ("which symbols are unused in <subject>"), where a plain word matching a source stem
+// would turn an ordinary answer into an `unused_in_file` table.
+inline std::vector<FileAnchor> resolveFileAnchors( const IngestResult& ing, std::string_view task, bool plainStems = false )
 {
     std::vector<FileAnchor> out;
     for( const mention_detail::RawMention& m : mention_detail::extractMentions( task ) )
@@ -298,6 +302,7 @@ inline std::vector<FileAnchor> resolveFileAnchors( const IngestResult& ing, std:
         }
     }
     std::vector<std::string_view> stemWords = mention_detail::extractStemTokens( task );
+    if( plainStems )
     for( const std::string_view raw : splitRouteWords( task ) )
     {
         const std::string_view w = filepage::trimWordPunct( raw );
@@ -664,7 +669,7 @@ inline void renderOneFile( std::string& out, const IngestResult& ing, const Grap
 // The page for a file-shaped subject ("" when the subject is not one or names nothing indexed).
 inline std::string renderForFilePage( const IngestResult& ing, const Graph& g, std::string_view task, RedactCounts* redact )
 {
-    const std::vector<FileAnchor> anchors = resolveFileAnchors( ing, task );
+    const std::vector<FileAnchor> anchors = resolveFileAnchors( ing, task, /*plainStems=*/true );
     if( !forSubjectIsFileShaped( task, anchors ) )
     {
         return {};
@@ -774,7 +779,7 @@ inline std::uint32_t applyFileSubjectLift( const IngestResult& ing, std::string_
     {
         return 0;
     }
-    const std::vector<FileAnchor> anchors = resolveFileAnchors( ing, task );
+    const std::vector<FileAnchor> anchors = resolveFileAnchors( ing, task, /*plainStems=*/true );
     if( !forSubjectIsFileShaped( task, anchors ) )
     {
         return 0;
