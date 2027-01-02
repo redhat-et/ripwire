@@ -59,6 +59,7 @@
 #include "usesgroup.h"     // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of the uses verb (CLI ≡ MCP)
 #include "fielduses.h"     // the member-variable round: the ONE --uses=Owner.field renderer (renderFieldUses — CLI ≡ MCP)
 #include "testmap.h"       // lane/t10-mcp-coverage: writeAffectedReport — the shared --affected / `affected` verb renderer
+#include "gpunamebound.h"  // METAL-NAMEBOUND: the uses verb's name_bound= and role="string" sites, the CLI --uses' own helper
 #include "fordispatchhop.h"   // mf1-nx wave 4: the dispatch element (the CLI twin's rows)
 #include "forselfhook.h"      // lane self-hook: the self-hook element (the CLI twin's rows)
 #include "subjectanchor.h"    // SUBJECT-ANCHOR: chooseSubjectRoute, the CLI twin's route
@@ -2840,6 +2841,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // grew (sprint073r2 MCP parity; test/mcplensparitycheck.sh). `noRoute` is the MCP twin of the CLI --no-route (2026-09-10 audit
     // F-R1-07). Exhaustive: this bundle serves the file-grain tail, a full-distribution consumer (the CLI --for's fullDistribution).
     LensRankRequest          forReq    = mcpLensRequest( root, noRoute, /*pruneTopK=*/0 );
+    forReq.allowWorktreePrior          = ing.realPaths.empty();
     forReq.given                       = given;   // GIVEN (forgiven.h): the `for` verb's sites, the CLI --given= twin
     forReq.explainRank                 = explain.out != nullptr;
     forReq.explainAll                  = explain.all;
@@ -4019,7 +4021,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                                                                  nextFlag( "--uses=", symbol ) } );   // USES-GQ-NEXT: the CLI root's next=, as on the CLI
     }
 
-    struct UseSite { std::uint32_t fileId; std::uint32_t line; RefRole role; std::string in; NodeId from; };   // from: rankUseSites' weight
+    struct UseSite { std::uint32_t fileId; std::uint32_t line; RefRole role; std::string in; NodeId from; bool nameString = false; };   // from: rankUseSites' weight; nameString: role="string" (METAL-NAMEBOUND)
     std::vector<UseSite> sites;
     const std::vector<NodeId> literalDefs = resolveAllByName( ing, sym );
     std::size_t declinedLiteralCalls = 0;
@@ -4032,6 +4034,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     std::vector<NodeId> elixirDefs = resolveAllByNameQualified( ing, symbol );
     std::erase_if( elixirDefs, [ & ]( NodeId node ) { return ing.symbols[ node ].lang != Lang::Elixir; } );
     const UsesValueFilter valueFilter( ing, sym, defs, &valueRefIndexOf( ix ) );   // the CLI --uses' value-site filter, shared (valuerefs.h)
+    const UsesInternalLinkageFilter linkageFilter( ing, defs );   // the CLI --uses' internal-linkage filter, shared (valuerefindex.h)
     const ValueRefIndex::DepthCuts usDepthCut = valueRefIndexOf( ix ).depthCutsFor( defs );   // the CLI --uses' depth cut, off the same index
     for( std::uint32_t refIndex = 0; refIndex < ing.references.size(); ++refIndex )
     {
@@ -4045,9 +4048,14 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         {
             continue;
         }
-        if( r.isCompose || r.isDocLink || !forwardCounts( r, refIndex, ix.g.keptForwards ) )
+        if( r.isCompose || r.isDocLink || !forwardCounts( r, refIndex, ix.g.keptForwards ) || linkageFilter.skip( r ) )
         {
-            continue; // type edge / doc mention / a forwarded call buildGraph dropped (model.h forwardCounts, the CLI --uses' rule) — not a use-site
+            continue; // type edge / doc mention / a forwarded call buildGraph dropped (model.h forwardCounts, the CLI --uses' rule) / a .c static's
+                      // name in another language (UsesInternalLinkageFilter, the CLI --uses' rule) — not a use-site
+        }
+        if( externalCallSkipped( r, refIndex, ix.g.externalCallSites ) )
+        {
+            continue; // USES-EXTERNAL-CREDIT: a Go call the resolver proved bound outside the module (the CLI --uses' rule)
         }
         if( r.lang == Lang::Markdown )
         {
@@ -4080,6 +4088,15 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
 }
         return a.in < b.in; } );
     rankUseSites( ing, ix.g, sites );   // cut-fix C: the CLI --uses order, shared — the cap drops the lightest sites
+    // METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's by-name load literals, after every other row (this twin lists no hedged
+    // alias rows, so they are the tail, where the CLI puts them ahead of its hedged ones)
+    const GpuNameBound usNameBound = gpuNameBound( ing, defs, sym, /*wantStrings=*/true, /*useMemo=*/true );
+    for( const NameStringSite& ns : usNameBound.strings )
+    {
+        std::string in = ns.from < ing.symbols.size() ? canonicalIdForEmit( ing, ing.symbols[ ns.from ], ing.realPaths.empty() ? std::string_view( root ) : std::string_view() )
+                                                      : std::string();
+        sites.push_back( { ns.fileId, ns.line, RefRole::Read, std::move( in ), ns.from, true } );
+    }
 
     const PageWindow  upw           = pageWindow( sites.size(), effectiveRowCap( page.limit, kUseSiteRowCap ), page.offset );
     const std::size_t upageRows     = upw.end - upw.begin;
@@ -4111,7 +4128,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         const std::string path = ex( up );
         const std::string in   = ex( u.in );   // §P8: MCP twin of the CLI --uses rename
         const std::string_view inAt = useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin );   // CALLER-RANGE: in_at= beside in_id=, as the CLI
-        grouper.add( UseRowFields{ refRoleTag( u.role ), path, u.line, in, inAt } );
+        grouper.add( UseRowFields{ u.nameString ? "string" : refRoleTag( u.role ), path, u.line, in, inAt } );
     }
     grouper.finish();
     rw::MemoryStream stream;
@@ -4134,6 +4151,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
+                    + gpuNameBoundLegend( usNameBound, GpuNameBoundVerb::Uses )   // METAL-NAMEBOUND: exactly when the root carries name_bound=, as the CLI
                     + usDefs.legend   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
                     + usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
                     + std::string( useEnclosingRangeLegend( usInAt ) )   // CALLER-RANGE: exactly when a row carries in_at=, as the CLI
@@ -4151,7 +4169,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const std::string  usRootAttr   = usSingleRoot ? ( " root=\"" + ex( root ) + "\"" ) : std::string();
     rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}>",
                   ex( symbol ).c_str(), defs.size(), external ? 1 : 0, sites.size(), unindexedRolesAttrXml( usUnindexed ),
-                  memberDeclScanAttrXml( usDeclCapped ), usRootAttr.c_str(), upage,
+                  memberDeclScanAttrXml( usDeclCapped ) + std::string( gpuNameBoundAttrXml( usNameBound ) ), usRootAttr.c_str(), upage,   // METAL-NAMEBOUND: where the CLI root carries it
                   graphCountFloorAttrXml( ix.g ).c_str(),
                   ( valueRefsDepthAttrXml( ing, usDepthCut, VrRender{ usSingleRoot, usRootPrefix } )
                     + declinedLiteralCallsAttrXml( declinedLiteralCalls ) ).c_str(),   // of= echoes the selector as TYPED (an @-seed stays an @-seed)
@@ -5415,6 +5433,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
     // fullDistribution under --limit/--offset). `noRoute` is the CLI --no-route over MCP.
     const std::size_t explorePruneK = ( pageLimit > 0 || pageOffset > 0 ) ? 0 : std::size_t( kForLensDefaultTopN );
     LensRankRequest   req           = mcpLensRequest( root, noRoute, explorePruneK );
+    req.allowWorktreePrior          = ing.realPaths.empty();
     req.given                       = form.given;   // GIVEN: the CLI --pack-task --given twin
     req.mentionRootAttr             = false;   // explore's root carries no mention_anchored= for the note to point at
     req.tracePinRootAttr            = false;   // ...nor trace_pin=

@@ -1536,6 +1536,8 @@ struct Reference : RefColdFields
     //   is the field of a member access, and memberRoot is the receiver chain's ROOT identifier as written (`crypto` for
     //   `crypto.subtle.verify()`, `this`, a package alias), "" when the root is not an identifier (a call, a literal,
     //   `new X()`). Read only by graph.h's FalseEdgeRules. false/"" for every other language and every non-call ref.
+    //   PHP (#552) writes memberRoot alone, on a static call whose class is one plain name (`Real` for `Real::build()`): memberCall
+    //   stays false, so the site still reads as bare to every rule above, and graph.h renamedReceiverPin looks an alias up in it.
     rw::InternedText memberRoot;   // MEM-R1a: a 4 B pool id like the three above (a name, an alias, a scope path: never a position)
     // FE-B (test/receiverevidencecheck.sh): the rest of a member call's receiver chain, for the receiver-evidence rule
     //   (graph.h ReceiverEvidence). memberPath is the member names BETWEEN memberRoot and the callee, '.'-joined —
@@ -1618,6 +1620,15 @@ inline std::string_view rustWrittenQualifierOf( const Reference& r ) noexcept
 inline bool forwardCounts( const Reference& r, std::uint32_t refIndex, std::span<const std::uint32_t> keptForwards ) noexcept
 {
     return !r.forwarded || rw::sortutil::binarySearch( keptForwards, refIndex );
+}
+
+// USES-EXTERNAL-CREDIT: a Go call the resolver refused because its package's import path lies outside the module (`uniseg.StringWidth( s )`
+// beside an in-tree StringWidth) is no use-site of the in-tree namesake: --callers lists no such call, and --uses (CLI and MCP) and the LSP
+// references read the same verdict. `externalCallSites` is Graph::externalCallSites (ascending ing.references indices); a reader with no
+// graph passes none and every call stays name-matched.
+inline bool externalCallSkipped( const Reference& r, std::uint32_t refIndex, std::span<const std::uint32_t> externalCallSites ) noexcept
+{
+    return r.role == RefRole::Call && rw::sortutil::binarySearch( externalCallSites, refIndex );
 }
 
 // A Ruby call whose RECEIVER the code builds (parser version 132, test/rubytypedrecvcheck.sh): `c = Client.new` then `c.get`,

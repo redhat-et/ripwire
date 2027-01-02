@@ -154,19 +154,8 @@ inline void RubyGroupSelf::noteAncestors( const IngestResult& ing, const Constan
             open.push_back( *constant );
         }
     }
-    while( !open.empty() )
-    {
-        const std::string from = std::move( open.back() );
-        open.pop_back();
-        for( const auto& edge : constants.edgesOf( from ) )
-        {
-            if( Constants::handsOn( edge ) && ancestors.insert( edge.fqn ).second )
-            {
-                mixins.try_emplace( std::string( namesplit::afterLast( edge.fqn, "::" ) ) );   // a name with no written path: `ancestors` says where
-                open.push_back( edge.fqn );
-            }
-        }
-    }
+    // a name with no written path: `ancestors` says where
+    constants.handOn( std::move( open ), ancestors, [ & ]( const std::string& fqn ) { mixins.try_emplace( std::string( namesplit::afterLast( fqn, "::" ) ) ); } );
 }
 
 inline bool RubyGroupSelf::mixesPath( const std::string& owner, std::string_view path ) const

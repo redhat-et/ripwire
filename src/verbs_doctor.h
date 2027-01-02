@@ -487,6 +487,7 @@ inline std::string doctorRichVerbRoster()
     static const Probe kProbes[] = {
         { "for",             []( rw::Config& c ) { c.forTask     = "x"; } },
         { "uses",            []( rw::Config& c ) { c.usesSym     = "x"; } },
+        { "safe-delete",     []( rw::Config& c ) { c.safeDeleteSym = "x"; } },
         { "metrics",         []( rw::Config& c ) { c.metrics     = true; } },
         { "exemplar",        []( rw::Config& c ) { c.exemplar    = "x"; } },
         { "context-ratio",   []( rw::Config& c ) { c.contextRatio  = true; } },

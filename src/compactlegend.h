@@ -1271,6 +1271,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // uses: src/verbs_navigate.h (the <uses> root emit)
     { "defs", "defs=N: definitions the selector matched; qualify file:name to narrow the call sites", false, "uses", MapHeaderRead::No, {}, "uses" },
     { "external", "external=1: of= has no definition in the indexed tree under any spelling (stdlib/third-party)", false, "uses", MapHeaderRead::No, {}, "uses" },
+    // METAL-NAMEBOUND (gpunamebound.h): a GPU entry point's answers on the three verbs that read it; present only there
+    { "name_bound", "name_bound=1: a definition of this name is a GPU entry point (CUDA __global__, Metal kernel/vertex/fragment) a host can bind by a name string the call graph does not walk", false, "uses", MapHeaderRead::No, {}, "uses" },
+    { "role", "<u role=string>: a string literal that is exactly the name and a whole call argument, in a non-test C/C++/ObjC/Swift/Python/Rust file; in count=", true, "u", MapHeaderRead::No, "string", "uses" },
+    { "name_bound", "name_bound=1: a definition of this name is a GPU entry point (CUDA __global__, Metal kernel/vertex/fragment) a host can bind by a name string the call graph does not walk", false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "name_bound", "name_bound=1: a definition of this name is a GPU entry point (CUDA __global__, Metal kernel/vertex/fragment) a host can bind by a name string the call graph does not walk; uses= also counts string literals that are exactly the name and a whole call argument, in non-test C/C++/ObjC/Swift/Python/Rust files", false, "safe-delete", MapHeaderRead::No, {}, "safe-delete" },
+    { "name_bound_unread", "name_bound_unread=1: a file the GPU entry-point check needed was unreadable, or its string scan stopped short: name_bound= may be missing, string uses are a floor", false, "uses", MapHeaderRead::No, {}, "uses" },
+    { "name_bound_unread", "name_bound_unread=1: a file the GPU entry-point check needed was unreadable, or its string scan stopped short: name_bound= may be missing, string uses are a floor; with nothing else found risk=unmodelled, next= the literal grep", false, "safe-delete", MapHeaderRead::No, {}, "safe-delete" },
     // cochange: src/verbs_report.h emitCochangePairs (repo-wide, <cochange pairs=> + <pair>), coPairAttr in src/gitmine.h
     { "pairs", "pairs=N: file pairs with 3+ shared commits in window= (after min_recur), surprising or not", false, "cochange", MapHeaderRead::No, {}, "cochange" },
     { "sub_windows", "sub_windows=N: equal-commit-count slices of window=; the denominator of recur=", false, "cochange", MapHeaderRead::No, {}, "cochange" },
@@ -1386,7 +1393,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "reads_next", "reads_next=: the uses verb on the top hit's carrier, the call that lists the reads reads_skipped= left out", false, "grep", MapHeaderRead::No, {}, "grep" },
     // count-floor + CALLSITE-LINE on safe-delete (src/verbs_navigate.h runSafeDelete): root markers beside the counts they qualify.
     { "callers_floor", "callers_floor=1: callers= and impact_reaches= may be short (a declined, unbound or value use, or a kind read not called); not proof of more", false, {}, MapHeaderRead::No, {}, "safe-delete" },
-    { "uses_floor", "uses_floor=1: this kind's reads and type mentions are not indexed in this run; uses= does not count them", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    { "uses_floor", "uses_floor=1: uses= may miss this kind's type mentions, and reads where its language indexes none", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    // PR #1223 review: the macro ceiling's cut of uses=, as --uses carries it on count=
+    { "via_macro_capped", "via_macro_capped=N: N more sites reach sym= via a macro, not in uses= (one per file per macro, at most 16 files)", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    { "via_macro_next", "via_macro_next=: lists the macro with most of them whole", false, {}, MapHeaderRead::No, {}, "safe-delete" },
     { "risk", "risk=unmodelled: nothing found, but the counts cannot see this kind's uses; next= lists them", false, "safe-delete", MapHeaderRead::No, "unmodelled", "safe-delete" },
     // TIER-FOLLOWUP: the value whose meaning a reader cannot guess from untested-radius beside it
     { "risk", "risk=tests-only: every symbol in the transitive radius is a test definition (radius_tests=); no production caller was found in the resolved graph", false, "safe-delete", MapHeaderRead::No, "tests-only", "safe-delete" },

@@ -2162,15 +2162,67 @@ inline bool swiftLayoutClosesBefore( std::string_view src, std::size_t ownerStar
 inline constexpr std::array<std::string_view, 4> kSwiftTypeDeclKinds = { "class_declaration", "protocol_declaration", "typealias_declaration",
                                                                         "associatedtype_declaration" };
 
+// The member definitions an `extension T { … }` body can hold (queries/swift/tags.scm captures each).
+inline constexpr std::array<std::string_view, 5> kSwiftMemberDeclKinds = { "function_declaration", "property_declaration", "init_declaration",
+                                                                          "deinit_declaration", "subscript_declaration" };
+
+// The type the sugared extended type of `extension [T]` / `extension [K: V]` / `extension T?` names; "" for any other name node.
+inline std::string_view swiftSugarTypeOf( TSNode name ) noexcept
+{
+    const char* t = ts_node_type( name );
+    return kindIs( t, "array_type" ) ? "Array" : kindIs( t, "dictionary_type" ) ? "Dictionary" : kindIs( t, "optional_type" ) ? "Optional" : "";
+}
+
+// Swift (lang-apple audit S1): the type an EXTENSION member belongs to, read off its nearest owner: the last segment of the
+// extended type as written (`extension A.B where …: P` → "B", the immediate-segment contract of swiftTypeOwnerOf), or the
+// sugar's type (`extension [Int]` → "Array"). The type need not be in the tree (`extension Array`): the scope names it, and nothing
+// defines it. "" when the nearest owner is a type BODY (that member's owner is its container, as before), a function or closure
+// (a local), none (top level), or an ERROR node, and for an unindented member the layout closed the extension above
+// (swiftLayoutClosesBefore, the rule swiftTypeOwnerOf applies to a recovered type). A property is no owner of its own, but a
+// definition inside one (a `func` in a computed getter, a setter or an observer body) is a local of that body, never a member.
+inline std::string swiftExtensionMemberOwnerOf( TSNode def, TSNode nameNode, std::string_view src )
+{
+    for( TSNode p = parentOf( def ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        if( ts_node_is_error( p ) || kindIs( ts_node_type( p ), "property_declaration" ) )
+        {
+            return {};
+        }
+        const bool typeDecl = kindIs( ts_node_type( p ), "class_declaration" );
+        if( !typeDecl && !swiftOwnerNameOf( p, src ) )
+        {
+            continue;   // a body, a statement, an `#if` block: no owner of its own
+        }
+        const TSNode name = typeDecl ? fieldChild( p, NodeField::Name ) : TSNode{};
+        if( ts_node_is_null( name ) || kindIs( ts_node_type( name ), "type_identifier" ) )
+        {
+            return {};   // a type body, a function, init, subscript or closure: not an extension
+        }
+        const std::size_t at = ts_node_start_byte( nameNode );
+        if( ts_node_has_error( p ) && lineIndentAt( src, at ).indent == 0 && swiftLayoutClosesBefore( src, ts_node_start_byte( p ), at ) )
+        {
+            return {};
+        }
+        const std::string_view sugar = swiftSugarTypeOf( name );
+        return !sugar.empty() ? std::string( sugar )
+             : kindIs( ts_node_type( name ), "user_type" ) ? finalSegment( swiftWrittenTypePath( name, src ) ) : std::string();
+    }
+    return {};
+}
+
 // Swift (DefScopeWalker::SwiftTypes, #1153 review): a nested TYPE's immediate owner (swiftOwnerNameOf of the nearest owner above it,
 // or, under an ERROR node the parse recovered, the header the layout shows: swiftOwnerFromLayout),
 // the IMMEDIATE-segment contract every scope walker keeps (`struct A { struct B { struct C {} } }` → C's "B"). graph.h
 // siblingPathAdmits reads it to match an `extension A.B: P` against the type it names. A function-local type scopes to its
-// function and a closure-local one to "{closure}", so neither reads as top-level. "" for a top-level type and for every definition
-// that is no type: a member keeps no scope, as before.
+// function and a closure-local one to "{closure}", so neither reads as top-level. "" for a top-level type. A member of an
+// extension scopes to the extended type (swiftExtensionMemberOwnerOf); a member of a type body keeps no scope, as before.
 inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
 {
     const TSNode def = parentOf( nameNode );
+    if( !ts_node_is_null( def ) && isOneOf( ts_node_type( def ), kSwiftMemberDeclKinds ) )
+    {
+        return swiftExtensionMemberOwnerOf( def, nameNode, src );
+    }
     if( ts_node_is_null( def ) || !isOneOf( ts_node_type( def ), kSwiftTypeDeclKinds ) )
     {
         return {};
@@ -2628,34 +2680,8 @@ inline bool csharpNodeCarriesTestAttr( TSNode n, std::string_view src ) noexcept
     } );
 }
 
-// Python's rule, written as its own pass because the two halves are ORDERED: a `def test_*` counts
-// only at MODULE level (the pytest convention), so the enclosing-class question must be answered
-// before the name question. Walking outward once and testing names as they appear would mark a method
-// named `test_bar` inside a production class — precisely the over-trigger this shape forbids.
-inline bool pythonInFileTestScope( TSNode defNode, std::string_view src ) noexcept
-{
-    bool enclosedByClass = false;
-    for( TSNode n = defNode; !ts_node_is_null( n ); n = parentOf( n ) )
-    {
-        if( !kindIs( ts_node_type( n ), "class_definition" ) )
-        {
-            continue;
-        }
-        if( pyTestClassName( nodeTextOf( fieldChild( n, NodeField::Name ), src ) ) )
-        {
-            return true;    // a member of a Test* class, at any nesting depth
-        }
-        enclosedByClass = true;
-    }
-    if( enclosedByClass || !kindIs( ts_node_type( defNode ), "function_definition" ) )
-    {
-        return false;
-    }
-    return nodeTextOf( fieldChild( defNode, NodeField::Name ), src ).rfind( "test_", 0 ) == 0;
-}
-
-// Is `pred` true of `node` itself or of any of its ancestors? Three of the four in-file test rules ask
-// exactly that and differ ONLY in the predicate, so the walk lives here once. Written after
+// Is `pred` true of `node` itself or of any of its ancestors? The in-file test
+// scopes (inFileTestScope, below) and the recovered bit ask exactly that, so the walk lives here once. Written after
 // --quality-delta flagged the first hand-rolled copy as a 101-token clone of yamlKeyCaptureDropped's
 // unrelated ancestor scan — the detector was right that the loop is one body, and three more copies of
 // it would have been three more.
@@ -2694,64 +2720,66 @@ inline std::uint8_t parseRecoveredBits( TSNode defNode, SymKind kind, Lang lang,
     return isContainerShape ? extent::kRecoveredContainer : extent::kRecoveredOrphan;
 }
 
-// Rust: the def itself, or any enclosing `mod`/`fn`, carries a test attribute.
-inline bool rustInFileTestScope( TSNode defNode, std::string_view src ) noexcept
+// Python `class Test*`: the class and every def under it, at any depth.
+inline bool pyClassIsTest( TSNode cls, std::string_view src ) noexcept
 {
-    return anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept
-                                       {
-                                           const char* t = ts_node_type( n );
-                                           return    ( kindIs( t, "mod_item" ) || kindIs( t, "function_item" ) )
-                                                  && rustItemCarriesTestAttr( n, src );
-                                       } );
+    return pyTestClassName( nodeTextOf( fieldChild( cls, NodeField::Name ), src ) );
+}
+
+// Python `def test_*` with no class around it (the pytest convention): a method named `test_bar` of a production class is not a test.
+inline bool pyDefIsModuleTest( TSNode def, std::string_view src ) noexcept
+{
+    return nodeTextOf( fieldChild( def, NodeField::Name ), src ).starts_with( "test_" )
+        && !anySelfOrAncestor( def, []( TSNode n ) noexcept { return kindIs( ts_node_type( n ), "class_definition" ); } );
 }
 
 // JS/TS: the harness block is a CALL whose callee is one of three bare identifiers, and the def is
 // declared somewhere inside its arguments. The member forms (`it.only`, `test.each`, `describe.skip`)
 // are a DOCUMENTED GAP, not an oversight — they need their own probe and gate arm, and the bare forms
 // are what the measured corpora spell.
-inline bool jsInFileTestScope( TSNode defNode, std::string_view src ) noexcept
+inline bool jsCallIsTestBlock( TSNode call, std::string_view src ) noexcept
 {
-    return anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept
-                                       {
-                                           if( !kindIs( ts_node_type( n ), "call_expression" ) )
-                                           {
-                                               return false;
-                                           }
-                                           const std::string_view callee = nodeTextOf( fieldChild( n, NodeField::Function ), src );
-                                           return callee == "describe" || callee == "it" || callee == "test";
-                                       } );
+    const std::string_view callee = nodeTextOf( fieldChild( call, NodeField::Function ), src );
+    return callee == "describe" || callee == "it" || callee == "test";
 }
 
-// C#: the def itself, or an enclosing declaration, carries a test-marking attribute list.
-inline bool csharpInFileTestScope( TSNode defNode, std::string_view src ) noexcept
+// The in-file test conventions, one row per node kind that can open a test scope (#356, 11a). `marks` reads the node; `reach` is the
+// kScopeOwners column: a Python `def test_*` marks itself alone, every other row marks what it encloses too. A C# attribute list
+// hangs off any declaration, so its row takes every kind. A language joins with a row, never with a branch.
+struct TestScopeRow
 {
-    return anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept { return csharpNodeCarriesTestAttr( n, src ); } );
-}
+    Lang             lang;
+    std::string_view kind;   // "" = every kind
+    ScopeReach       reach;
+    bool ( *marks )( TSNode node, std::string_view src ) noexcept;   // nullptr = the kind alone says it
+};
+inline constexpr std::array<TestScopeRow, 8> kTestScopes = { {
+    { Lang::Rust, "mod_item", ScopeReach::SelfAndInside, rustItemCarriesTestAttr },        // `#[cfg(test)] mod`
+    { Lang::Rust, "function_item", ScopeReach::SelfAndInside, rustItemCarriesTestAttr },   // `#[test] fn`
+    { Lang::Python, "class_definition", ScopeReach::SelfAndInside, pyClassIsTest },
+    { Lang::Python, "function_definition", ScopeReach::SelfOnly, pyDefIsModuleTest },
+    { Lang::TypeScript, "call_expression", ScopeReach::SelfAndInside, jsCallIsTestBlock },
+    { Lang::JavaScript, "call_expression", ScopeReach::SelfAndInside, jsCallIsTestBlock },
+    { Lang::CSharp, "", ScopeReach::SelfAndInside, csharpNodeCarriesTestAttr },            // `[Fact]` / `[Test]` / `[TestMethod]`
+    { Lang::Zig, "test_declaration", ScopeReach::SelfAndInside, nullptr },
+} };
 
 // The one entry point: is this def (or an enclosing scope of it) test code by an IN-FILE convention?
-// A language with no modeled convention returns false and keeps path-only classification — a zero
-// here means "no in-file convention found", never "this is production" (filter.h::isTestSymbol ORs
-// the path signal back in). One flat dispatch, one walk per language: the rules have genuinely
-// different SHAPES (Rust reads preceding siblings, Python must answer the enclosing-class question
-// before the name question, JS/TS reads a callee, C# reads child attribute lists, Zig tests are
-// `test_declaration` nodes), so folding them into a single loop bought a nested language test on
-// every ancestor and nothing else.
+// A language with no row returns false and keeps path-only classification — a zero here means "no
+// in-file convention found", never "this is production" (filter.h::isTestSymbol ORs the path signal
+// back in). A language without a row pays no walk.
 inline bool inFileTestScope( TSNode defNode, std::string_view src, Lang lang ) noexcept
 {
-    if( ts_node_is_null( defNode ) )
+    const auto isOfLang = [ lang ]( const TestScopeRow& row ) noexcept { return row.lang == lang; };
+    return std::ranges::any_of( kTestScopes, isOfLang ) && anySelfOrAncestor( defNode, [ & ]( TSNode n ) noexcept
     {
-        return false;
-    }
-    switch( lang )
-    {
-        case Lang::Rust:       return rustInFileTestScope( defNode, src );
-        case Lang::Python:     return pythonInFileTestScope( defNode, src );
-        case Lang::TypeScript:
-        case Lang::JavaScript: return jsInFileTestScope( defNode, src );
-        case Lang::CSharp:     return csharpInFileTestScope( defNode, src );
-        case Lang::Zig:        return anySelfOrAncestor( defNode, []( TSNode n ) noexcept { return kindIs( ts_node_type( n ), "test_declaration" ); } );
-        default:               return false;
-    }
+        const std::string_view kind( ts_node_type( n ) );   // one strlen per ancestor, then a compare per row
+        return std::ranges::any_of( kTestScopes, [ & ]( const TestScopeRow& row ) noexcept
+        {
+            return isOfLang( row ) && ( row.kind.empty() || row.kind == kind ) && ( row.reach == ScopeReach::SelfAndInside || ts_node_eq( n, defNode ) )
+                && ( row.marks == nullptr || row.marks( n, src ) );
+        } );
+    } );
 }
 
 // ---- a FUNCTION-LOCAL definition: a name bound inside another function's body ----------------------------------

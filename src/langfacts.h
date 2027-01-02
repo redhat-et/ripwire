@@ -99,14 +99,16 @@ enum class DefScopeWalker : std::uint8_t
     Zig,      // methods and nested types inside const-bound struct/enum/union/opaque containers (zigEnclosingScopeOf)
     SystemVerilog,   // the enclosing class/package/module/interface/program, or an out-of-body `Cls::m`'s class (svEnclosingScopeOf)
     SwiftTypes,      // #1153: a nested TYPE's immediate owner (a type, the extended type of an extension, a function), so an
-                     //   `extension A.B: P` names it (graph.h siblingPathAdmits); a member records none, so P2-D and the other scope
-                     //   readers see Swift members as before (an empty scope proves no package level: Swift records no filePackage)
+                     //   `extension A.B: P` names it (graph.h siblingPathAdmits); an EXTENSION member the extended type's last segment
+                     //   (audit S1: `T.m` selects it, a receiver call binds it); a type-body member records none and keeps its owner by
+                     //   containment, as before (an empty scope proves no package level: Swift records no filePackage)
 };
 
 /// How a bare call written through a RENAMED import (`import a.f as g; g()`) is pinned to what it imports (graph.h, #487). None: the
 /// language has no rename the resolver reads. Python: `from m import f as g`, read by pythonRenamedImportPin from the Import records.
-/// DeclaredContainer: the import's path names a container the tree declares (a Kotlin `package`), and renamedImportPin keeps the
-/// definitions of the member that container declares, read from the TypeImport records (`import a.build as make`).
+/// DeclaredContainer: the import's path names a container the tree declares (a Kotlin `package`, a PHP `namespace`), read from the
+/// TypeImport records. renamedImportCallee: renamedImportPin keeps the definitions of the member that container declares (`import
+/// a.build as make`). renamedImportReceiver: renamedReceiverPin keeps the methods of the class it declares (`use Lib\Real as R`).
 enum class RenamedImport : std::uint8_t
 {
     None,
@@ -535,6 +537,12 @@ struct LangFacts
     /// The renamed import names the CALLEE itself (`import a.build as make; make()`), not a receiver's type. Kotlin.
     bool renamedImportCallee = false;
 
+    /// The renamed import names the class a static call is written on (`use Lib\Real as R; R::build()`; graph.h renamedReceiverPin, #552). PHP.
+    bool renamedImportReceiver = false;
+
+    /// Class and namespace names are read without case (`use lib\real as R` is `Lib\Real`; graph.h spellTargetsAsDeclared, #552). PHP.
+    bool classNamesAnyCase = false;
+
     /// C, C++, Objective-C: a file sees every file its #includes reach, transitively (a header's own #include is in force in
     /// the includer), so the by-name hedge's import rule (pathgaps.h NamesakeRule, K5 rule 2b) follows the include closure;
     /// every other language's import names one module, so that rule reads the direct import edge only.
@@ -544,6 +552,11 @@ struct LangFacts
     /// it names neither the declaration nor a same-spelled definition — so it binds nothing (FC3: the LocalBindKind::JsRebind
     /// records of ingest_jsimports.h captureJsRebindFacts, read by graph.h buildGraph).
     bool writtenBindingUndecided = false;
+
+    /// Swift: a bare call by a name a parameter, closure parameter or local declares where the call sits (`run { send in send(1) }`,
+    /// `func f(make: () -> T) { make() }`, `let g = …; g()`) calls that value — never a same-spelled definition — so it binds nothing
+    /// (unresolved=). Read off FE-B's spanned local evidence (receiverevidence.h localSeenAt) in resolveworker.h.
+    bool localHidesBareCall = false;
 
     /// How a written seed prefix names this language's module (WrittenModuleRule above).
     WrittenModuleRule writtenModule = WrittenModuleRule::FilePath;
@@ -735,6 +748,14 @@ struct LangFacts
     /// C, C++, Rust, Go: --edit-check reads each definition's accepted arity range off its signature text with this reader
     /// (editcheckarity.h editCheckArityFromSignature); every other language keeps ingest's arityExact answer.
     ArityReader arityReader = ArityReader::None;
+
+    /// Swift: the grammar has NO parameter-list node. A def's formal parameters are its own direct children of this kind (Swift's
+    /// function_declaration, protocol_function_declaration, init_declaration and subscript_declaration splice the list's `(`,
+    /// `parameter`s, `,` and `)` into the def), so the params= count reads them there (ingest_metrics.h countDefChildParams)
+    /// instead of searching for a list. Each `parameter` is one, whatever its labels, `inout`, `...` or `= default` (the
+    /// default is a sibling, not a `parameter`); a closure's own `lambda_parameter`s sit inside its literal, never directly
+    /// under the def. Empty = the language counts its parameter-list node (countParams).
+    std::string_view defChildParams = {};
 
     /// C, C++ (local-variable-indexing plan Phase 1 MVP scope, docs/LOCALS_INDEXING.md): a function's `locals` count is measured and
     /// reported. C/C++ only: it has the highest locals/function ratio in the survey (5-15/fn vs 3:1 Python, 0.2-0.8 Go/Rust), and
@@ -989,8 +1010,8 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Rust, .defScopeWalker = DefScopeWalker::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
       .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
       .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords, .packageWords = kApiRustPackage, .packageDirs = kApiRustBinDirs, .programFiles = kApiRustProgramFiles, .libraryTarget = true }, .decoratorForm = DecoratorForm::HashBracket, .attributesAboveDef = true },
-    { .lang = Lang::Swift, .defScopeWalker = DefScopeWalker::SwiftTypes, .implementorTieNeedsSameFile = true, .implementorWrittenPath = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
+    { .lang = Lang::Swift, .defScopeWalker = DefScopeWalker::SwiftTypes, .implementorTieNeedsSameFile = true, .implementorWrittenPath = true, .localHidesBareCall = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .defChildParams = "parameter", .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C,
       .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kObjCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
@@ -1013,7 +1034,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .staticLinkage = true, .scopeDecidesBareCalls = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
     { .lang = Lang::Toml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Yaml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
-    { .lang = Lang::Php, .basesAsCaptures = true, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true, .subjectDeclKeywords = kPhpSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords }, .decoratorForm = DecoratorForm::HashBracket },
+    { .lang = Lang::Php, .basesAsCaptures = true, .memberSeparator = "::", .renamedImport = RenamedImport::DeclaredContainer, .renamedImportReceiver = true, .classNamesAnyCase = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true, .subjectDeclKeywords = kPhpSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords }, .decoratorForm = DecoratorForm::HashBracket },
     { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls, .evCounted = true, .subjectDeclKeywords = kLuaSubjectKeywords, .api = { .mark = ApiMark::Default, .privateWords = kApiLuaPrivate }, .docBlocks = DocBlockForm::LuaLongComment },
     { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls, .subjectDeclKeywords = kElixirSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiElixirPrivate }, .docBlocks = DocBlockForm::ElixirDocAttribute },
     { .lang = Lang::Dart, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true, .subjectDeclKeywords = kDartSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" }, .decoratorForm = DecoratorForm::AtSigil, .attributesAboveDef = true },

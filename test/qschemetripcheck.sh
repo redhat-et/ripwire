@@ -34,9 +34,28 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
-# 2026-12-31, #1182 (Swift flag after an order comparison): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
-#   kIngestParserVerMirror 480 -> 482 (placeholder, rich 483): the Swift steering walk reads what follows `a < b &&`.
-#   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 925d32d688…537e379895.
+# 2027-01-02, #1182 (Swift flag after an order comparison, merged with main 61a6f3e77): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 498 -> 510 (PLACEHOLDER above the open PRs' 508; rich 511; the landing renumbers): the Swift steering walk reads what follows `a < b &&`.
+#   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 899cb7e047…f0af4da01a.
+# 2026-12-31, lane/qd-kinds-8, rebased on main ef90f654e (QD-KINDS step 8, refactor only): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
+#   per-symbol tangle call, recordTangleOf( snap, key, ing, s ) -> tangle_kind::record( ing, s, key, snap ). The recorder (and the
+#   recordTangle / tangleRecorded it calls) moved word for word into src/qdkind_tangle.h; the packed record and its I/O stay in
+#   quality.h. The tangle record means what it meant: kQSnapCacheScheme, kCacheVersion and kParserVer unchanged. Hash ae884e7959…fdbeeed47f.
+# 2026-12-31, lane/qd-kinds-7, rebased on main ef90f654e (QD-KINDS step 7, refactor only): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
+#   dead-code call, addDeadSet( snap, ..., macroIds, facts.deadEvidence( ing ) ) -> deadcode_kind::record( ..., facts, snap ). The builder's
+#   body moved word for word into src/qdkind_deadcode.h (the same predicate, keys and order; it reads Facts::macroIds and
+#   Facts::deadEvidence itself). The dead set means what it meant: kQSnapCacheScheme, kCacheVersion and kParserVer unchanged.
+#   addDeadSet was never in the manifest, and the record body still is not (it lives outside quality.h). Hash 1ecfe463dd…34a590e564.
+# 2026-12-31, #552 PHP `use .. as`: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror
+#   496 -> 498 (placeholder above main's 496, whose rich tag is 497; rich 499) with their history comments: a PHP file now records its aliased
+#   class imports, its namespaces and the class a static call names. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 5ea4d8caa1…cd405e8f73.
+# 2026-12-31, lane SWIFT-EXT (audit S1, Swift extension members owned by the extended type; rebased on main 20d77f9b1): RE-PINNED with
+#   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 484 -> 496 (PLACEHOLDER, rich 497; the landing renumbers).
+#   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash e4c819fd51…05e814c188.
+# 2026-12-31, fix/swift-params (S4, port of lane swift-params-073, rebased on main cff13912c): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
+#   kParserVer and kIngestParserVerMirror 480 -> 484 (PLACEHOLDER above main's 480 and the open PR's 482 (#1190); rich 485; the landing
+#   renumbers): a Swift callable's params= counts the def's own `parameter` children (ingest_metrics.h countDefChildParams).
+#   kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash e5002f80b5…3467c54598.
 # 2026-12-31, train/community-1230 (#1168 landed after #1166 on main 597bca6ca): RE-PINNED with UPDATE_GOLDEN=1. Watched text:
 #   kParserVer and kIngestParserVerMirror 478 -> 480 (rich 481), the landing number above #1166's 478; the PR's 474 placeholder
 #   (entry below) sat above 464. kCacheVersion 66 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 00f4e97ce3…33071cd4f1.

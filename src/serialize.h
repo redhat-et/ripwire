@@ -2719,7 +2719,7 @@ inline constexpr const char* kDeclinedMapLegend =
 // The builtin-method name gate's declines (graph.h BuiltinMethodGate) ride the same declined= count; this clause is charged
 // only to a map where the gate declined at least one call, so a map the gate never touched keeps its bytes.
 inline constexpr const char* kDeclinedGateMapLegend =
-    "<!-- hdr:declined=also-counts-builtin-type-method-calls(dict.get,list.append)whose-bound-targets-classes-the-callers-file-never-names -->";
+    "<!-- hdr:declined=also-counts-builtin-or-framework-method-calls(dict.get,list.append,rel.where)whose-bound-targets-classes-the-callers-file-never-names -->";
 // The standard-member gate's declines (graph.h StdMemberGate) ride the same declined= count; charged only to a map where
 // that gate declined at least one call, so a map it never touched keeps its bytes. No '>' and no double hyphen inside.
 // The Rust floor is the clause's own "on-a-receiver-no-rule-tied-to-an-in-tree-class" (a Rust receiver no rule typed is one);
@@ -7577,7 +7577,9 @@ struct CandidateProvenance
     bool          weak     = false;     // §P5: the top raw lexical score is below the confidence threshold
     const char*   docTier  = nullptr;   // the QUERY-SHAPE document demotion (filter.h shapeDocTierTag); nullptr ⇒ absent
     const std::vector<std::uint8_t>* noiseKindOfFile = nullptr;   // NOISE-TIERS (fornoisetier.h NoiseKind per file); null/empty ⇒ no noise= column
+    enum class WorktreePriorTag : std::uint8_t { None, Applied, Unavailable };
     std::string_view noiseTiers;        // NOISE-TIERS: "amalgam:2,vendored:31" — what the tiers lowered; empty ⇒ noise_tiers= absent
+    WorktreePriorTag worktreePrior = WorktreePriorTag::None;
 };
 
 // The root element's opening tag. §A4f — what each attribute means, once:
@@ -7606,6 +7608,8 @@ inline std::string candidatesRootTag( std::size_t keep, std::size_t corpusCount,
     }
     if( prov.docTier ) { tag += " doc_tier=\"";  tag += prov.docTier;  tag += "\""; }
     if( !prov.noiseTiers.empty() ) { tag += " noise_tiers=\"";  tag += prov.noiseTiers;  tag += "\""; }
+    if( prov.worktreePrior == CandidateProvenance::WorktreePriorTag::Applied ) { tag += " worktree_prior=\"applied\""; }
+    else if( prov.worktreePrior == CandidateProvenance::WorktreePriorTag::Unavailable ) { tag += " worktree_prior=\"unavailable\""; }
     return tag + ">";
 }
 

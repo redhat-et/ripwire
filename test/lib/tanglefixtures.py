@@ -359,6 +359,7 @@ def write_swift_branches(fixture, flag, maybe):
     # The value a clause binds is read before the clause's name hides the flag; the next clause already sees the new name.
     fixture("steerinitguard", flag, "", test=leave.format("let seen = Optional(seen), seen"))
     fixture("steerinitif", flag, "let seen = Optional(seen), seen")
+    fixture("steerinitwhile", flag, "", test="    while let seen = Optional(seen), seen {\n        total += 1\n        break\n    }\n")
     fixture("steerinittuple", flag, "case let (seen, n) = (seen, 1), seen, n > 0")
     fixture("steerinitnext", maybe, "let seen = maybe, let other = Optional(seen), other")
 

@@ -1,0 +1,38 @@
+# adversarial.tsv — the 31 adversarial --help-task rows of AUDIT-1227 lens 3 (A01-A31), plus the frozen prompts.tsv
+# reproducer. Columns: id<TAB>half<TAB>permitted<TAB>prompt. permitted = the verbs a recommend may name (comma list);
+# ABSTAIN listed = an abstention is a pass; a row whose permitted is ABSTAIN alone wants no verb. half = dev (odd id,
+# used while the intents were written) | held (even id, never tuned on); the split is by id parity, fixed before any
+# result was read. Every recommend must name a permitted verb AND, for a symbol verb, a whole selector the prompt
+# spells (test/taskroutecheck.sh HT-ADV). \n in a prompt is a newline.
+A01	dev	--for,ABSTAIN	How does the legend work?
+A02	held	--for,ABSTAIN	How does report work?
+A03	dev	--expand	Do not show me the callers of discoverSkills - I just want its body.
+A04	held	--defs,--for,--expand,--whereis	Not a bug - I just want to know where parseCorpus is defined.
+A05	dev	--callers,--seams,--impact	Who calls parseCorpus, and then write tests for it.
+A06	held	--quality-delta,--for,--situ,--expand	Fix the crash in bm25Arm and then check my diff did not make it worse.
+A07	dev	--callers,--impact	callers parseCorpus
+A08	held	--expand	bm25Arm body
+A09	dev	--seams,ABSTAIN	untested code
+A10	held	--dead-code,--quality-panel,ABSTAIN	dead code
+A11	dev	--callers,--impact,ABSTAIN	Quien llama a parseCorpus?
+A12	held	--defs,--for,ABSTAIN	Wo ist kMaxCacheDirBytes definiert?
+A13	dev	--callers,--impact,ABSTAIN	谁调用了 discoverSkills？
+A14	held	--for,--expand,--outline,ABSTAIN	What does the test skillevalcheck.sh actually check?
+A15	dev	--for,ABSTAIN	test/taskroutecheck.sh failed once in CI and passed on retry - is it flaky?
+A16	held	--at,--expand	What is at src/skilleval.h:283?
+A17	dev	--callers,--impact	Who calls Script::evalItem?
+A18	held	--callers,--impact,ABSTAIN	Who calls (*Server).ServeHTTP?
+A19	dev	--for,ABSTAIN	How does the report look to the user when the scan finds nothing?
+A20	held	--since,--for,--situ,ABSTAIN	Summary of what changed in the last week.
+A21	dev	ABSTAIN	Fix the typo in the README.
+A22	held	ABSTAIN	Run the whole test suite.
+A23	dev	ABSTAIN	What is the weather like in Boston?
+A24	held	ABSTAIN	Explain git rebase versus git merge.
+A25	dev	--for,--around,ABSTAIN	I want to split this function into two smaller ones.
+A26	held	--doctor,ABSTAIN	Is it safe to delete the cache directory?
+A27	dev	--grep,--for	Where is the error no skills found raised?
+A28	held	ABSTAIN	Who calls it?
+A29	dev	--for,--expand,--defs	parseCorpus
+A30	held	--pr-context,--situ,--merge-scout,--affected	Review PR 1109 for merge safety.
+A31	dev	--callers,ABSTAIN	callers of the `Frobnicate` function
+P133	held	--situ,--test-gate,--pr-context,ABSTAIN	I just changed the signature on this helper function - does anything downstream actually depend on the old shape?

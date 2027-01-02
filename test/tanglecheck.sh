@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tanglecheck.sh — QD-TANGLE gate: the tangle kind (rule (b) gates, owner 11-21), its steering-local fact, the D4 best-since ratchet and the
-# QD-CREDIT-ROW <improved> section (STAGE0 2.1-2.8; quality.h appendTangleRows / appendTangleRatchet, qdbestsince.h).
+# QD-CREDIT-ROW <improved> section (STAGE0 2.1-2.8; qdkind_tangle.h tangle_kind::judge / appendTangleRatchet, qdbestsince.h).
 #
 # One seeded C++ repo, four stages (test/lib/tanglefixtures.py): v1 (tagged); a side branch with wip (cuts creep) then c2,
 # merged --no-ff; the working tree (judged).

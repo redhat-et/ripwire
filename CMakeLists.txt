@@ -689,6 +689,7 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     ${RIPWIRE_SRCS}
     test/verify_csr.cpp
     test/verify_pagerank.cpp
+    test/fuzz/fuzz_rank.cpp
     test/verify_radix.cpp
     test/verify_strkern.cpp
     test/verify_os_win32_logic.cpp)
@@ -704,9 +705,9 @@ endif()
 # The global profile uses -ffast-math, but PageRank reductions must not reassociate (the determinism
 # contract's no-reassociation rule — docs/ARCHITECTURE.md §3).
 if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-  set_source_files_properties(src/pagerank.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+  set_source_files_properties(src/pagerank.cpp test/fuzz/fuzz_rank.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()
-  set_source_files_properties(src/pagerank.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math")
+  set_source_files_properties(src/pagerank.cpp test/fuzz/fuzz_rank.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math")
 endif()
 
 # All grammar OBJECT files, gathered once so every target links the same set.
@@ -919,6 +920,17 @@ if(RIPWIRE_TESTS)
   target_link_libraries(ripwire_test_pagerank PRIVATE doctest::doctest)
   add_test(NAME ripwire.pagerank COMMAND ripwire_test_pagerank)
 
+  # Correctness fuzzer replay for PageRank probability mass at shipped defaults (issue #1137).
+  add_executable(ripwire_test_rank_fuzz
+    test/fuzz/fuzz_rank.cpp
+    src/pagerank.cpp
+    src/infra/diagnostics.cpp)
+  target_include_directories(ripwire_test_rank_fuzz PRIVATE src/infra third_party src)
+  target_compile_definitions(ripwire_test_rank_fuzz PRIVATE
+    PROFILE_ENABLED=0
+    RIPWIRE_RANK_FUZZ_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/test/fuzz/corpus/rank")
+  add_test(NAME ripwire.rank_fuzz COMMAND ripwire_test_rank_fuzz)
+
   add_executable(ripwire_test_radix
     test/verify_radix.cpp
     src/infra/diagnostics.cpp)
@@ -955,7 +967,7 @@ if(RIPWIRE_TESTS)
   target_link_libraries(ripwire_test_oswin32logic PRIVATE doctest::doctest)
   add_test(NAME ripwire.oswin32logic COMMAND ripwire_test_oswin32logic)
 
-  foreach(_ripwire_test_target ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
+  foreach(_ripwire_test_target ripwire_test_csr ripwire_test_pagerank ripwire_test_rank_fuzz ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
     ripwire_windows_target(${_ripwire_test_target})   # the manifest too: a test binary runs under the same code page as the product
   endforeach()
 endif()
@@ -1047,9 +1059,9 @@ set(RIPWIRE_RUNTIME_LINK_TARGETS ripwire_probe ripwire)
 # the only ones the libstdc++ header exemption below has anything to say about (the grammars are C).
 set(RIPWIRE_OWNED_CXX_TARGETS ripwire_probe ripwire)
 if(RIPWIRE_TESTS)
-  list(APPEND RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
-  list(APPEND RIPWIRE_RUNTIME_LINK_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
-  list(APPEND RIPWIRE_OWNED_CXX_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
+  list(APPEND RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_rank_fuzz ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
+  list(APPEND RIPWIRE_RUNTIME_LINK_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_rank_fuzz ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
+  list(APPEND RIPWIRE_OWNED_CXX_TARGETS ripwire_test_csr ripwire_test_pagerank ripwire_test_rank_fuzz ripwire_test_radix ripwire_test_strkern ripwire_test_oswin32logic)
 endif()
 # G1's `integer` is a CLANG-ONLY UBSan group (unsigned-integer-overflow, implicit-*-truncation,
 # implicit-integer-sign-change — the defined-but-suspicious conversions, not UB). GCC has no such group
@@ -1725,4 +1737,20 @@ if(RIPWIRE_FUZZ)
     add_ripwire_reader_fuzzer(${_ripwire_reader})
   endforeach()
   add_custom_target(ripwire_reader_fuzzers DEPENDS ${RIPWIRE_FUZZ_READER_TARGETS})
+
+  # Correctness fuzzer list declared ONCE, here; test/g1configcheck.sh derives its expected set from it.
+  set(RIPWIRE_FUZZ_CORRECTNESS rank)
+  set(RIPWIRE_FUZZ_CORRECTNESS_TARGETS)
+  add_executable(ripwire_fuzz_correctness_rank EXCLUDE_FROM_ALL
+    test/fuzz/fuzz_rank.cpp
+    src/pagerank.cpp
+    src/infra/diagnostics.cpp)
+  target_include_directories(ripwire_fuzz_correctness_rank PRIVATE src/infra third_party src)
+  target_compile_definitions(ripwire_fuzz_correctness_rank PRIVATE
+    PROFILE_ENABLED=0
+    RIPWIRE_RANK_FUZZ_LIBFUZZER=1)
+  target_compile_options(ripwire_fuzz_correctness_rank PRIVATE ${RIPWIRE_FUZZ_COMPILE_OPTIONS})
+  target_link_options(ripwire_fuzz_correctness_rank PRIVATE ${RIPWIRE_FUZZ_LINK_OPTIONS})
+  set(RIPWIRE_FUZZ_CORRECTNESS_TARGETS ${RIPWIRE_FUZZ_CORRECTNESS_TARGETS} ripwire_fuzz_correctness_rank)
+  add_custom_target(ripwire_correctness_fuzzers DEPENDS ${RIPWIRE_FUZZ_CORRECTNESS_TARGETS})
 endif()

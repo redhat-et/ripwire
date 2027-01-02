@@ -614,7 +614,7 @@ To decide where a change goes:
 Reviewers look for a new `Lang::` comparison in a shared file, a `<lang>Foo` that `--clones` pairs with another language's `Foo`, and a hook without its reason.
 A clone pair is not proof of one concept: two keyword lists can match token for token and mean different things. Fold them into data, not into one function.
 
-**Most wanted: Rust, C++ and Go.** Most contributions so far have improved Python, TypeScript and Ruby, and those answers improved release over release. Rust, C++ and Go answers have improved less. If you write Rust, C++ or Go, a slice below that touches your language is the most useful place to start. Two earlier ready-to-claim issues are done or taken: the standard-member gate for Rust (#405, train 29) and `--lego` for Go interfaces (#404, @sharmis-tp, PR #455). Still marked **wanted** in the table: 1a for Rust (`use` trees and `mod`), 4c for Go interfaces (#386), 7a for Go `MethodByName` (#375), and 11a for Rust's test-scope walker (#356). 2b for Rust renames is claimed (#445, @SeddonShen). A question ripwire answers badly on a real Rust, C++ or Go repository makes a good issue even without a fix: include the command, what it printed, and what the right answer is.
+**Most wanted: Rust, C++ and Go.** Most contributions so far have improved Python, TypeScript and Ruby, and those answers improved release over release. Rust, C++ and Go answers have improved less. If you write Rust, C++ or Go, a slice below that touches your language is the most useful place to start. Two earlier ready-to-claim issues are done or taken: the standard-member gate for Rust (#405, train 29) and `--lego` for Go interfaces (#404, @sharmis-tp, PR #455). Still marked **wanted** in the table: 1a for Rust (`use` trees and `mod`), 4c for Go interfaces (#386), and 7a for Go `MethodByName` (#375). 2b for Rust renames is claimed (#445, @SeddonShen). A question ripwire answers badly on a real Rust, C++ or Go repository makes a good issue even without a fix: include the command, what it printed, and what the right answer is.
 
 #### Feature families: one shared handler each
 
@@ -680,7 +680,7 @@ review will credit it, but it is never a condition for merging the language.
 | 8. Preprocessing | `retagMacroCallReferences` (`model.h`) for macro calls. Inert regions (quote, discard, comment forms): `inInertRegion` (`ingest_inert.h`) for Elixir's quote and live holes and Clojure's quote/discard/comment filter. | shared. The inert-region walk `inInertRegion` (`ingest_inert.h`) landed with #380 (#357); Elixir and Clojure both use it. | **8a** done (#449, @LaimaWu, PR #456): Clojure's quote/discard filter (`ingest_clojure.h`) uses `inInertRegion`; the private `clojureInert` walk is removed. |
 | 9. Scope and state | `enclosingScopeOf` (`ingest_names.h`); module and global state in `computeNonLocalState` (`nonlocalstate.h`). | duplicated: `rustEnclosingScopeOf` and `kotlinEnclosingScopeOf` are 0.82 similar to the generic walker by `--clones`. | **9a** #356 part 1: one table-driven enclosing-scope walker (scope-owner kinds, how the name is read). S–M; Rust and Kotlin. Read the notes above both functions first: each says why it was kept apart. If a table does not make the code smaller, a written finding that closes the slice is a valid result. **State:** a table landed with #403 — `kScopeOwners` rows (owner kind, how the name is read, which defs it scopes) carry C++, Python and Go (receiver type, interface members); `kDefScopeWalkerOfLang` picks the walker per language. Rust and Kotlin keep their own walkers (the notes above each say why); Kotlin's row is claimed (@gounthar, #356). The finding: the table was about +50 lines where a Go-only arm would have been about +25, kept because it removed three `Lang::` compares and the Kotlin clone pair. |
 | 10. Entry points | `inventoryEntryStyle` (`mapinventory.h`): one per-language table of entry conventions (`main`, a static `Main`, `__main__.py`). Manifest entry points: `epmanifest.h`, one reader per manifest format (setup.cfg `[options.entry_points]`, pyproject `[project.entry-points.*]`/`[project.scripts]`/`[tool.poetry.*]`) feeding one `<ep>` row on `--for`. | partly. The map's inventory still detects no manifest-declared entry, and its legend says so; `--for` reads the Python manifests above a shown row. | **10a** manifest-declared entries: the Python readers landed for `--for` (`epmanifest.h`); open: feed the same entries to the map inventory table, and readers for `package.json` `main`/`bin` (#451, PR #460), Cargo `[[bin]]` (#450, PR #459), both @llvm-x86, and setup.py `entry_points=`. M. **10b** (#452, @SeddonShen, PR #486) attribute entries (Swift `@main`): S. **10d** dotted-string targets: `pydottedpath.h` is the one dotted-path resolver (`epmanifest.h` and `fordottedstring.h` call it); the import sinks are `kDottedImportSinks` (`model.h`), Python only; open: follow a package re-export (`a.b.X` defined in `a/b/c.py`). **10c** manifest listings: `listedin.h` prints the build/package/registry manifest lines (Makefile.am, CMakeLists.txt, meson.build, BUILD, `*.bzl`, package.json, jsr.json, deno.json, Cargo.toml) that list two or more shown files on a creation-task `--for` (`<listed>`); it reads through `whereelse.h`, the one where-else family (manifest table with its per-ecosystem roles, the ancestor walk, bounded path names, nearest naming/unit manifest, nearest changelog, subject-test ranking) that `--for`'s `<where>` and `--brief`'s `<where-else>` share; open: glob/variable listings, name-keyed lists (man pages, docs indexes). |
-| 11. Tests | `inFileTestScope` (`ingest_names.h`) dispatches to `pythonInFileTestScope`, `rustInFileTestScope`, `jsInFileTestScope` and `csharpInFileTestScope`. | duplicated: four functions. | **11a** #356 part 2: a table of test-scope shapes. S–M; Python, Rust (**wanted**), JS/TS, C#. The note above `inFileTestScope` says the four rules have different shapes, so measure before folding, as in 9a. |
+| 11. Tests | `inFileTestScope` (`ingest_names.h`) reads `kTestScopes`: one row per node kind that opens an in-file test scope (language, kind, what it scopes, the marker predicate). Rust, Python, TS/JS, C#, Zig. | shared. | **State:** 11a (#356 part 2) is done. A language joins with a row and an arm in `test/testscopecheck.sh`. |
 | 12. Async | None. | none. | **12a** (#453) step (c) only: open a design issue (what counts as the callee of a goroutine, callback or future) with a measured miss before writing code. |
 
 #### Definition of done for a common-code slice
@@ -996,6 +996,18 @@ a green TSan night could close an issue the full matrix had opened while the mat
 the reverse. With two labels and two issues, a green run in one workflow can only ever touch the issue
 carrying its own second label, so it can no longer close the other workflow's still-open failure.
 
+The advisory clang-tidy (`tidy-advisory`, about 5.5 hours, never gates) is **not** part of `ci.yml`. It runs
+from `.github/workflows/tidy-advisory.yml` on the same nightly schedule and on its own `workflow_dispatch`.
+GitHub re-runs a failed job only after its whole run has finished, so while the advisory job lived in
+`ci.yml` a flaky shard could not be re-run for hours. A dispatch of `ci.yml` does not start it; run
+`gh workflow run tidy-advisory.yml --ref <branch>` when a branch needs the advisory report.
+
+Each `release` shard has time limits set from measured durations (the release job's TIMEOUTS comment holds the
+table): Build 30 min on ubuntu and 75 on macOS, the HEAD comparison binary 30, the gate suite 135 and 150, and the
+whole job 180 and 215. A shard on a stalled runner now fails in about two and a half hours on ubuntu instead of
+running to GitHub's six-hour job limit. If a slower runner image makes a healthy shard hit one, raise the limit;
+never lower a per-gate budget in `test/pargates.py` to fit under it.
+
 ### What runs nightly instead of on every pull request
 
 `.github/workflows/nightly.yml` runs the slower checks once a day, at 07:17 UTC, against `main`. Today
@@ -1061,9 +1073,13 @@ ls /tmp/tsanlog.*     # one file per process that raced; none means no report
    `merge_main.sh` settles). The staleness rule: a refresh (`python3 docs/counts_snapshot.py refresh`) rides every
    train PR and every release commit; `gendocsmergecheck` (D) goes red when the live tree is more than 10 gates
    or 20 caps away from the snapshot (`check --max-drift`; the bounds are `MAX_DRIFT` in
-   `docs/counts_snapshot.py`), and the PR that turns it red carries the refresh; `release.yml` refuses a tag
-   whose snapshot is not exact. A refresh touches only total lines and `docs/counts.tsv`, so it conflicts with
-   no feature PR. Otherwise leave the snapshot alone in a feature change.
+   `docs/counts_snapshot.py`), and a maintainer then refreshes it on main in a PR of its own; `release.yml`
+   refuses a tag whose snapshot is not exact. A feature PR that turns (D) red does not carry the refresh: each
+   refresh counts the tree it runs in, so two feature PRs that refresh would publish different totals. A refresh
+   touches only total lines and `docs/counts.tsv`, so it conflicts with no feature PR that leaves them alone.
+   Leave the snapshot alone in a feature change. The one exception: a PR that by itself adds more gates or caps
+   than the bound can never pass against main's snapshot, so a maintainer lands it in a train (or adds the refresh
+   as its last commit, rebased on current main) and merges no other change to the totals in between.
 6. If your change alters emitted output, regenerate the goldens as their **own** commit with the
    diff reviewed by eye — never bundled with logic.
 7. Keep formatting churn out of logic commits.

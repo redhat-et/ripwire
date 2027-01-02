@@ -154,6 +154,7 @@ struct ResolveOut
     std::vector<std::pair<NodeId, std::uint32_t>> unresolvedSites;     // re-sorted after the merge, as before
     std::vector<std::pair<NodeId, std::uint32_t>> stdMemberDeclines;   // the same
     std::vector<std::uint32_t>                   keptForwards;         // ascending: the loop walks the references in order
+    std::vector<std::uint32_t>                   externalCallSites;    // the same order: Graph::externalCallSites (USES-EXTERNAL-CREDIT)
     std::vector<ProvenSite>                      provenSites;
     // ── the tier-3 / gate declines: one record each, naming a list in this worker's OWN interned pool ───────
     //    The pool is deduplicated exactly as the Graph's is (internCandidateList, which Graph::internDeclinedList
@@ -486,6 +487,33 @@ struct ResolveWorker : ResolveRefs
     // MULTI-ROOT (sameWorkspaceRoot above): is a candidate in the same workspace root as the reference?
     bool sameRoot( NodeId candSym, std::uint32_t refFileId ) const noexcept { return sameWorkspaceRoot( ing, multiRoot, candSym, refFileId ); }
 
+    // Swift (LangFacts::localHidesBareCall): does a parameter, closure parameter or local spelled like bare call `r` hide it — visible
+    // at the call in the caller or a function enclosing it (FE-B's spanned evidence), with no function of that name `namesakes` declares
+    // in a nearer scope (`func outer(send:) { func inner() { func send() {}; send() } }` calls the local function: candidates decide)
+    bool swiftLocalHidesCall( const Reference& r, const rw::SmallVec<NodeId, 2>* namesakes ) const
+    {
+        std::array<NodeId, 8> nearer{};   // the scopes the walk passed before the one that binds the name (walkScopes visits at most 8)
+        std::size_t           passed = 0;
+        const NodeId binder = recvEv.walkScopes( r.fromSymbol, [ & ]( NodeId scope )
+        {
+            if( recvEv.seenLocal( scope, r.calleeName, r.startByte ).has_value() )
+            {
+                return true;
+            }
+            nearer[ passed++ ] = scope;
+            return false;
+        } );
+        if( binder == kNoNode || passed == 0 || namesakes == nullptr )
+        {
+            return binder != kNoNode;
+        }
+        const std::span<const NodeId> scopes( nearer.data(), passed );
+        return std::ranges::none_of( *namesakes, [ & ]( NodeId c )
+        {
+            return ing.symbols[ c ].fileId == r.fileId && std::ranges::find( scopes, recvEv.enclosingFn( c ) ) != scopes.end();
+        } );
+    }
+
     // Issue #74: the same Narrower over Java's containment-derived `Class::method` map (ResolveRefs::javaTypeMembers), so a
     // proven `Type::method` receiver resolves through the ONE type-side probe (methodOnTypeOrBases) instead of a second
     // copy of its base walk.
@@ -765,6 +793,14 @@ struct ResolveWorker : ResolveRefs
     auto ownerIsClass( NodeId c ) -> std::string_view
     {
         return ownerClassBit[ c ] != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
+    }
+    // A Swift definition with a scope that is no type is an EXTENSION member (DefScopeWalker::SwiftTypes scopes no other member,
+    // audit S1): a member of its type even where the tree defines no class of that name (`extension Array { func m() }`).
+    auto swiftExtensionMember( NodeId c ) const noexcept -> bool
+    {
+        const Symbol& s = ing.symbols[ c ];
+        return !s.scope.empty() && langFacts( s.lang ).defScopeWalker == DefScopeWalker::SwiftTypes
+            && ( s.kind == SymKind::Function || s.kind == SymKind::Method || s.kind == SymKind::Var );
     }
     // LADDER-GROUPS: Narrower::scopeNamesClass's answer for a symbol's written scope (a string assign and a string-keyed probe
     // per ask), kept per symbol in this worker's own byte and read on the first ask: the class table it reads is final before
@@ -1165,6 +1201,13 @@ struct ResolveWorker : ResolveRefs
         {
             const std::string_view owner = ownerIsClass( c );
             ladderCaller( f );
+            if( owner.empty() && swiftExtensionMember( c ) )
+            {
+                // every Swift extension member lands here (a Swift member never has an owner class, whether or not the tree defines
+                // its type: `extension UIView { func m() }`, `extension Cap { … }`): it is no free function, so a bare call reaches it
+                // only from its type's cone — that type's own members and extensions, or a subclass's (audit S1)
+                return recvEv.inCone( f.callerCls, ing.symbols[ c ].scope );
+            }
             if( owner.empty() )
             {
                 // a free / top-level function (CPP-BASE-BY-NAME: unless a member hides it — then only a member of a class the owner table could not name)
@@ -2176,6 +2219,26 @@ struct ResolveWorker : ResolveRefs
                 disposition = CallDisposition::Unresolved;
                 continue;
             }
+            // Swift: a bare call by a name a parameter, closure parameter or local declares at this byte calls that value (FE-B's spanned
+            // local evidence), never a same-spelled definition: no edge — unresolved= when a definition carries the spelling, as for the
+            // written binding above, else undefined as before
+            if( !scipPinned && langFacts( r.lang ).localHidesBareCall && r.role == RefRole::Call && r.recv == RecvKind::None && r.qualifier.empty()
+                && !r.memberCall && swiftLocalHidesCall( r, namesakeIds ) )
+            {
+                if( it == byName.end() )
+                {
+                    disposition = CallDisposition::Undefined;
+                    continue;
+                }
+                if( multiRoot && std::ranges::none_of( it->second, [ & ]( NodeId c ) { return sameRoot( c, r.fileId ); } ) )
+                {
+                    disposition = CallDisposition::OtherRoot;   // only another root defines the name: a solo run of this root counts no unresolved=
+                    continue;
+                }
+                ++out.unresolvedOut[ r.fromSymbol ];
+                disposition = CallDisposition::Unresolved;
+                continue;
+            }
             // …and a MEMBER call through a written root is not receiver-typed by its spelling (jsMemberRootWritten): it goes on to the by-name ladder
             const JsWrittenRoot writtenRoot = !scipPinned && !jsImports.rebinds.empty() && langFacts( r.lang ).writtenBindingUndecided
                                                   ? jsMemberRootWritten( jsImports, r ) : JsWrittenRoot::None;
@@ -2203,6 +2266,21 @@ struct ResolveWorker : ResolveRefs
                 narrowed          = true;
                 importPinned      = true;
                 overloadSetPinned = true;
+            }
+            // …and in the receiver position (#552): `use Lib\Real as R; R::build()` (renamedReceiverPin). A refused call is declined, one candidate
+            // or many: the import names its class, and none of them is that class's.
+            if( !scipPinned && !canonical && !narrowed && !renamedPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None && !r.memberRoot.empty()
+                && r.memberPath().empty() && langFacts( r.lang ).renamedImportReceiver )
+            {
+                const auto admits = [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ) && sameRoot( c, r.fileId ); };
+                const RenamedReceiver pin = renamedReceiverPin( ing, renamedPins, recvEv.types, byName, chaUp, r, admits, cand );
+                if( pin == RenamedReceiver::Refused )
+                {
+                    recordDecline( r, cand, DeclinedSiteKind::Ladder );
+                    disposition = CallDisposition::Declined;
+                    continue;
+                }
+                narrowed = importPinned = overloadSetPinned = pin == RenamedReceiver::Pinned;
             }
             // PY-CLASS-SPRAY: a bare Python call binds what the first binding scope of its chain (LEGB) binds by def / class (pythonScopePinAt)
             if( !scipPinned && !canonical && !narrowed )
@@ -2637,7 +2715,17 @@ struct ResolveWorker : ResolveRefs
             {
                 switch( recvEv.types.rustBareNarrow( r, falseEdges.decide( r, *baseIds, feKept ), *baseIds, feKept, [ & ] { return falseEdges.isLocalOfCaller( r ); } ) )   // + a Rust bare call's `use`
                 {
-                    case FalseEdgeRules::Verdict::External: disposition = vetoExternal( r ); continue;
+                    case FalseEdgeRules::Verdict::External:
+                        // USES-EXTERNAL-CREDIT: no use-site of an in-tree namesake. Not when a binding of the qualifier is visible at the call —
+                        // a parameter, `:=`, `var`, range variable, receiver or result of the caller (or of a function enclosing it) spelled like
+                        // the package makes `strings.Fields( s )` a call on that value, which the import proves nothing about: its name-matched
+                        // --uses row stays (test/usesexternalcheck.sh arm H). decide()'s verdict, and so --callers, is unchanged.
+                        if( falseEdges.goImportProvesOutside( r ) && !recvEv.localSeenAt( r.fromSymbol, r.memberRoot, r.startByte ).has_value() )
+                        {
+                            out.externalCallSites.push_back( std::uint32_t( siteIndex ) );
+                        }
+                        disposition = vetoExternal( r );
+                        continue;
                     case FalseEdgeRules::Verdict::Local:    ++out.unresolvedOut[ r.fromSymbol ]; disposition = CallDisposition::Unresolved; continue;
                     case FalseEdgeRules::Verdict::Narrow:
                         ASSUME( !feKept.empty(), "Narrow is returned only while a candidate of the call's language survives" );
@@ -2983,7 +3071,7 @@ struct ResolveWorker : ResolveRefs
                 keepRustTraitImplementors( chaCones, ing, r, cand, memberRule3 );
             }
             const bool alreadyPinned = scipPinned || canonical || narrowed || rule3QualifiedHedge;
-            if( !keepRustQualifiedCandidates( ing, chaCones, r, alreadyPinned, cand ) && bindingTier.empty() )
+            if( !keepRustQualifiedCandidates( recvEv.types, chaCones, r, alreadyPinned, cand ) && bindingTier.empty() )
             {
                 disposition = CallDisposition::QualifiedExternal;                   // qualified-external → no edge
                 // CALLEE-GAP: a path the layout cannot place outside the tree (an in-tree module or package whose `pub use` re-export
@@ -3102,7 +3190,7 @@ struct ResolveWorker : ResolveRefs
                     const auto unreachable = [ & ]( NodeId c )
                     {
                         const SymKind k = ing.symbols[ c ].kind;
-                        return ownerIsClass( c ).empty()
+                        return ownerIsClass( c ).empty() && !swiftExtensionMember( c )
                             && ( k == SymKind::Function || ( goTypes && namespaceCompatible( RefRole::Type, k ) ) );
                     };
                     std::erase_if( cand, unreachable );
@@ -3425,7 +3513,11 @@ struct ResolveWorker : ResolveRefs
             // Issue #74: a proven `Type::method` receiver is excluded on the same ground — the type receiver
             // names the target outright, so the caller's own scope is anti-evidence. Two same-named classes both
             // declaring the member is a genuine split (the shape Rule 2c also keeps whole), not a locality race.
+            // A Swift extension member's scope names its type while a member of that type's body keeps none (its owner is its container),
+            // so the shared-scope credit would rank an extension overload above the body member `self.run(a:)` means: such a caller, the
+            // only Swift caller with a scope, keeps the tie as before it had one (audit S1).
             if( !scipPinned && !bindingPinned && !overloadSetPinned && r.lang != Lang::Elixir && tier.size() > 1 && !ing.symbols[ r.fromSymbol ].scope.empty()
+             && !swiftExtensionMember( r.fromSymbol )
              && r.recv != RecvKind::FieldOfThis && r.recv != RecvKind::FieldOfVar && r.recv != RecvKind::SuperObj && !identityClaim
              && !methodSetAll   // GO-DISPATCH: every implementor runs for some receiver, the caller's neighbour no likelier than another
              && !isJsTsLitRecv( r.recv ) && r.recv != RecvKind::JavaTypeCandidate && !nameOnly   // FE-B: a name-only call keeps every candidate
@@ -3529,11 +3621,14 @@ struct ResolveWorker : ResolveRefs
                         gateRefused.push_back( c );
                     }
                 }
-                if( anyReal && anyAdmitted && nameOnly )
+                if( anyReal && anyAdmitted && nameOnly && BuiltinMethodGate::builtinNamed( r ) )
                 {
                     // FE-B: a name-only call's tier is WIDER than the ladder's pick (every same-file and same-directory candidate),
                     // so "the decision stands" would hand a builtin-named call every class's method in reach. A CLASS-owned
                     // target still needs the gate's evidence; a module or object-literal member (no class to look for) stays.
+                    // Not for a name only a framework row holds (FRAMEWORK ROWS): its evidenced arm is as often the file's own
+                    // class beside a receiver of the framework's type (`column.name` in a file naming Migration bound
+                    // Migration#name, 4 of 5 sampled on ActiveRecord's own tree), so that split stays a split, as floor (3) keeps one.
                     std::erase_if( tier, [ & ]( NodeId c )
                     {
                         if( c == r.fromSymbol )
@@ -4150,6 +4245,7 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         g.unresolvedSites.insert( g.unresolvedSites.end(), o.unresolvedSites.begin(), o.unresolvedSites.end() );
         g.stdMemberDeclines.insert( g.stdMemberDeclines.end(), o.stdMemberDeclines.begin(), o.stdMemberDeclines.end() );
         g.keptForwards.insert( g.keptForwards.end(), o.keptForwards.begin(), o.keptForwards.end() );
+        g.externalCallSites.insert( g.externalCallSites.end(), o.externalCallSites.begin(), o.externalCallSites.end() );
         g.provenSites.insert( g.provenSites.end(), o.provenSites.begin(), o.provenSites.end() );
         // the declines: interned HERE, in reference order, so the list numbering is the serial loop's
         const auto boundBase = std::uint32_t( g.declinedSiteRef.size() );
@@ -4182,6 +4278,7 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         releaseStorage( o.unresolvedSites );
         releaseStorage( o.stdMemberDeclines );
         releaseStorage( o.keptForwards );
+        releaseStorage( o.externalCallSites );
         releaseStorage( o.provenSites );
         releaseStorage( o.declinedCand );
         releaseStorage( o.declinedListOff );

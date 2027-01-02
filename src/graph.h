@@ -5,6 +5,7 @@
 
 #include "model.h"
 #include "elixir_resolve.h"      // lexical module/name/arity resolution; reuses cached Binding records
+#include "ruby_frameworks.h"     // the Rails rows of the builtin-method gate: which framework tables a tree joins
 #include "ruby_groupself.h"      // an RSpec example group's self: its blocks and the modules it mixes in (RubyTopSelf reads it)
 #include "filter.h"              // isTestPath — for the Q2 tested= post-pass
 #include "pageview.h"            // LB-H: kImportReachRowCap — the import tier's display cap lives with the rest of the truncation vocabulary
@@ -262,6 +263,11 @@ struct Graph
     // Reference::forwarded) whose call the resolve loop kept — bound, proven, to a function or method. Every other forwarded
     // reference stands for no call the code makes, so the use-site index skips it too (verbs_navigate.h collectUseSites).
     std::vector<std::uint32_t> keptForwards;
+    // USES-EXTERNAL-CREDIT: the ing.references indices (ascending) of the Go package-qualified calls the resolve loop refused because
+    // the package's import path lies outside the module (FalseEdgeRules::goImportProvesOutside: `uniseg.StringWidth( s )` beside an
+    // in-tree StringWidth) and no parameter or local of the caller is spelled like the package (resolveworker.h). --callers lists none
+    // of them, so the use-site index skips them too (model.h externalCallSkipped). 4 B each.
+    std::vector<std::uint32_t> externalCallSites;
     // PROVEN-SITE-KEEPS-NAMESAKES: the proven call sites a by-name site test would misplace, sorted by ( ref, target ). A row's call
     // sites (sites_at=, the --for hop's site, --edit-check's sites) are matched by the callee's NAME (editcheck.h CallSiteCalleeTest),
     // and a caller with edges to two definitions of one name had each row list every call of that name: envoy's onConnectionClose
@@ -1325,14 +1331,16 @@ private:
 // case; it reproduces on test/rustqualfix, where `external_caller`'s `Vec::<u32>::new()` bound the local
 // `Widget::new` before this guard existed.
 //
-// A qualified call names a MEMBER of the scope it spells, so a candidate survives on exactly three grounds:
+// A qualified call names a MEMBER of the scope it spells, so a candidate survives on exactly four grounds:
 //   * its `scope` IS the qualifier — an `impl`/`trait`/inline-`mod` member;
 //   * it is a member of the FILE MODULE the qualifier names (see rustFileModuleOf) — a Rust module can be
 //     spelled by the DIRECTORY LAYOUT (`src/gadget/mod.rs`, `src/util.rs`) with no AST node in the file
 //     spelling it, so `crate::gadget::gadget_free()` reaches a def whose `scope` is legitimately empty;
 //   * its scope IMPLEMENTS the qualifier as a TRAIT — `Shape::area(&w)` names the trait while the def lives
 //     on the implementor, which is precisely the `impl Shape for Widget` edge chaUp holds. The ancestor walk
-//     is transitive (a supertrait chain `trait Shape: Draw` is one more hop) and bounded like the CHA cones.
+//     is transitive (a supertrait chain `trait Shape: Draw` is one more hop) and bounded like the CHA cones;
+//   * RUST-PATH-KEYWORD: the path is written from `crate`/`self`/`super`, which no scope or file module is spelled as, and read
+//     whole it names the module holding the candidate as a free item, in the caller's crate (CallResultTypes::rustKeywordPathHolds).
 //
 // V3 M-2 — WHY THE FILE-MODULE TEST AND NOT A BARE "keep scope-EMPTY defs". The first version of this guard
 // kept every scope-less candidate, on the reasoning that a file module cannot be seen in the AST. But in Rust
@@ -1354,9 +1362,10 @@ private:
 // already the tree's highest-complexity function, and a six-operand `&&` chain in its body is exactly the
 // kind of growth --quality-delta gates on. `alreadyPinned` = the site was resolved by SCIP / the canonical
 // tier / Rule 1-2-3, in which case there is no bare-name spray to guard.
-inline bool keepRustQualifiedCandidates( const IngestResult& ing, ChaConeMemo& chaCones,
+inline bool keepRustQualifiedCandidates( const CallResultTypes& types, ChaConeMemo& chaCones,
                                          const Reference& r, bool alreadyPinned, std::vector<NodeId>& cand )
 {
+    const IngestResult& ing = types.ing;
     if( alreadyPinned || r.lang != Lang::Rust || r.qualifier.empty() || cand.empty() )
     {
         return true; // guard does not apply
@@ -1379,7 +1388,8 @@ inline bool keepRustQualifiedCandidates( const IngestResult& ing, ChaConeMemo& c
         const bool memberOfFileModule =    candScope.empty()
                                         && cs.fileId < ing.files.size()
                                         && rustFileModuleOf( rootRelPath( ing, cs.fileId ) ) == qualifier;
-        if( candScope == qualifier || memberOfFileModule || implementsQualifier( candScope ) )
+        // RUST-PATH-KEYWORD: `crate::f()` / `self::f()` / `super::f()` name a module no scope or file is spelled as — read the whole path
+        if( candScope == qualifier || memberOfFileModule || implementsQualifier( candScope ) || types.rustKeywordPathHolds( r, c ) )
         {
             survivors.push_back( c );
         }
@@ -4751,6 +4761,21 @@ inline JsImportTables buildJsImportTables( const IngestResult& ing, const WsIncl
 //       Ruby — a bare call is an implicit-self send and reaches a top-level def: Admit. A call with an explicit
 //         receiver cannot reach one (top-level defs are private methods of Object): Impossible.
 //
+// FRAMEWORK ROWS (test/rubyframeworknamescheck.sh; ruby_frameworks.h). A framework that gives every object, record or
+// relation its methods is a builtin type's twin in a tree that uses it: `scope.where( … )`, `rows.pluck( :id )`,
+// `params[ :q ].present?` and `Time.zone.now` on a receiver no rule typed bound the ONE application method of the name — a
+// test double's `where`, a value class's `present?` — 20 of 20 sampled sites wrong on one Rails application, 18 of 20 on
+// another. Such a framework's table (externalnames.h kRubyActiveSupportMethodNames, kRubyActiveRecordMethodNames) joins
+// Ruby's builtin table (Tables::rubyFrameworks) when the tree writes a constant under one of the framework's
+// namespaces and does not open its home constant (so the Rails gems' own trees keep their maps), and appliesTo reads
+// both. judge() asks the same evidence, except of a method the tree itself gives the framework's objects — one it adds to a
+// reopened framework class (`class ActiveRecord::Relation`) or to a module it hands to one (`ActiveRecord::Base.prepend( M )`)
+// — or every object, in a reopened Object, Kernel or BasicObject, or the objects of one of Ruby's own classes (`class Array;
+// def second`; ruby_frameworks.h kRubyCoreClasses): RubyFrameworks::ownDefs. A split with an evidenced arm stays whole (FE-B's
+// name-only narrowing is the builtin table's alone: builtinNamed). Floor (4) below is the price, and it is wider here: the 893 ActiveRecord names include ones an
+// application defines on its own classes (`update`, `save`, `name`), and a call on an object whose class the file never
+// names loses that edge to declined_calls= until a receiver rule types it.
+//
 // STATED FLOORS, each measured or probed:
 //   (1) the evidence is a class NAME, as CHA-lite's is: two same-named classes share it;
 //   (2) the grain is the FILE: a builtin call in a file that also works with the in-repo class keeps its edge (the
@@ -4930,6 +4955,7 @@ struct BuiltinMethodGate
                                                                          // binding or import names the class (sameFileReceiverEvidence)
         SymbolsByFile                                  containersByFile; // fileId → class-like and function-like symbol ids (ownerOf)
         bool                                           active = false;
+        RubyFrameworks                                 rubyFrameworks;   // the framework rows in use in THIS tree (FRAMEWORK ROWS above)
     };
     Tables&                                        tbl;
     HashMap<std::string, std::uint32_t>&           classId        = tbl.classId;
@@ -4970,6 +4996,13 @@ struct BuiltinMethodGate
         {
             return false;
         }
+        return builtinNamed( r ) || tbl.rubyFrameworks.names( r.lang, r.calleeName );
+    }
+
+    // Is the call's name in its language's OWN builtin table? A name only a framework row holds asks the same evidence but
+    // never narrows a name-only split (resolveworker.h's FE-B block).
+    static bool builtinNamed( const Reference& r )
+    {
         const std::span<const std::string_view> table = tableFor( r.lang );   // strictly sorted: externalnames.h's static_asserts
         return rw::sortutil::binarySearch( table.begin(), table.end(), std::string_view( r.calleeName ), rw::sortutil::svLess );
     }
@@ -5130,6 +5163,10 @@ struct BuiltinMethodGate
         }
         if( owner != kNoClass )
         {
+            if( !tbl.rubyFrameworks.ownDefs.empty() && tbl.rubyFrameworks.ownDefs.contains( c ) && !builtinNamed( r ) )
+            {
+                return Verdict::Admit;   // the tree itself gives this method to the framework's own objects, or to every one
+            }
             // Python, a receiver other than self/cls: the class being DEFINED in the caller's file is no evidence that
             // this receiver is an instance of it. registry.py defines ConnectionPool and calls `data.get( "repos" )` on
             // a json dict and `entry.get( "alias" )` on a dict row; the file-grain rule bound all four such calls to
@@ -7299,7 +7336,8 @@ inline RubyClassObjects::Tables buildRubyClassObjects( const IngestResult& ing, 
     return tables;   // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
-// The Ruby constant index as an example group's self reads it (ruby_groupself.h RubyGroupSelf::noteAncestors).
+// The Ruby constant index as an example group's self (ruby_groupself.h RubyGroupSelf::noteAncestors) and the framework rows
+// (ruby_frameworks.h rubyHandedModules) read it.
 struct RubyConstantAncestry
 {
     const RubyBaseScope&                                       bases;
@@ -7321,6 +7359,28 @@ struct RubyConstantAncestry
     // its includer's class object? What a module extends itself with stays its own, and only a
     // root has a superclass, itself a root (Class < Module < Object).
     static bool handsOn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass && e.how != RubyAncestry::Extend; }
+
+    // Every ancestor the constants in `open` hand on, theirs too, into `reached`; `visit` sees each new one once.
+    template<class Visit>
+    void handOn( std::vector<std::string> open, HashSet<std::string>& reached, const Visit& visit ) const
+    {
+        while( !open.empty() )
+        {
+            const std::string from = std::move( open.back() );
+            open.pop_back();
+            for( const RubyAncestorEdge& e : edgesOf( from ) )
+            {
+                if( handsOn( e ) && reached.insert( e.fqn ).second )
+                {
+                    visit( e.fqn );
+                    open.push_back( e.fqn );
+                }
+            }
+        }
+    }
+
+    // Every module `from`'s own objects or its class object answer: what it mixes in, on either side.
+    static bool mixesIn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass; }
 };
 
 // RubyTopSelf's example groups over one graph. RESOLVE-WORKERS: built once, on the caller's thread — reach.ancestorsOf is the
@@ -8022,6 +8082,17 @@ struct FalseEdgeRules
         const bool anyKotlin = std::any_of( kept.begin(), kept.end(), [ & ]( NodeId c ) { return langFacts( ing.symbols[ c ].lang ).trailingLambdaScopeFns; } );
         return anyKotlin ? Verdict::Narrow : Verdict::External;
     }
+    // Go member call `pkg.f()` in a file under a go.mod (goUnderModule, which only Go files set): `pkg` is an import alias whose
+    // path lies outside the module. decide()'s External proof for it; Graph::externalCallSites records it unless a local binding shadows `pkg` (resolveworker.h).
+    bool goImportProvesOutside( const Reference& r ) const
+    {
+        if( !r.memberCall || r.fileId >= goUnderModule.size() || goUnderModule[ r.fileId ] == 0 )
+        {
+            return false;
+        }
+        const Alias* a = aliasOf( r.fileId, r.memberRoot );
+        return a != nullptr && goPathOutsideTree( a->source );
+    }
     bool aliasIsForeign( const Alias& a, const Reference& r ) const
     {
         if( a.fromIdentifier )   // `const { x } = G`: foreign iff G is a global object no binding in the file hides
@@ -8062,9 +8133,7 @@ struct FalseEdgeRules
             {
                 if( r.memberCall )
                 {
-                    const Alias* a = aliasOf( r.fileId, r.memberRoot );
-                    const bool known = r.fileId < goUnderModule.size() && goUnderModule[ r.fileId ] != 0;
-                    return ( a != nullptr && known && goPathOutsideTree( a->source ) ) ? Verdict::External : Verdict::Keep;
+                    return goImportProvesOutside( r ) ? Verdict::External : Verdict::Keep;
                 }
                 return kindDecide( r, ids, kept );
             }
@@ -10405,23 +10474,89 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
     return mf == v.memberImportFile.end() ? kNoNode : pythonImportEndpoint( ing, v, byName, mf->second, member, key );
 }
 
+// the class-like kinds: Class, Interface, Struct, NamedType..FuncType
+inline bool isClassLikeKind( SymKind k ) noexcept { return CallResultTypes::classKind( k ) || isStructOrNamedType( k ); }
+
 // RENAMED-IMPORT-PIN (#487): what renamedImportPin reads, for the languages whose renamed import names a declared container
 // (LangFacts::renamedImport == DeclaredContainer). `byAlias`: "<fileId>#alias" → the container and member a TypeImport row with
-// var != typeName names (Kotlin `import a.build as make`: "a" and "build"); two rows that give one alias different targets leave
+// var != typeName names (Kotlin `import a.build as make`: "a" and "build"; PHP `use Lib\Real as R`: "Lib" and "Real"), and the byte the
+// import is written at; two rows that give one alias different targets leave
 // an empty member (poisoned: no decision), and so does any other explicit import that binds the alias name (`import d.make`,
 // `import x.make as make`): Kotlin's overload resolution may pick that one, so the rename alone decides nothing.
 struct RenamedImportPins
 {
     struct Target
     {
-        std::string container;
-        std::string member;
+        std::string   container;
+        std::string   member;
+        std::uint32_t at      = 0;
+        bool          anyCase = false;   // LangFacts::classNamesAnyCase of the importing file
     };
     HashMap<std::string, Target> byAlias;
     [[nodiscard]] bool           empty() const noexcept { return byAlias.empty(); }
 };
 
-// One pass over the TypeImport rows: only a rename (var != typeName) whose path has a container (`a.build`, not `build`), in a
+// The PHP class names the tree declares, for the targets of `pins` only: the path in lower case → each spelling, as (namespace, class).
+using ClassSpellings = HashMap<std::string, std::vector<std::pair<std::string_view, std::string_view>>>;
+inline std::string foldedPhpPath( std::string_view container, std::string_view member )
+{
+    return strkern::lowerAsciiCopy( std::string( container ).append( 1, '\\' ).append( member ) );
+}
+inline ClassSpellings phpTargetSpellings( const IngestResult& ing, const RenamedImportPins& pins )
+{
+    ClassSpellings out;
+    for( const auto& [ alias, target ] : pins.byAlias )
+    {
+        if( target.anyCase )
+        {
+            out.try_emplace( foldedPhpPath( target.container, target.member ) );
+        }
+    }
+    HashMap<std::uint32_t, std::vector<const Binding*>> namespaces;   // a PHP file's namespaces: one never holds another
+    for( const Binding& b : ing.bindings )
+    {
+        if( !out.empty() && b.kind == LocalBindKind::Namespace && b.fileId < ing.files.size() && langFacts( langOfPath( ing.files[ b.fileId ] ) ).classNamesAnyCase )
+        {
+            namespaces[ b.fileId ].push_back( &b );
+        }
+    }
+    for( std::size_t i = 0; !namespaces.empty() && i < ing.symbols.size(); ++i )
+    {
+        const Symbol& s  = ing.symbols[ i ];
+        const auto    in = isClassLikeKind( s.kind ) ? namespaces.find( s.fileId ) : namespaces.end();
+        for( const Binding* ns : in == namespaces.end() ? std::span<const Binding* const>{} : std::span<const Binding* const>( in->second ) )
+        {
+            const bool holds = ns->spanStart <= s.sigStartByte && s.sigStartByte < ns->spanEnd;
+            if( const auto of = holds ? out.find( foldedPhpPath( ns->var, s.name ) ) : out.end(); of != out.end() )
+            {
+                of->second.emplace_back( ns->var, s.name );
+            }
+        }
+    }
+    return out;
+}
+
+// `use lib\real as R` names `Lib\Real`: each PHP target takes the spelling the tree declares its class in, so every later lookup is exact.
+// A target no class spells, or one spells as written, stays; two classes that differ only in case leave no decision.
+inline void spellTargetsAsDeclared( const IngestResult& ing, RenamedImportPins& pins )
+{
+    const ClassSpellings declared = phpTargetSpellings( ing, pins );
+    for( auto& [ alias, target ] : pins.byAlias )
+    {
+        const auto of = target.anyCase ? declared.find( foldedPhpPath( target.container, target.member ) ) : declared.end();
+        if( of == declared.end() || of->second.empty() || std::ranges::contains( of->second, std::pair<std::string_view, std::string_view>( target.container, target.member ) ) )
+        {
+            continue;
+        }
+        const auto [ container, member ] = of->second.front();
+        const bool one = std::ranges::all_of( of->second, [ & ]( const auto& other ) { return other.first == container && other.second == member; } );
+        target.container.assign( container );
+        target.member.assign( one ? member : std::string_view{} );
+    }
+}
+
+// One pass over the TypeImport rows: only a rename (var != typeName) whose path has a container (`a.build`, not `build`; Kotlin parts
+// it with `.`, PHP with `\`, and neither language allows the other's mark in a name), in a
 // language whose renamed import names a declared container. A plain or `as`-itself import keeps the ladder, and poisons a rename
 // to the name it binds.
 inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
@@ -10437,13 +10572,14 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
             continue;
         }
         const std::string_view path = b.importedName;
-        const std::size_t      dot  = path.rfind( '.' );
+        const std::size_t      dot  = path.find_last_of( ".\\" );
         if( b.var == b.typeName || dot == std::string_view::npos || dot == 0 || path.substr( dot + 1 ) != std::string_view( b.typeName ) )
         {
             otherBinding.insert( fileNameKey( key, b.fileId, b.var ) );
             continue;
         }
-        RenamedImportPins::Target target{ .container = std::string( path.substr( 0, dot ) ), .member = std::string( b.typeName ) };
+        RenamedImportPins::Target target{ .container = std::string( path.substr( 0, dot ) ), .member = std::string( b.typeName ), .at = b.startByte,
+                                          .anyCase = langFacts( langOfPath( ing.files[ b.fileId ] ) ).classNamesAnyCase };
         const auto [ it, fresh ] = out.byAlias.try_emplace( fileNameKey( key, b.fileId, b.var ), target );
         if( !fresh && ( it->second.container != target.container || it->second.member != target.member ) )
         {
@@ -10457,6 +10593,7 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
             target.member.clear();   // another explicit import binds the alias too: no decision
         }
     }
+    spellTargetsAsDeclared( ing, out );
     return out;
 }
 
@@ -10526,6 +10663,86 @@ inline bool renamedImportPin( const IngestResult& ing, const RenamedImportPins& 
         }
     }
     return out.size() > before;
+}
+
+// RENAMED-IMPORT-PIN, the receiver position (#552): what `R::build()` reaches through `use Lib\Real as R`. Undecided: the ladder runs as
+// before. Pinned: the class's own definitions of the name, appended to `out`. Refused: the import says the call reaches none of the
+// tree's definitions of the name, and `out` holds them for the decline.
+enum class RenamedReceiver : std::uint8_t { Undecided, Pinned, Refused };
+
+// Is `c` a method of a class named `member`, or of none, in a file that did not parse whole: the parser can lose the `namespace` around the
+// class, or the class.
+inline bool mayBelongToLostClass( const IngestResult& ing, const CallResultTypes& types, NodeId c, std::string_view member )
+{
+    const std::uint32_t file  = ing.symbols[ c ].fileId;
+    const NodeId        owner = types.enclosingSymbol( c );
+    return file < ing.fileHealth.size() && ing.fileHealth[ file ].errNodes > 0 && ( owner == kNoNode || std::string_view( ing.symbols[ owner ].name ) == member );
+}
+
+// The import names ONE class, `Real` declared in the namespace `Lib` (a Namespace record holds it) of the caller's workspace root, so a
+// `Real` of another namespace is never the target. A method of that class is the answer. With none, the call is refused when no other
+// definition can be: the class is not in the tree at all (`use Vendor\Pkg\Real as R`), or it is and takes the name from nowhere, that is
+// it has no base (`chaUp`, by class name, so a namesake's base keeps the ladder), no `__callStatic` of its own or of a trait to forward an
+// unknown name, and no candidate is a trait's (the index does not record which class uses a trait). Everything else is undecided: an
+// inherited, forwarded or trait method, an alias two imports disagree on, and an alias written under another `namespace` than the call
+// (it is in force only in the namespace part that holds it).
+template <class Admits>
+inline RenamedReceiver renamedReceiverPin( const IngestResult& ing, const RenamedImportPins& pins, const CallResultTypes& types,
+                                           const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const HashMap<std::string, std::vector<std::string>>& chaUp,
+                                           const Reference& r, const Admits& admits, std::vector<NodeId>& out )
+{
+    std::string key;
+    const auto  found   = pins.byAlias.find( fileNameKey( key, r.fileId, r.memberRoot ) );
+    const auto  callees = byName.find( std::string( r.calleeName ) );
+    if( found == pins.byAlias.end() || found->second.member.empty() || callees == byName.end() )
+    {
+        return RenamedReceiver::Undecided;
+    }
+    const RenamedImportPins::Target& target = found->second;
+    if( types.namespaceAt( r.fileId, target.at ) != types.namespaceAt( r.fileId, r.startByte ) )
+    {
+        return RenamedReceiver::Undecided;
+    }
+    const auto isNamed = [ & ]( NodeId c )   // the class the import names (an enum has static methods too; a function that holds others is none)
+    {
+        const Symbol&  s  = ing.symbols[ c ];
+        const Binding* ns = types.namespaceAt( s.fileId, s.sigStartByte );
+        return isClassLikeKind( s.kind ) && std::string_view( s.name ) == target.member && ns != nullptr && std::string_view( ns->var ) == target.container && admits( c );
+    };
+    const auto        ofTrait = [ & ]( NodeId owner ) { return owner != kNoNode && ing.symbols[ owner ].kind == SymKind::Interface; };
+    const std::size_t before  = out.size();
+    bool              trait   = false;
+    for( const NodeId c : callees->second )
+    {
+        const NodeId owner = admits( c ) ? types.enclosingSymbol( c ) : kNoNode;
+        if( owner != kNoNode && isNamed( owner ) )
+        {
+            out.push_back( c );
+        }
+        trait = trait || ofTrait( owner );
+    }
+    if( out.size() > before )
+    {
+        return RenamedReceiver::Pinned;
+    }
+    const auto anyOf = [ & ]( std::string_view name, const auto& test )
+    {
+        const auto it = byName.find( std::string( name ) );
+        return it != byName.end() && std::ranges::any_of( it->second, test );
+    };
+    const auto forwards = [ & ]( NodeId c )   // a `__callStatic` of the class, or of any trait it may use
+    {
+        const NodeId owner = admits( c ) ? types.enclosingSymbol( c ) : kNoNode;
+        return owner != kNoNode && ( isNamed( owner ) || ofTrait( owner ) );
+    };
+    const auto unplaced = [ & ]( NodeId c ) { return admits( c ) && mayBelongToLostClass( ing, types, c, target.member ); };
+    if( std::ranges::any_of( callees->second, unplaced )
+        || ( anyOf( target.member, isNamed ) && ( trait || chaUp.contains( target.member ) || anyOf( "__callStatic", forwards ) ) ) )
+    {
+        return RenamedReceiver::Undecided;
+    }
+    std::ranges::copy_if( callees->second, std::back_inserter( out ), admits );
+    return out.size() > before ? RenamedReceiver::Refused : RenamedReceiver::Undecided;
 }
 
 // tier 2, JS/TS: a bare name an ES named import pins, or a CommonJS `const { Node } = require('./a')` (a ModuleAlias, not
@@ -11906,8 +12123,7 @@ private:
     std::optional<std::string_view>                      head_;             // …and its receiver's proven standard type
 };
 
-// moved out of buildGraph by train 1117d2 (quality-delta). The inheritance overlay's class-like kinds: Class, Interface, Struct, NamedType..FuncType
-inline bool isClassLikeKind( SymKind k ) noexcept { return CallResultTypes::classKind( k ) || isStructOrNamedType( k ); }
+// moved out of buildGraph by train 1117d2 (quality-delta)
 inline bool sameComposePair( const ComposeEdge& a, const ComposeEdge& b ) noexcept { return a.ownerSym == b.ownerSym && a.fieldName == b.fieldName; }
 inline bool sameRouteEdge( const RouteEdge& a, const RouteEdge& b ) noexcept { return a.fromSym == b.fromSym && a.toSym == b.toSym && a.path == b.path; }
 // the arity rule the dispatch tier shares with B2.2: a known argument count over an exact arity, or under `paramsMin` (its fewest)
@@ -12564,6 +12780,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     const RubyTypedReceivers       rubyTypes{ .reach = rubyReach, .up = rubyUp, .narrower = narrower, .tbl = rubyTypesTables };
     RubyClassObjects::Tables       rubyClassTables = buildRubyClassObjects( ing, rubyTypes, rubyBases );   // a receiver that is a class
     const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
+    const auto rubySingletonDef = [ &rubyClassTables ]( NodeId id ) { return id < rubyClassTables.defSides.size() && ( rubyClassTables.defSides[ id ] & kRubyDefSingleton ) != 0; };
+    builtinGateTables.rubyFrameworks = rubyFrameworksInUse( ing, rubyBases, RubyConstantAncestry { .bases = rubyBases, .sides = rubyClassTables.fqnSides }, kRubyInstanceRoots,
+                                                            rubySingletonDef );   // before any call is judged
     RubyTopSelf::Tables            rubyTopTables = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
     rubyTopTables.groups = buildRubyExampleGroups( ing, rubyReach, rubyBases, rubyClasses );
     const RubyTopSelf              rubyTop{ .ing = ing, .reach = rubyReach, .tbl = rubyTopTables };

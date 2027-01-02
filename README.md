@@ -303,7 +303,7 @@ agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own 
   in about 4 s on envoy and 7 s on vscode; once indexed it is faster still.
 - **Measured the hard way.** Held-out tasks no tool was tuned on, one grader with its rules fixed before any tool ran,
   and every loss printed beside the wins.
-- **Built in the open.** 63 people have contributed; [the changelog](CHANGELOG.md) names each one.
+- **Built in the open.** 64 people have contributed; [the changelog](CHANGELOG.md) names each one, and [`changelog.d/`](changelog.d/) names those since the last release.
 
 | You want to know | Ask ripwire | Without it, an agent |
 | --- | --- | --- |
@@ -392,9 +392,13 @@ honesty layer saved the answer but the ranking put that item below the cut. We c
 ### Same answer, a fraction of the tokens — read this table first if your agent is on a budget
 
 <details>
-<summary>How these ten rows were measured — <b>2026-08-08</b>, figures in ~tokens (≈ bytes/4), every ratio from a real run reproduced by the command in its row</summary>
+<summary>How these ten rows were measured — <b>2026-08-08</b>, two rows re-measured <b>2026-12-28</b>, figures in ~tokens (≈ bytes/4), every ratio from a real run reproduced by the command in its row</summary>
 
 Ten everyday moments, re-measured on this repository, 2026-08-08. Figures are ~tokens (≈ bytes/4);
+the `--pack-task` and `--callers` rows were re-measured on 2026-12-28 at `f59375a57`, ripwire side
+only. `--pack-task` now serves 30,128 B (~7.5K tok); 0.7.3 raised its default budget from 6,000 to
+16,000 tokens (#1086). `--callers=langOfPath` now serves 5,823 B (~1.5K tok); `langOfPath` has 40
+callers today where it had 2. The naive columns of those two rows are the 2026-08-08 figures;
 every ratio comes from a real run, reproduced by the command in its row — raw byte counts and exact
 commands in
 [`docs/EVALS.md` §5](docs/EVALS.md#readme-grade-rows-re-measured-on-this-repository-2026-08-08).
@@ -407,9 +411,9 @@ Ordered understand → navigate → review-the-change:
 | "Orient me in this repo" | `ripwire .` | **~5.6K tok** | ~20K–25K tok — read `README.md` (+`docs/ARCHITECTURE.md`) | 3.6×–4.5× |
 | "Where is X handled?" | `ripwire . --for="…"` | **~2.1K tok** | ~4.9K–20K tok — `grep -rn <term> src/`, then read the file it points at | 2.3×–9.3× |
 | "What do I already know?" | `ripwire . --recall="…"` | **~15K tok** | ~445K tok — read all 119 markdown docs this repo carries | 29.2× |
-| "Set me up for this task" | `ripwire . --pack-task="…"` | **~2.1K tok** | ~16K–80K tok — read every relevant file, whole | 7.7×–37.7× |
+| "Set me up for this task" | `ripwire . --pack-task="…"` | **~7.5K tok** | ~16K–80K tok — read every relevant file, whole | 2.2×–10.6× |
 | "Show me this one function" | `ripwire . --expand=SYM` | **~260–16.5K tok** body (+~5.7K for the ranked-neighborhood bundle) | ~43K–174K tok — read the whole file it lives in | 2.6×–670× |
-| "Who calls this function?" | `ripwire . --callers=SYM` | **~580 tok** | ~40K–52K tok — `grep -rn SYM src/` (mostly noise), then open 2–3 files to sort real calls from mentions | 69.2×–89.1× |
+| "Who calls this function?" | `ripwire . --callers=SYM` | **~1.5K tok** | ~40K–52K tok — `grep -rn SYM src/` (mostly noise), then open 2–3 files to sort real calls from mentions | 27.6×–35.6× |
 | "Is it safe to change this?" | `ripwire . --impact=SYM` + `--uses=SYM` | **~1.3K tok** | ~18K tok — open every direct-use file, whole | 14.4× |
 | "I have a stack trace" | `ripwire . --from-trace=FILE` | **~1.4K tok** | ~124K–298K tok — grep all 7 frame names, then open the innermost file(s) | 86.9×–208.6× |
 | "I changed these files — tests? blast radius?" | `ripwire . --situ` | **~410 tok** | ~3K–132K tok — `git diff` + `grep -rn <syms> test/`, then open the candidates | 7.3×–324.2× |
@@ -425,11 +429,12 @@ three `docs/ARCHITECTURE.md` names as central; the `--for` row lands `mcpStale`
 (`src/mcpindex.h:633`), the actual staleness check, 5th-ranked; `--recall` lands the container-rule
 doc (`AGENTS.md`) that states, verbatim, the same "no `std::map`" rule `CONTRIBUTING.md` explains in
 full; `--pack-task` names the same three touch points a human would — `cachelint.h`, `mergeCachePack`
-(`src/main.cpp:1787`), the `lintrules.h` helpers it reuses; `--expand` hands back the
+(`src/verbs_lint.h:831` on 2026-12-28), the `lintrules.h` helpers it reuses; `--expand` hands back the
 requested function's complete, unmodified body — the ranked-neighborhood addition costs the same
 ~22.6 KB regardless of which function you ask for, confirmed on two (a fixed floor, not per-function
-variance); `--callers` on `langOfPath` names its 2 real callers, the same ones a `grep` hit-list
-buries under 5 files of comment-only mentions; `--impact`+`--uses` on `coversOrEquals` names the same
+variance); `--callers` on `langOfPath` named its 2 real callers on 2026-08-08, the same ones a `grep` hit-list
+buried under 5 files of comment-only mentions (on 2026-12-28 it has 40 callers and `grep -rn langOfPath src/`
+hits 30 files; that answer was not re-graded, and the row needs a whole re-measure, naive side included); `--impact`+`--uses` on `coversOrEquals` names the same
 2 direct call sites `--uses` alone would, plus (disclosed) a transitive reach `--uses` doesn't cover
 at all; `--from-trace` resolves all 7 frames of a real call chain by name to the same definitions a
 per-frame grep would eventually find, mixed with call sites and comments; `--situ` on a 2-file diff
@@ -586,7 +591,8 @@ the run where this number got **worse** are in [Measured](#measured).
 <details>
 <summary><b>58.3%</b> of instances with <b>all</b> gold files in the top 10 — the best alternative lands <b>40.0%</b>, while indexing in <b>0.31 s</b></summary>
 
-And against five retrieval competitors on a held-out LocBench slice, it finds **all** gold files in
+And against five retrieval competitors on a 60-instance slice of LocBench's then-held-out half
+(2026-08-08; both halves have been tuned on since 2026-12-11), it finds **all** gold files in
 the top 10 on **58.3%** of instances — the best alternative lands 40.0% — while indexing in 0.31 s.
 [The full leaderboard, losses included ↓](#graph-ranked-retrieval-it-finds-the-right-files-more-often-than-the-alternatives)
 </details>
@@ -642,7 +648,8 @@ tool refuses.
 
 **58.3% against 40.0% for the best tool tested — and it answers before they finish indexing.** Every
 arm below was re-run in full on 2026-08-08 — one ripwire binary (the profile-guided release build
-that now ships), one evaluator, one 60-instance held-out LocBench slice: paired, zero exclusions,
+that now ships), one evaluator, one 60-instance slice of LocBench's then-held-out half (both halves
+have been tuned on since 2026-12-11): paired, zero exclusions,
 same gold set, and the metric code imported unmodified into every arm. *Strict file@10 = **all** gold files inside the top 10*, which is whether
 your agent starts in the right place at all.
 </details>
@@ -951,8 +958,10 @@ to do with it.** Two shapes get the most out of it, and one gets nothing.
    (drop the auto-bodies), `--token-budget=N` (shapes the bundle to fit), `--detail=N` (full bodies for
    just the top N). Unbudgeted `--for` returns
    a rich terminal bundle by design — right when it ends the question, wasteful when it does not.
-2. **Routing.** `ripwire . --help-task="<task>"` names the ONE command the task actually wants, and
-   abstains when the evidence is thin. It is advice, it never runs anything. An answer of "just grep
+2. **Routing.** `ripwire . --help-task="<task>"` recommends ONE command, or abstains when the evidence
+   is thin. It is advice, it never runs anything, and the pick can be wrong: on 60 new prompts written by
+   an independent reviewer (30 of them traps; 120 runs on two trees, main `f5c5bb7bc`, 2026-12-27) it
+   recommended a correct command on 10 runs, abstained on 90 and recommended a wrong one on 20. An answer of "just grep
    for it" is a correct answer and the tool will give it.
 3. **The skills.** `skills/install.sh` teaches an agent *when* to reach for which verb. Without them
    an agent has 175 flags and no map of which moment each is for, and it will reach for the map every
@@ -1112,7 +1121,7 @@ Full retrieval tables — including the MRR figures behind the router numbers ab
 </p>
 
 <p align="center">
-  <a href="present/ripwire-showcase.pdf"><b>▶ The whole tool in 45 slides</b></a> — every figure names the instrument that pins it<br>
+  <a href="present/ripwire-showcase.pdf"><b>▶ The whole tool in 48 slides</b></a> — every figure names the instrument that pins it<br>
   <sub>renders in your browser · <a href="present/ripwire-showcase.pptx">pptx</a> beside it · <a href="docs/EVALS.md">the numbers behind it</a></sub>
 </p>
 
@@ -1126,15 +1135,16 @@ Full retrieval tables — including the MRR figures behind the router numbers ab
 ## What it answers
 
 <details>
-<summary><b>214 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
+<summary><b>214 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> recommends ONE command for a task, or abstains when the evidence is too thin</summary>
 
 Around the core sit 214 long flags advertised in `--help`, across seven families — plus an MCP
 server, so a coding agent can call any of them mid-task instead of grepping and reading whole files.
 `--help` prints one line per flag (~4.5K tokens); `--help=--FLAG` prints that flag's full entry with
 every caveat, `--help=SECTION` one family, and `--help=all` the whole catalog.
 Not sure which of them fits the task in front of you? `ripwire . --help-task="<task in words>"`
-recommends ONE executable command with the evidence behind the pick — advice only, it never runs
-the recommendation — and abstains honestly when the evidence is too thin to name a winner.
+recommends ONE executable command with the evidence behind the pick, or abstains when the evidence
+is too thin to name a winner. It is advice only and never runs the recommendation; on new prompts the
+pick can be wrong (20 of 120 runs in an independent check on 2026-12-27, [`docs/EVALS.md`](docs/EVALS.md)).
 </details>
 
 <details>
@@ -1575,12 +1585,14 @@ has been re-adjudicated here — the satisfaction column is unchanged, so those 
 </details>
 
 <details>
-<summary><b>LocBench held-out, N = 243 across 78 repositories</b> — strict file@10 <b>60.9%</b> against <b>27.6%</b> pre-routing, a paired <b>+33.33pp</b>, bought for <b>−39.4%</b> on the token ceiling</summary>
+<summary><b>LocBench, N = 243 across 78 repositories, held out when measured (July 2026)</b> — strict file@10 <b>60.9%</b> against <b>27.6%</b> pre-routing, a paired <b>+33.33pp</b>, bought for <b>−39.4%</b> on the token ceiling</summary>
 
-**LocBench held-out, N = 243 across 78 repositories.** Strict file@10 **60.9%**, against **27.6%** for
+**LocBench, N = 243 across 78 repositories, held out when measured (published 2026-07-31).** Strict file@10 **60.9%**, against **27.6%** for
 the pre-routing baseline — a paired **+33.33pp** with a clustered-bootstrap 95% lower bound of
 **+25.00pp**, bought for +3.4% warm latency and **−39.4%** on the production token ceiling. More
-accurate *and* cheaper, which is why it shipped.
+accurate *and* cheaper, which is why it shipped. Both halves of that split have been tuned on since
+2026-12-11 ([`bench/learned/TRAINING.md`](bench/learned/TRAINING.md#the-question-sets)), so this describes
+the July 2026 ranker; it is not a held-out result for the current one.
 </details>
 
 ### What it saves you, in tokens
@@ -1894,7 +1906,8 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 - **PageRank is a bad co-change ranker** — 3.8% recall@5 against 40.3% for plain lexical, and fusing
   the two made it worse. Relatedness is lexical; importance is structural; the tool uses different
   machinery for each because the measurement said so.
-- **Strict multi-file localization is hard and stays hard.** Held-out LocBench: single-file gold
+- **Strict multi-file localization is hard and stays hard.** LocBench (the 243-instance half, held out
+  when measured in July 2026): single-file gold
   73.4%, multi-file 18.2%. Every corpus shows the same cliff.
 
 </details>
@@ -1902,9 +1915,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>1117 gate scripts</b> (counts snapshot 2026-12-22), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>1137 gate scripts</b> (counts snapshot 2027-01-01), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **1117 gate scripts** at the counts snapshot 2026-12-22 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **1137 gate scripts** at the counts snapshot 2027-01-01 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1913,7 +1926,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-12-22 the tool had 616 compile-time caps and 17 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2027-01-01 the tool had 624 compile-time caps and 24 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names
@@ -2293,7 +2306,7 @@ record, and this line is only the pointer to it.
 | The compile-time cap inventory | [`docs/LIMITS.md`](docs/LIMITS.md) |
 | The measured cost of the caps the sweep covers | [`docs/TUNING.md`](docs/TUNING.md) |
 | Skill-file security checks | [`docs/COMMANDS.md`](docs/COMMANDS.md#--scan-skillsdir) |
-| The whole tool in 45 slides — the showcase deck | [`present/ripwire-showcase.pdf`](present/ripwire-showcase.pdf) ([pptx](present/ripwire-showcase.pptx), rebuilt by [`present/deck5_ripwire_build.js`](present/deck5_ripwire_build.js)) |
+| The whole tool in 48 slides — the showcase deck | [`present/ripwire-showcase.pdf`](present/ripwire-showcase.pdf) ([pptx](present/ripwire-showcase.pptx), rebuilt by [`present/deck5_ripwire_build.js`](present/deck5_ripwire_build.js)) |
 
 If a document disagrees with `--help`, the document is the bug.
 

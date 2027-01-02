@@ -1662,18 +1662,6 @@ inline constexpr bool apiGatingSetIsTheNamedOne() noexcept
 }
 static_assert( apiGatingSetIsTheNamedOne(), "kQdApiReportOnlyLegend and --help name the languages whose api-surface rows gate" );
 
-// The macro FAMILIES, and why a member of one cannot be judged dead — printed only when the run actually
-// excluded something, because on a repo with no such macro the roster explains an empty set.
-inline constexpr const char* kQdRegisterMacroLegend =
-    "The registered families are doctest/Catch2 TEST_CASE, GoogleTest TEST/TEST_F/TEST_P, Google Benchmark "
-    "BENCHMARK, plus any name a .ripwire_config register_macros= line adds; each registers itself through a "
-    "static initializer the call graph cannot see, so zero in-edges on one is not evidence of anything. ";
-
-// issue #499 — present-only: printed only when register-macro-excluded= is non-zero AND the tree holds a Rust test-harness
-// function (DeltaBasis::rustTestExcluded), so a tree with no Rust test pays no byte for it.
-inline constexpr const char* kQdRustTestLegend =
-    "Rust #[test] and #[tokio::test] functions count too: the test harness calls them, and no call in the tree names them. ";
-
 // F-13 (audit 2026-09-02) — printed only when .ripwire_config itself has something wrong with it, which
 // used to be a silent no-op: a typo'd key was skipped with no trace, and a register_macros= name that
 // matched nothing in the corpus looked exactly like one that was quietly doing its job. config-warnings=
@@ -1844,21 +1832,6 @@ inline constexpr const char* kQdRowLegend =
     "Every row the header's gating= counter counts also carries a gating attribute "
     "set to 1 — marked positively, never by the ABSENCE of sev or origin. ";
 
-// Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
-// the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
-inline constexpr const char* kQdSuperLinearLegend =
-    "super-linear (report-only, never gates): work inside a loop that grows faster than linearly in a container the code "
-    "can grow - a scan (find, count, erase, contains, an insert at the front, a copy or a substring of the whole) or an inner "
-    "loop, repeated on each trip of an enclosing loop over the same or a growing container. The order is N^k: k is the "
-    "operation's own cost plus each enclosing loop whose trip does not hand it a fresh piece; one sort (N log N) is never a "
-    "row. why= is the order token (N^2, N^2 log N, N^3, N^3 log N, N^4+), the containers outer to inner (\"grows in the "
-    "loop\" when the loop appends to it), then what repeats; call= the repeated operation (loop: an inner loop, or the "
-    "callback algorithm it names). A row names a shape, not a measured cost: a container that stays small keeps it cheap. "
-    "Fix: hoist the invariant work out of the loop, index the container once before it (a hash set or map), or walk the "
-    "smaller side; or ack the row with why the input stays small. Stage 1 reads one function's own loops in C and C++: a "
-    "loop in a caller, a callee's own cost, and a site whose every container is a parameter (its size is the caller's) "
-    "are not rows. ";
-
 // Emitted only when a new-clone-of-reused-helper row is in the document: why no duplication row stands beside it.
 inline constexpr const char* kQdReusedCloneLegend =
     "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
@@ -1889,31 +1862,6 @@ inline constexpr const char* kQdFailureDefaultLegend =
     "false, 0 or '' around JSON.parse, an fs read, exec/spawn or fetch; a C++ value_or( empty ) on a file read). Report-only in "
     "every language: a caller reads the failure as \"none\". A comment on the handler or the value_or line, a log call, or an "
     "if that tests the read first refuses it. ";
-
-// QD-TANGLE — emitted only when a tangle row is in the document.
-inline constexpr const char* kQdTangleLegend =
-    "a tangle row GATES when the function is new, crossed the bar or its score grew while over it (not a moved body, not test "
-    "code); a row an input rose on while the score did not grow is sev=\"minor\". was= and now= are the score S = T x log2(loc/50), "
-    "T = nesting levels past 3 + deep%/5 + steering locals per 100 lines (deep%: the share of lines inside regions at nesting 4+, "
-    "short arms of a flat switch or else-if chain of 4+ arms left out); bar= 6. Length only AMPLIFIES: a function of 50 lines or "
-    "fewer, a long flat body and an orchestrator of named steps all score 0. A row means the change made it so: the function is "
-    "new, crossed the bar, its score grew against the baseline while over the bar (the ratchet: a tenth counts), or an input rose "
-    "(nesting +1, deep lines +5, a new steering local); why= names the inputs that changed, fix= the "
-    "shape the rise calls for with its lines, locals= the steering locals: a primitive local written again after its "
-    "declaration and read by a branch condition 10 or more statements after that write. "
-    "In Swift, Kotlin, Dart, PHP, Ruby, Bash, GDScript, Elixir, Clojure, Lua and Zig a tangle row that would gate is sev=\"minor\" "
-    "instead and never exits 2 (why= ends \"minor: tangle does not gate for lang=... yet\"): there a flat switch or else-if "
-    "dispatch and independent top-level loops can still rate over the bar. ";
-
-// D4 — present when the ratchet read its reference point (ratchet_ref= on the root). A ratchet= facet needs that read, so this one
-// sentence defines both.
-inline constexpr const char* kQdRatchetLegend =
-    "ratchet_ref= is the reference point the tangle rows' history read, the last tag reachable from HEAD: each tangle row on a function "
-    "that existed at the baseline is compared with its BEST since that tag (the lowest of each input and of the score over every first-parent "
-    "version since it, or since the function's creation); ratchet_judged= counts those that had history, ratchet_unread= versions "
-    "that could not be measured, ratchet_cut=\"1\" that only the 512 newest versions were read. ratchet=\"TAG\" on a tangle row: "
-    "the score is above its best since TAG and an input rose over its minimum by the rise rule, so a function that crept up across "
-    "changes says so; why= then adds \"best since TAG: ...\". A facet only: it makes no row and changes no severity. ";
 
 // QD-CREDIT-ROW — present when the document carries an <improved> section.
 inline constexpr const char* kQdImprovedLegend =
@@ -2216,7 +2164,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return !r.blockAt.empty(); },                            kQdCloneBlockLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::defectshape_kind::kName; },                      rw::quality::defectshape_kind::kLegend },
-    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != "super-linear"; },  rw::quality::defectshape_kind::kUncheckedStatusLegend },
+    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != rw::quality::superlinear_kind::kName; },  rw::quality::defectshape_kind::kUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnhandledArm ); }, rw::quality::defectshape_kind::kUnhandledArmLegend },
     { []( const rw::quality::Regression& r )
@@ -2237,8 +2185,8 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == rw::quality::defectshape_kind::kName && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::StatusUnread ); }, rw::quality::defectshape_kind::kStatusUnreadLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::superlinear_kind::kName; },                      rw::quality::superlinear_kind::kLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::tangle_kind::kName; },     rw::quality::tangle_kind::kLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::coupling_kind::kName; },    rw::quality::coupling_kind::kLegend },
 };
 
@@ -2327,11 +2275,11 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.anyRegisterMacro )
     {
-        std::fputs( kQdRegisterMacroLegend, out );
+        std::fputs( rw::quality::deadcode_kind::kRegisterMacroLegend, out );
     }
     if( p.anyRustTestExcluded )
     {
-        std::fputs( kQdRustTestLegend, out );
+        std::fputs( rw::quality::deadcode_kind::kRustTestLegend, out );
     }
     if( p.anyRegisterMacroWarning )
     {
@@ -2339,15 +2287,11 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.anyDeclinedCallExcluded )
     {
-        std::fputs( "declined-call-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a call "
-                    "the resolver declined to bind (the map's declined=) could have meant them. Never gates; absent at zero. ", out );
+        std::fputs( rw::quality::deadcode_kind::kDeclinedCallLegend, out );
     }
     if( p.anyValueRefExcluded )
     {
-        rw::emitRaw( out, "value-ref-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a table, "
-                             "field, argument or registering decorator holds them as a VALUE (matched by name; it is not a proven call; the callers "
-                             "verb lists the sites; @classmethod-style wrappers do not count), "
-                             "the dead-code verb's own rule. Never gates; absent at zero. " );
+        rw::emitRaw( out, rw::quality::deadcode_kind::kValueRefLegend );
     }
 
     // (3) the two identity re-filings, each keyed to the attribute family it defines. The second is
@@ -2381,7 +2325,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.ratchetRead )
     {
-        rw::emitRaw( out, kQdRatchetLegend );   // D4 — ratchet_ref= and the ratchet= facet it can put on a tangle row
+        rw::emitRaw( out, rw::quality::tangle_kind::kRatchetLegend );   // D4 — ratchet_ref= and the ratchet= facet it can put on a tangle row
     }
     if( p.anyImproved )
     {
@@ -2867,7 +2811,7 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
                                                                                { return r.ceiling != 0 && quality::rowGates( r ); } ) );
     // a new-symbol tangle row gates under rule (b) (QD-LESSONS-2); was=/now= read as every surface prints them (a tangle score's tenths)
     const std::size_t newTangleGating = static_cast<std::size_t>( std::count_if( regs.begin(), regs.end(), []( const quality::Regression& r )
-                                                                                 { return r.isNewSymbol && r.kind == "tangle" && quality::rowGates( r ); } ) );
+                                                                                 { return r.isNewSymbol && r.kind == quality::tangle_kind::kName && quality::rowGates( r ); } ) );
     const std::string was = quality::rowValueText( *first, first->was ), now = quality::rowValueText( *first, first->now );
     if( ceilingGating != 0 )
     {
@@ -3414,7 +3358,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     using namespace rw;
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
-    const bool          deadRan = quality::kindSelected( c.refs.kinds, "dead-code" );   // dead-code's side counts exist only when it ran
+    const bool          deadRan = quality::kindSelected( c.refs.kinds, quality::deadcode_kind::kName );   // dead-code's side counts exist only when it ran
     const auto          fromPair = []( std::pair<std::string, std::string> p ) { return QdRootField{ std::move( p.first ), std::move( p.second ) }; };
     std::vector<char>   esc;
     QdRootFields        f;
@@ -3565,7 +3509,7 @@ QdRowModel qdRowModel( const rw::quality::Regression& r, bool gatingAllowed, std
     using namespace rw;
     QdRowModel m;
     m.shape     = r.kind == "duplication" ? QdRowModel::RowShape::Members
-                : ( r.kind == "dead-code" || ( r.kind == "api-surface" && r.was == r.now ) ) ? QdRowModel::RowShape::SymOnly
+                : ( r.kind == rw::quality::deadcode_kind::kName || ( r.kind == "api-surface" && r.was == r.now ) ) ? QdRowModel::RowShape::SymOnly
                                                                                                : QdRowModel::RowShape::WasNow;
     m.sym       = quality::displaySym( r.sym, deltaRoot );
     m.gating    = gatingAllowed && quality::rowGates( r );

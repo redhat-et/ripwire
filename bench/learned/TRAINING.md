@@ -1,6 +1,6 @@
 # How ripwire's learned tree tables are trained and measured
 
-ripwire compiles three LambdaMART tree tables into the binary. This directory holds everything needed to retrain, re-measure and
+ripwire compiles two LambdaMART tree tables into the binary on main (`src/ltrmodel_gen.h`, `src/stage2model_gen.h`); a third, the learned `--given` table, is on another branch. This directory holds everything needed to retrain, re-measure and
 extend them from the repository alone, except the bulk data, which is referenced by hash. It covers:
 
 - the evaluation harness and its scorer;

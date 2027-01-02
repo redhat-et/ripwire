@@ -404,6 +404,7 @@ for _g in \
     ccheck \
     ccjsoncheck \
     ceilingverdictcheck \
+    censusfuzzcheck \
     chacheck \
     chaconecheck \
     chainguardcheck \
@@ -705,6 +706,7 @@ for _g in \
     goreceiverparamscheck \
     goscopecheck \
     gpuaffectedcheck \
+    gpunameboundcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
     graphquerydoccheck \
@@ -1022,6 +1024,7 @@ for _g in \
     pathroutecheck \
     patterncheck \
     perfharnesscheck \
+    phpaliascallcheck \
     phpcheck \
     pincensuscheck \
     planlanescheck \
@@ -1142,6 +1145,7 @@ for _g in \
     raisectorcheck \
     rangecomposecheck \
     rankbycheck \
+    rankfuzzcheck \
     reachcheck \
     readabilitycheck \
     readhintcheck \
@@ -1213,6 +1217,7 @@ for _g in \
     rubyconstcheck \
     rubydeclrefcheck \
     rubydescribedclasscheck \
+    rubyframeworknamescheck \
     rubygroupselfcheck \
     rubyinheritcheck \
     rubymetricscheck \
@@ -1235,9 +1240,11 @@ for _g in \
     rustmacrocallcheck \
     rustmacroitemscheck \
     rustmacropathcheck \
+    rustpathkwcheck \
     rustqualcheck \
     rustrootscheck \
     rustturbofishcheck \
+    safedeleteagreecheck \
     safedeletecheck \
     sarifcheck \
     savecachecheck \
@@ -1332,7 +1339,9 @@ for _g in \
     svectorcheck \
     svhostilecheck \
     swiftcheck \
+    swiftextownercheck \
     swiftmemberscheck \
+    swiftparamscheck \
     swiftshapecheck \
     swifttestpathcheck \
     tagspredicatecheck \
@@ -1385,6 +1394,7 @@ for _g in \
     unrescalleescheck \
     unresolvedcheck \
     usescheck \
+    usesexternalcheck \
     usesgqnextcheck \
     usesgroupcheck \
     usesliteralcheck \
@@ -1419,6 +1429,7 @@ for _g in \
     workflowhookcheck \
     workspacerootcheck \
     worktreeleakcheck \
+    worktreepriorcheck \
     wrapperprefixcheck \
     wrapverbscheck \
     writetargetcheck \

@@ -508,7 +508,22 @@ inline void placeGiven( std::vector<float>& rank, const std::vector<NodeId>& ord
         prev                = val;
     }
 }
+
 } // namespace given_detail
+
+// Explicit and inferred sites use the same relation weights, but each caller chooses its own pool.
+struct GivenRelation { std::vector<NodeId> pool; std::vector<float> rel; };
+inline GivenRelation givenRelation( const IngestResult& ing, const Graph& g, const std::vector<NodeId>& given, std::vector<NodeId> pool )
+{
+    using namespace given_detail;
+    GivenRelation out;
+    out.pool = std::move( pool );
+    out.rel.assign( out.pool.size(), 0.0f );
+    const PoolWords pw = poolWords( ing, out.pool, given );
+    SiteScan        scan{ ing, g, out.pool, pw, std::vector<std::uint32_t>( ing.symbols.size(), 0 ), std::vector<NodeId>( out.pool.size(), SiteScan::kUnread ) };
+    for( std::size_t s = 0; s < given.size(); ++s ) { scan.scoreSite( s, given[s], out.rel ); }
+    return out;
+}
 
 // Rerank `rank` (size N, the final --for scores) around the resolved sites. Runs LAST, on the fully resolved order.
 inline GivenInfo applyGivenRerank( const IngestResult& ing, const Graph& g, std::vector<float>& rank, GivenSites sites )
@@ -522,19 +537,13 @@ inline GivenInfo applyGivenRerank( const IngestResult& ing, const Graph& g, std:
     {
         return info;
     }
-    const PlainOrder          po   = plainOrder( rank );
-    const std::vector<NodeId> pool = functionPool( ing, poolFileMask( ing, rank, po, given, info.files ), given );
-    info.pool                      = std::uint32_t( pool.size() );
+    const PlainOrder           po       = plainOrder( rank );
+    const GivenRelation        relation = givenRelation( ing, g, given, functionPool( ing, poolFileMask( ing, rank, po, given, info.files ), given ) );
+    const std::vector<NodeId>& pool     = relation.pool;
+    info.pool                           = std::uint32_t( pool.size() );
 
     // score = 2 · forPrior + the best relation over the sites
-    const PoolWords    pw   = poolWords( ing, pool, given );
-    std::vector<float> rel( pool.size(), 0.0f );
-    SiteScan           scan{ ing, g, pool, pw, std::vector<std::uint32_t>( rank.size(), 0 ), std::vector<NodeId>( pool.size(), SiteScan::kUnread ) };
-    for( std::size_t s = 0; s < given.size(); ++s )
-    {
-        scan.scoreSite( s, given[s], rel );
-    }
-    const std::vector<std::uint32_t> byScore = poolByScore( po, pool, rel );
+    const std::vector<std::uint32_t> byScore = poolByScore( po, pool, relation.rel );
     std::vector<NodeId> head;
     for( std::size_t k = 0; k < std::min( kGivenHeadRows, pool.size() ); ++k )
     {

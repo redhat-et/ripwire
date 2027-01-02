@@ -866,24 +866,27 @@ struct SpanTierMap
                                                     // or the tree-sitter parse failed) — see spanTierAt()
 };
 
+// The span holding a byte offset, or npos when it lies in code (or the map holds no span). The last span whose start is <=
+// byteOffset (std::upper_bound minus one) is the only candidate: spans do not overlap. The caller reads the tier, the start or
+// the end (gpunamebound.h walks over a comment span by its bounds).
+inline std::size_t spanIndexAt( const SpanTierMap& m, std::uint32_t byteOffset ) noexcept
+{
+    const auto it = rw::sortutil::upperBound( m.startByte.begin(), m.startByte.end(), byteOffset );
+    if( it == m.startByte.begin() )
+    {
+        return std::string_view::npos;
+    }
+    const std::size_t index = std::size_t( it - m.startByte.begin() ) - 1;
+    return byteOffset < m.endByte[index] ? index : std::string_view::npos;
+}
+
 // Which tier a byte offset lands in. An UNPARSED map answers Code for every offset, and that default is
 // load-bearing honesty rather than a convenience: a caller that suppresses non-code rows must never
 // suppress a row it could not classify, so "we don't know" has to read as "keep it".
 inline SpanTier spanTierAt( const SpanTierMap& m, std::uint32_t byteOffset ) noexcept
 {
-    if( !m.isParsed || m.startByte.empty() )
-    {
-        return SpanTier::Code;
-    }
-    // last span whose start is <= byteOffset (std::upper_bound minus one); spans do not overlap, so at
-    // most this one can contain the offset.
-    const auto  it    = rw::sortutil::upperBound( m.startByte.begin(), m.startByte.end(), byteOffset );
-    if( it == m.startByte.begin() )
-    {
-        return SpanTier::Code;
-    }
-    const std::size_t index = std::size_t( it - m.startByte.begin() ) - 1;
-    return ( byteOffset < m.endByte[index] ) ? SpanTier( m.tier[index] ) : SpanTier::Code;
+    const std::size_t index = m.isParsed ? spanIndexAt( m, byteOffset ) : std::string_view::npos;
+    return index == std::string_view::npos ? SpanTier::Code : SpanTier( m.tier[index] );
 }
 
 // What one batched call parsed, so the caller can DISCLOSE it rather than imply completeness.

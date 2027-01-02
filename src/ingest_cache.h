@@ -434,8 +434,21 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 482;          // bump on any grammar/.scm/extraction change
-                                                      // 482 = #1182 (placeholder above the open PRs' 480; rich 483): a Swift flag read after `a < b &&` is a steering read.
+constexpr std::uint32_t kParserVer    = 510;          // bump on any grammar/.scm/extraction change
+                                                      // 510 = #1182 (PLACEHOLDER above main's 498 and the open PRs' 508; rich 511): a Swift flag read after `a < b &&` is a steering read.
+                                                      // 498 = 2026-12-31, #552 PHP `use .. as` (PLACEHOLDER above main's 496, whose rich file tag is 497; the landing
+                                                      //   renumbers): a PHP file records a TypeImport per aliased class import and a Namespace per `namespace`, and a
+                                                      //   static call on a plain class name carries it in memberRoot. A cache written by 496 holds none of the three,
+                                                      //   which a warm run would serve. No record format moves: kCacheVersion unchanged (66).
+                                                      // 496 = 2026-12-31, lane SWIFT-EXT, audit S1 (PLACEHOLDER above main's 484; 486-494 are held by open PRs and other
+                                                      //   lanes; the landing renumbers; rich 497): a member of a Swift `extension T { }` records Symbol::scope = the extended
+                                                      //   type's last written segment (ingest_names.h swiftExtensionMemberOwnerOf). No record format moves (scope was already
+                                                      //   cached); a 484 cache holds those members scope-less, and a warm run would serve them. kCacheVersion unchanged (66).
+                                                      // 484 = 2026-12-29, fix/swift-params (S4, port of lane swift-params-073; PLACEHOLDER above main's 480 and the
+                                                      //   open PR's 482 (#1190); the landing renumbers; rich file tag 485): a Swift callable's params=
+                                                      //   counts the def's own `parameter` children (LangFacts::defChildParams, ingest_metrics.h countDefChildParams) —
+                                                      //   the grammar has no list node, so a v480 blob holds params=0 for every Swift function, method, init and
+                                                      //   subscript. No record shape change; kCacheVersion unchanged (66). Gate: test/swiftparamscheck.sh.
                                                       // 480 = 2026-12-29, #1122 (#1168, landed via train/community-1230 above #1166's 478 on main 597bca6ca; rich 481; the PR's
                                                       //   placeholder was 474): Kotlin class, object and named companion bases use @reference.base captures; function-type
                                                       //   return types no longer create false base relations. kCacheVersion unchanged (66).

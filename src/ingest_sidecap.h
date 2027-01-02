@@ -2193,6 +2193,7 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         captureJsImportFacts( root, le.lang, fileId, src, binds );
         captureJsRebindFacts( root, le.lang, fileId, src, binds );   // FC3: written bindings → JsRebind (graph.h: the call is undecided)
         captureGoImportFacts( root, le.lang, fileId, src, binds );   // FE-A: Go import specs → ModuleAlias (graph.h FalseEdgeRules)
+        capturePhpNamespaces( root, le.lang, fileId, src, binds );   // #552: PHP `namespace` bodies → Namespace (graph.h renamedReceiverPin)
 
         // A4-R5: cross-language FFI binding declarations (pybind11 / extern "C" / ctypes handle). Inert on a
         // binding-free file (pybind gated on a file signal; extern-C/ctypes only fire on their exact shapes).
@@ -3108,12 +3109,17 @@ inline void fillDefinitionComplexity( RawDef& d, const TagsFile& file, const Def
     d.evWhy        = c.evWhy;
 }
 
-// A callable's parameter count: Elixir's and Clojure's heads have their own readers; every other language counts the list.
+// A callable's parameter count: Elixir's and Clojure's heads have their own readers; a grammar with no list node (Swift,
+// LangFacts::defChildParams) counts the def's own parameter children; every other language counts the list.
 inline std::uint16_t definitionParamCount( Lang lang, TSNode defNode, TSNode metricNode, bool literalBound, std::string_view src )
 {
     if( lang == Lang::Elixir )
     {
         return elixirParams( defNode, src );
+    }
+    if( const std::string_view defChildParams = langFacts( lang ).defChildParams; !defChildParams.empty() )
+    {
+        return countDefChildParams( metricNode, defChildParams );
     }
     return lang == Lang::Clojure ? clojureParams( defNode, src ) : paramCountOf( metricNode, literalBound );
 }

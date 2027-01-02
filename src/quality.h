@@ -479,7 +479,7 @@ struct Snapshot
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
     CouplingSnap                           coupling;    // v44: the coupling kind's file graph, directory rollup and type graph (qcoupling.h); known=false = not recorded
     bool                                   superLinearKnown = false;   // the super-linear sites were recorded (the kind ran and was not killed): a sidecar or blob without it judges no super-linear row
-    std::vector<DefectSiteKey>             superLinearSites; // the super-linear kind — sorted (anchor, site) records, one per site of order N^2 or more (superLinearSiteValue), no file records
+    std::vector<DefectSiteKey>             superLinearSites; // the super-linear kind — sorted (anchor, site) records, one per site of order N^2 or more (superlinear_kind::siteValue), no file records
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
     // re-filed this baseline across (healIdentity). Read only by the clone-group hold, which re-spells a moved member at its old path.
     gtl::btree_map<std::string, std::vector<std::string>> renamedFrom;
@@ -512,12 +512,6 @@ inline void unpackTangleCap( std::uint64_t v, TangleInputs& in ) noexcept
     in.maxBlock10 = std::uint32_t( v >> 8 ) & 0xFFFFu;
     in.cross      = std::uint32_t( v ) & 0xFFu;
 }
-// Worth a record: anything that can score, or that a row's why= would name as the was= side of a rise. A key with no record has
-// inputs nest < kNestBar, deep 0, steer 0, and 50 lines or fewer — S 0.
-inline bool tangleRecorded( const TangleInputs& in ) noexcept
-{
-    return in.loc > kTangleAmpLoc || in.nest >= kNestBar || in.steer > 0;
-}
 // The overload set shares a key: keep the member with the highest score (then the larger packed word, then the larger packed block
 // facts), so the record and its block facts are order-independent.
 inline bool tangleOutranks( const TangleInputs& a, const TangleInputs& b ) noexcept
@@ -544,28 +538,6 @@ inline TangleInputs recordedTangle( const gtl::btree_map<std::uint64_t, std::uin
     }
     return in;
 }
-inline void recordTangle( Snapshot& snap, std::uint64_t key, const TangleInputs& in )
-{
-    if( !tangleRecorded( in ) )
-    {
-        return;
-    }
-    const auto [ it, fresh ] = snap.tangleBySym.try_emplace( key, packTangle( in ) );
-    if( fresh || tangleOutranks( in, recordedTangle( snap.tangleBySym, snap.tangleCapBySym, key ) ) )
-    {
-        it->second = packTangle( in );
-        if( in.capped() )
-        {
-            snap.tangleCapBySym[ key ] = packTangleCap( in );   // the block facts of the overload the record keeps
-        }
-        else
-        {
-            snap.tangleCapBySym.erase( key );
-        }
-    }
-}
-
-// A callable's record (recordTangle); any other kind has no tangle.
 // Q1 contract drift: a PUBLIC definition joins the publicApi set, and its arity the public-only MAX the api-surface compare reads
 // (API-ARITY-PUBLIC-SET). Recording one sets publicParamsKnown: a snapshot with no public definition has no arity to compare.
 inline void recordPublicDef( Snapshot& snap, std::uint64_t key, std::uint32_t params )
@@ -574,16 +546,6 @@ inline void recordPublicDef( Snapshot& snap, std::uint64_t key, std::uint32_t pa
     std::uint32_t& slot = snap.publicParamsBySym[ key ];
     slot = std::max( slot, params );
     snap.publicParamsKnown = true;
-}
-
-inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResult& ing, const Symbol& s )
-{
-    // Test code is never judged (appendTangleRows), so it never wins a key's record either: a `#[cfg(test)]` overload outranking its
-    // `#[cfg(not(test))]` twin would hide the source body's rise (CodeRabbit #743). tangleNowByKey skips it the same way.
-    if( ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && !isTestSymbol( ing, s.id ) )
-    {
-        recordTangle( snap, key, tangleInputsOf( ing, s ) );
-    }
 }
 
 // ─── THE SIXTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
@@ -3062,7 +3024,7 @@ inline bool registersItself( const Symbol& s, std::string_view file, std::string
     return langFacts( s.lang ).attributeRegistersTests && rustTestAttributed( file, s.sigStartByte );
 }
 
-// issue #499 — whether the --quality-delta legend owes its Rust sentence (verbs_quality.h kQdRustTestLegend): some def sits in a
+// issue #499 — whether the --quality-delta legend owes its Rust sentence (deadcode_kind::kRustTestLegend): some def sits in a
 // Rust in-file test scope (`#[test] fn`, `#[cfg(test)] mod`; model.h testScope) of a language whose test attribute registers it.
 // Read with register-macro-excluded= > 0, that is the run whose excluded set holds the harness's functions. No exemption reads it.
 inline bool anyRustTestScopeDef( const IngestResult& ing ) noexcept
@@ -3960,8 +3922,12 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
 constexpr std::uint32_t kIngestCacheVersionMirror   = 66;   // MUST equal ingest.cpp's kCacheVersion (gated); 66 = lane ruby-example-group-self (RubyGroupSelf, RubyGroupMixin, RubyBlockTaker; a placeholder), 65 = noise tiers (FileHealth copyrightHolder), 64 = train 072b (leaner-blob compact row codec + minified-lex FileHealth minifiedLineBytes + minified-neutral pruned-def statistics family + py-receivers Python ReturnType / CallResult / RecvCall / PyOverloadStub rows), 60 = lane qd-debug-leftover (construct-hit debug-print tag), 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
-constexpr std::uint32_t kIngestParserVerMirror    = 482;  // MUST equal ingest.cpp's kParserVer   (gated)
-                                                          // 482 = #1182 (rich 483): a Swift flag read after `a < b &&` is a steering read.
+constexpr std::uint32_t kIngestParserVerMirror    = 510;  // MUST equal ingest.cpp's kParserVer   (gated)
+                                                          // 510 = #1182 (placeholder above main's 498 and the open PRs' 508; rich 511): a Swift flag read after `a < b &&` is a steering read.
+                                                          // 498 = 2026-12-31, #552 (placeholder, rich 499): PHP aliased class imports, namespaces and static-call class names are captured.
+                                                          // 496 = 2026-12-31, lane SWIFT-EXT audit S1 (placeholder above main's 484; rich 497): a Swift extension member records its extended type as scope.
+                                                          // 484 = 2026-12-29, fix/swift-params S4 (placeholder above main's 480 and open 482; rich 485):
+                                                          //   a Swift callable's params= counts the def's own `parameter` children (ingest_metrics.h countDefChildParams).
                                                           // 480 = 2026-12-29, #1122 (#1168, train/community-1230 above #1166's 478; rich 481; the PR's 474): Kotlin base captures exclude function-type return types.
                                                           // 478 = 2026-12-29, #873 Swift follow-up (#1166, train/community-1230 above #1174's 476; rich 479; the PR's 466): guard and repeat-while conditions, switch-arm names.
                                                           // 476 = #1125 (#1174, train/community-1230 above main's 474; rich 477): Ruby superclass constants are @reference.base captures.
@@ -5722,7 +5688,7 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 //   fileScopeCalleeKey         (quality.h) — that evidence's (language family, name) key, built and looked up (#939)
 //   serializeSnapshot          (quality.h) — the on-disk blob shape
 //   deserializeSnapshot        (quality.h) — the on-disk blob shape, read side
-//   computeSnapshot            (quality.h) — the dead-set BUILDER (baseline side)
+//   computeSnapshot            (quality.h) — calls the dead-set BUILDER (baseline side: deadcode_kind::record, qdkind_deadcode.h, unwatched)
 //   bodyHashesBySym            (quality.h) — the bodyHashBySym KEY semantics (the v6 keying change landed
 //                                             without this line watching it — the exact drift this guards)
 //   bodyHashSetsBySym          (quality.h) — v47: the per-definition body hashes bodySetBySym stores and bodyHashBySym folds
@@ -8840,116 +8806,9 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
 }
 
 // ─── the super-linear kind (the fifteenth) ──────────────────────────────────────────────────────────────────────────
-// One site per costed operation (or inner loop) whose order is N^2 or more inside one function (loopfacts.h, order.h).
-// Its own kind, ack namespace and snapshot records (Snapshot::superLinearSites); report-only in stage 1, never gating.
-//
-
-// A site's identity: the kind and its text (the order token, the operation, the loop heads that multiply it). Never one of
-// the two reserved file-record values (0, 1).
-inline std::uint64_t superLinearSiteValue( std::string_view text )
-{
-    std::string id( "super-linear" );
-    id.push_back( '\0' );
-    id.append( text );
-    const std::uint64_t h = fnv1a64( id );
-    return h <= kDefectFileUnreadable ? h + 2 : h;
-}
-
-// One current-side site: the record and its listing key (order, tier, size band with the file path folded in, byte-op flag).
-struct SuperLinearSiteAt
-{
-    DefectSiteAt    at;
-    order::RankKey  listKey;
-};
-
-// Every super-linear site of the baseline files (all files when null), sorted by (anchor, site). Files of a language with
-// no table, or whose table is off, are not read.
-inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline )
-{
-    std::vector<SuperLinearSiteAt> out;
-    if( qualityOffNames( "super-linear" ) )
-    {
-        return out;
-    }
-    const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
-    const DefSpansByFile spans  = defSpansByFile( ing, byFile );   // the file's defs once, not once per site (defectSitesOf's row 3)
-    std::array<std::int8_t, kLangCount> killed;
-    killed.fill( -1 );   // per language: -1 not asked yet, 0 on, 1 the kill switch names its table
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
-    {
-        if( !fileIsInBaseline( fileInBaseline, f ) || f >= byFile.size() || byFile[f].empty() )
-        {
-            continue;
-        }
-        const std::string_view          rel  = relForHash( ing.files[f], root );
-        const Lang                      lang = langOfPath( rel );
-        const loopfacts::LoopLang* const table = loopfacts::loopLangOf( lang );
-        const bool                      smallFile = pathTierOf( rel ) == PathTier::TestOrBench;   // SL-RANK: a test/bench file's sites band Small
-        if( table == nullptr || table->status == loopfacts::Status::Off )
-        {
-            continue;
-        }
-        const std::size_t li = static_cast<std::size_t>( lang );
-        if( li < killed.size() && killed[li] < 0 )
-        {
-            killed[li] = qualityOffNames( std::string( "super-linear:" ) + langTag( lang ) ) ? 1 : 0;   // once per language, not per file
-        }
-        if( li >= killed.size() || killed[li] == 1 )
-        {
-            continue;
-        }
-        const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
-        if( !bytes )
-        {
-            continue;   // an unreadable file holds no site on this side; the other side reads it the same way
-        }
-        const std::string_view          src = *bytes;
-        std::vector<defectshape::Span>  fnSpans;
-        for( NodeId i : byFile[f] )
-        {
-            const Symbol& s = ing.symbols[i];
-            if( ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && s.endByte <= src.size() )
-            {
-                fnSpans.push_back( { s.sigStartByte, s.endByte } );
-            }
-        }
-        loopfacts::ScanStats              stats;
-        const std::vector<loopfacts::LoopSite> sites = loopfacts::scanFile( *table, src, fnSpans, stats );
-        qscanAdd( qualityScanCounters().loopReads, stats.reads );
-        std::vector<std::uint32_t>        lineHeads;   // one table per file: a site's line is a binary search, not a count from byte 0
-        for( const loopfacts::LoopSite& st : sites )
-        {
-            const NodeId owner = enclosingDefOf( spans, f, st.startByte );
-            if( owner == kNoNode )
-            {
-                continue;   // a loop at file scope: no definition to anchor it on (stated miss)
-            }
-            if( lineHeads.empty() )
-            {
-                lineHeads.push_back( 0 );
-                for( std::uint32_t b = 0; b < src.size(); ++b )
-                {
-                    if( src[b] == '\n' )
-                    {
-                        lineHeads.push_back( b + 1 );
-                    }
-                }
-            }
-            const auto          lineIt = rw::sortutil::upperBound( lineHeads, st.startByte );
-            const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineHeads.begin() );
-            SuperLinearSiteAt   rec;
-            rec.at      = { { qualityKey( ing, owner, root ), superLinearSiteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
-            rec.listKey = st.rank;
-            if( smallFile )
-            {
-                rec.listKey.band = order::SizeBand::Small;
-            }
-            out.push_back( std::move( rec ) );
-        }
-    }
-    std::stable_sort( out.begin(), out.end(), []( const SuperLinearSiteAt& a, const SuperLinearSiteAt& b ) { return a.at.key < b.at.key; } );
-    return out;
-}
+// The kind itself (its loop reader over the per-language tables: loopfacts.h, order.h; record, judge, legend) is
+// qdkind_superlinear.h, a section below Origin. Its snapshot records (Snapshot::superLinearSites), the blob and sidecar I/O,
+// the kill-switch key (superLinearOffKey), the stale-ack rule (staleForSuperLinear) and this row key stay in quality.h.
 
 // A super-linear ROW's identity (the ack key): the anchor and its site set, ascending, in the kind's own namespace.
 inline std::uint64_t superLinearRowKey( std::uint64_t anchor, std::span<const std::uint64_t> siteVals )
@@ -8972,27 +8831,6 @@ struct DeadEvidence
     {
     }
 };
-
-// The dead set of a snapshot: every dead-code candidate the --dead-code verb's rule leaves dead, keyed like every per-symbol
-// record. Its own pass so a snapshot computed for kinds without dead-code skips it.
-// `macroIds`: registeredMacroSymbolIds against registeredMacroNames( root ) (P2.2: built-ins + .ripwire_config), Facts::macroIds.
-inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline,
-                        const std::vector<NodeId>& macroIds, const DeadEvidence& evidence )
-{
-    PROFILE_SCOPE_DESCRIBE( "qd: addDeadSet (dead-code set of the snapshot side)" );
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i >= g.canonId.size() || g.canonId[i].empty() || !fileIsInBaseline( fileInBaseline, ing.symbols[i].fileId ) )
-        {
-            continue;
-        }
-        if( isDeadCandidate( ing, g, i, evidence.topLevelCallees, macroIds, evidence.pythonDispatch, evidence.dropIds ) && !declinedCallMayReach( g, i )
-            && !evidence.valueRefs.isValueReferenced( i ) )
-        {
-            snap.dead.push_back( qualityKey( ing, i, root ) );
-        }
-    }
-}
 
 // ─── QD-PASS-ONCE: the whole-tree passes the snapshot side and the delta side both run, run once ───────────────────
 // Under the identity basis (computeHeadBasis) the baseline snapshot, the delta and the stale-ack snapshot all read ONE
@@ -9613,6 +9451,19 @@ namespace defectshape_kind
 inline void record( const IngestResult& ing, const std::vector<char>* fileInBaseline, const std::vector<std::string>* macroOverride, Facts& facts,
                     Snapshot& part );   // defined in qdkind_defectshape.h (a section below Origin)
 }
+namespace superlinear_kind
+{
+inline void record( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, Snapshot& part );   // defined in qdkind_superlinear.h (a section below Origin)
+}
+namespace deadcode_kind
+{
+inline void record( const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline, Facts& facts,
+                    Snapshot& part );   // defined in qdkind_deadcode.h (a section below Origin)
+}
+namespace tangle_kind
+{
+inline void record( const IngestResult& ing, const Symbol& s, std::uint64_t key, Snapshot& part );   // defined in qdkind_tangle.h (a section below Origin)
+}
 
 // The snapshot's whole-file passes, each only for the kinds it feeds (see computeSnapshot): clone groups, construct
 // counts, defect sites, body hashes. `facts`: the caller's, shared when the delta side reads the same ingest.
@@ -9646,13 +9497,9 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     {
         defectshape_kind::record( ing, fileInBaseline, scope.macroOverride, facts, snap );   // qdkind_defectshape.h
     }
-    // the super-linear baseline: every site of order N^2 or more, keyed like a defect site (anchor + identity)
     if( kindSelected( scope.kinds, "super-linear" ) )
     {
-        const std::vector<SuperLinearSiteAt> sites = superLinearSitesOf( ing, root, fileInBaseline );
-        snap.superLinearSites.resize( sites.size() );
-        std::ranges::transform( sites, snap.superLinearSites.begin(), &DefectSiteAt::key, &SuperLinearSiteAt::at );
-        snap.superLinearKnown = !qualityOffNames( "super-linear" );
+        superlinear_kind::record( ing, root, fileInBaseline, snap );   // qdkind_superlinear.h
     }
     // §D#4 short-horizon-churn baseline: per-canonId RAW-body hash so the delta detects a rewrite that moved no
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
@@ -9720,7 +9567,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
         { std::uint32_t& slot = snap.locBySym[ key ];    slot = std::max( slot, codeLoc[i] ); }   // Q-DIAL-3: CODE lines, not the physical span
         { std::uint32_t& slot = snap.nestBySym[ key ];   slot = std::max( slot, std::uint32_t( s.maxNest ) ); }
         { std::uint32_t& slot = snap.paramsBySym[ key ]; slot = std::max( slot, std::uint32_t( s.params ) ); }
-        recordTangleOf( snap, key, ing, s );   // QD-TANGLE: a callable's inputs, the highest-scoring overload's
+        tangle_kind::record( ing, s, key, snap );   // QD-TANGLE (qdkind_tangle.h): a callable's inputs, the highest-scoring overload's
         recordMoveIdentity( snap.moveCidBySym, key, moveCid[i] );       // overloads share a key: the MAX, so the record is order-independent
         recordMoveIdentity( snap.bodyCidBySym, key, moveIds.body[i] );   // QD-RENAME-IDENTITY: every callable (an overload set never matches)
         // THE ONE KIND THAT IS NOT A MAX, and the reason is the MAX itself. Every metric above collapses the
@@ -9738,8 +9585,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     recordMoveSketches( snap, moveIds, keyOf );   // MOVES: the sketch beside each recorded move identity
     if( kindSelected( scope.kinds, "dead-code" ) )
     {
-        const std::vector<NodeId>& macroIds = facts.macroIds( ing );
-        addDeadSet( snap, ing, g, root, fileInBaseline, macroIds, facts.deadEvidence( ing ) );   // sorted below with the rest; its order of insertion never reaches a reader
+        deadcode_kind::record( ing, g, root, fileInBaseline, facts, snap );   // qdkind_deadcode.h; sorted below with the rest
     }
     addKindPasses( snap, ing, root, fileInBaseline, scope, facts );
     if( kindSelected( scope.kinds, "coupling" ) )
@@ -13153,20 +12999,6 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     return moved;
 }
 
-// QD-GIT-RENAME-HEAL — dead-code rows from `from` on whose symbol the git rename record re-filed: non-gating, origin="moved", as a
-// ContentMoves match reads (a move does not decide reachability; a caller the move left pointing at the old path, or one the
-// resolver cannot follow to the new one, would otherwise gate as a live function that died).
-inline void markRenamedDeadRows( std::vector<Regression>& regs, std::size_t from, const std::vector<std::uint64_t>& renamedKeys )
-{
-    for( std::size_t k = from; k < regs.size() && !renamedKeys.empty(); ++k )
-    {
-        if( !regs[k].isNewSymbol && rw::sortutil::binarySearch( renamedKeys.begin(), renamedKeys.end(), regs[k].key ) )
-        {
-            regs[k].isNewSymbol = regs[k].isMoved = true;
-        }
-    }
-}
-
 // QD-RENAME-IDENTITY (2026-11-14) — A RENAME OR A MOVE KEEPS ITS IDENTITY. The quality key is path::scope::name, so renaming a
 // function (callers renamed with it) or moving it to a sibling file gave it a new key: every kind read it as new code. Measured on
 // the QD-CATCH-HONEST neutrals (reports/qd-catch-fresh-2026-11-13.md, ADDENDUM 2026-11-14): 13/45 renames and 5/30 moves left a
@@ -14913,183 +14745,14 @@ inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts&
 
 #include "qdkind_perfshape.h"     // the perf-shape kind: record, judge, its legend
 #include "qdkind_defectshape.h"   // the defect-shape kind: record, judge, its row legends
+#include "qdkind_superlinear.h"   // the super-linear kind: its loop reader, record, judge, its legend
+#include "qdkind_deadcode.h"      // the dead-code kind: record, judge with its moved/renamed marks, its root-attribute legends
+#include "qdkind_tangle.h"        // the tangle kind: record, judge (with the D4 ratchet facet), its legends
 
 namespace rw
 {
 namespace quality
 {
-
-// The super-linear kind's delta pass: per anchor, a site the baseline anchor does not hold as often (and the tree does not
-// hold as often either: a site that moved between definitions is not new) makes ONE row, naming the highest-order new site
-// (p= its line, call= its operation, why= its order, drivers and tier). A rise (2 -> 3) is a new site value (one more loop
-// head in its identity), so it prints as a new site; the order the baseline held is not named (D16 case 2 is not done in
-// stage 1). Report-only: never gating (isMinor).
-inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, std::string_view root )
-{
-    const Snapshot& base = origin.base();
-    if( !base.superLinearKnown )
-    {
-        return;   // a baseline that did not record the kind (written before it, or with it off) judges no super-linear row
-    }
-    const std::vector<SuperLinearSiteAt> now = superLinearSitesOf( ing, root, nullptr );
-    if( now.empty() )
-    {
-        return;
-    }
-    std::vector<std::uint64_t> baseVals, nowVals;
-    for( const DefectSiteKey& d : base.superLinearSites )
-    {
-        baseVals.push_back( d.site );
-    }
-    for( const SuperLinearSiteAt& d : now )
-    {
-        nowVals.push_back( d.at.key.site );
-    }
-    std::sort( baseVals.begin(), baseVals.end() );
-    std::sort( nowVals.begin(), nowVals.end() );
-    const auto countIn = []( const auto& v, const auto& x )
-    {
-        const auto r = rw::sortutil::equalRange( v.begin(), v.end(), x );
-        return static_cast<std::uint32_t>( r.second - r.first );
-    };
-    HashMap<std::uint64_t, std::uint32_t> excess;   // per identity: how many more the tree holds now than at the baseline
-    excess.reserve( now.size() );
-    for( std::size_t k = 0; k < nowVals.size(); )
-    {
-        const std::uint32_t nN = countIn( nowVals, nowVals[k] );
-        const std::uint32_t nB = countIn( baseVals, nowVals[k] );
-        if( nN > nB )
-        {
-            excess[ nowVals[k] ] = nN - nB;
-        }
-        k += nN;
-    }
-    std::vector<std::pair<std::size_t, order::RankKey>> listed;   // SL-RANK: each row's index in regs and its site's key
-    for( std::size_t a = 0; a < now.size(); )
-    {
-        const std::uint64_t anchor = now[a].at.key.anchor;
-        std::size_t         e      = a;
-        while( e < now.size() && now[e].at.key.anchor == anchor )
-        {
-            ++e;
-        }
-        const SuperLinearSiteAt* best   = nullptr;
-        std::uint32_t            nNew   = 0;
-        std::vector<std::uint64_t> vals;
-        for( std::size_t k = a; k < e; )
-        {
-            const DefectSiteKey key = now[k].at.key;
-            std::size_t         r   = k;
-            while( r < e && now[r].at.key == key )
-            {
-                vals.push_back( key.site );
-                ++r;
-            }
-            const std::uint32_t headA = static_cast<std::uint32_t>( r - k );
-            const std::uint32_t baseA = countIn( base.superLinearSites, key );
-            const auto          ex    = excess.find( key.site );
-            if( headA > baseA && ex != excess.end() && ex->second > 0 )
-            {
-                ex->second -= std::min( ex->second, headA - baseA );
-                ++nNew;
-                for( std::size_t i = k; i < r; ++i )
-                {
-                    const SuperLinearSiteAt& c = now[i];
-                    if( best == nullptr || std::tuple( order::orderIndex( c.listKey.order ), best->listKey.tier, best->at.line )
-                                               > std::tuple( order::orderIndex( best->listKey.order ), c.listKey.tier, c.at.line ) )
-                    {
-                        best = &c;   // the highest order, then the stronger tier (T1 before T2), then the earliest line
-                    }
-                }
-            }
-            k = r;
-        }
-        a = e;
-        if( best == nullptr )
-        {
-            continue;
-        }
-        std::uint32_t was = 0;
-        const auto    lo  = rw::sortutil::lowerBound( base.superLinearSites.begin(), base.superLinearSites.end(), DefectSiteKey{ anchor, 0 } );
-        for( auto it = lo; it != base.superLinearSites.end() && it->anchor == anchor; ++it )
-        {
-            ++was;
-        }
-        std::string why = best->at.why;
-        if( nNew > 1 )
-        {
-            why.append( "; +" ).append( std::to_string( nNew - 1 ) ).append( " more new site" ).append( nNew > 2 ? "s" : "" ).append( " here" );
-        }
-        const NodeId      owner = best->at.owner;
-        const std::string rel( relForHash( ing.files[ best->at.fileId ], root ) );
-        const std::string sym = ( owner < g.canonId.size() && !g.canonId[owner].empty() ) ? g.canonId[owner] : rel;
-        regs.push_back( { "super-linear", sym, was, static_cast<std::uint32_t>( vals.size() ), superLinearRowKey( anchor, vals ), /*isMinor=*/true, {},
-                          !origin.existed( anchor ) } );
-        regs.back().path = rel;
-        regs.back().line = best->at.line;
-        regs.back().call = std::string( best->at.call );
-        regs.back().why  = std::move( why );
-        listed.push_back( { regs.size() - 1, best->listKey } );
-    }
-    // SL-RANK: the kind lists by its sites' keys (byte op, tier, size band, order), then path and line. Reorder only.
-    std::stable_sort( listed.begin(), listed.end(), [ &regs ]( const auto& x, const auto& y )
-    {
-        if( order::rankLess( x.second, y.second ) || order::rankLess( y.second, x.second ) )
-        {
-            return order::rankLess( x.second, y.second );
-        }
-        return std::tie( regs[x.first].path, regs[x.first].line ) < std::tie( regs[y.first].path, regs[y.first].line );
-    } );
-    for( std::size_t i = 0; i < listed.size(); ++i )
-    {
-        regs[ listed[i].first ].listOrder = static_cast<std::uint32_t>( i + 1 );
-    }
-}
-
-// The dead-code kind's delta pass: a dead candidate the --dead-code verb's rule leaves dead, not dead at the baseline. Its
-// own function (qd-memory-degrade) so computeDelta runs it, and builds its four evidence structures, only when the kind is
-// asked for. The exclusion counts (`excluded`) are the disclosed floors computeDelta's caller prints.
-// `macroIds`, `evidence`: the register-macro exemption's set and the dead-kind evidence, as addDeadSet reads them (Facts::macroIds,
-// Facts::deadEvidence: each built once for both sides).
-inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, const std::vector<NodeId>& macroIds,
-                                const DeadEvidence& evidence, DeltaNotes::Dead& excluded )
-{
-    PROFILE_SCOPE_DESCRIBE( "qd delta: appendDeadCodeRows (dead-code candidates of the current tree)" );
-    const std::vector<std::uint64_t>& topLevelCallees = evidence.topLevelCallees;
-    const std::vector<NodeId>&        dropIds         = evidence.dropIds;
-    const std::vector<NodeId>&        pythonDispatch  = evidence.pythonDispatch;
-    const ValueRefIndex&              valueRefs       = evidence.valueRefs;
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i >= g.canonId.size() || g.canonId[i].empty() )
-        {
-            continue;
-        }
-        bool macroExempt = false;
-        if( !isDeadCandidate( ing, g, i, topLevelCallees, macroIds, pythonDispatch, dropIds, &macroExempt ) )
-        {
-            excluded.registerMacroExcluded += macroExempt ? 1u : 0u;   // P2.2: would be dead-code but for the macro exemption — disclosed count
-            continue;
-        }
-        if( declinedCallMayReach( g, i ) )
-        {
-            ++excluded.declinedCallExcluded;   // would be dead-code but for a declined call that may reach it — disclosed count
-            continue;
-        }
-        if( valueRefs.isValueReferenced( i ) )   // checked LAST: one entity, one reason (the --dead-code verb's order)
-        {
-            ++excluded.valueRefExcluded;       // a table, field or argument holds it as a value — disclosed count
-            continue;
-        }
-        if( !rw::sortutil::binarySearch( origin.base().dead.begin(), origin.base().dead.end(), origin.keys()[i] ) )
-        {
-            regs.push_back( { "dead-code", g.canonId[i], 0, 0, origin.keys()[i], false, {},
-                              !origin.existed( origin.keys()[i] ) } );          // origin: born uncalled (new) vs lost its last caller (preexisting)
-            origin.stamp( regs, i );
-        }
-    }
-    excluded.rustTestExcluded = excluded.registerMacroExcluded > 0 && anyRustTestScopeDef( ing );   // issue #499 (the legend reads it)
-}
 
 // current state vs baseline → only what got worse.
 //   complexity/verbosity/nesting/params: a symbol the change pushed/kept OVER the bar (now > baseline AND
@@ -15159,291 +14822,6 @@ inline std::uint32_t newSymbolCeilingGate( const Regression& r, SymKind measured
     const bool gates    = r.isNewSymbol && !r.isMoved && !r.isMinor && callable && ceilingAt != 0 && r.now >= ceilingAt && !r.path.empty()
                        && !isTestPath( r.path );
     return gates ? ceilingAt : 0;
-}
-
-// ─── QD-TANGLE — the thirteenth kind (STAGE0 2; owner 11-19: length amplifies tangle, never stands alone; 11-21: rule (b) gates) ─
-//
-// A row when a function's tangle score (model.h tangleScore10) is at or over the bar (S >= 6) AND the change made it so: the function
-// is new, it crossed the bar, its score grew against the range base while over the bar (the RATCHET, QD-RATCHET-BASE), or an input
-// rose — nesting +1, deep lines +kTangleDeepRise, or a new steering local. Rows on the score's growth catch a monster growing by a
-// tenth per change (12 deep lines in a 4000-line function), which a size floor would let grow forever (QD-MONSTER-GROWTH's lesson).
-// A new function, a crossing and a ratchet row GATE (owner 11-21: tangleCauseGates); every other row is sev="minor". why= names the
-// inputs that changed, fix= the shape the rise calls for (with its lines, from a re-walk of the ONE function: tangleDetailOf),
-// locals= the steering locals. A long orchestrator of named steps or a long flat body scores 0 and never rows.
-inline constexpr std::uint32_t kTangleDeepRise = 5;   // deep lines that count as a rise (STAGE0 2.5's "worse" tier)
-
-struct TangleRise
-{
-    bool nest  = false;
-    bool deep  = false;
-    bool steer = false;
-    bool cross = false;   // TANGLE-RULE: one more local threaded across top-level blocks (both sides measured the block facts)
-    bool any() const noexcept { return nest || deep || steer || cross; }
-};
-inline TangleRise tangleRise( const TangleInputs& was, const TangleInputs& now ) noexcept
-{
-    return { now.nest > was.nest && now.nest > kTangleNestFree, now.deep >= was.deep + kTangleDeepRise, now.steer > was.steer,
-             was.capped() && now.capped() && now.cross > was.cross };
-}
-
-// "nest 3->6, deep 0->39 lines, steer 1->2, 120->180 lines": each input that changed (all of them on a new function, single values).
-inline std::string tangleWhy( const TangleInputs& was, const TangleInputs& now, bool isNew )
-{
-    std::string out;
-    const auto add = [ & ]( std::string_view label, std::uint32_t w, std::uint32_t n, std::string_view unit )
-    {
-        if( isNew ? n == 0 : w == n )
-        {
-            return;
-        }
-        out += out.empty() ? "" : ", ";
-        out += label;
-        out += isNew ? std::to_string( n ) : std::to_string( w ) + "->" + std::to_string( n );
-        out += unit;
-    };
-    add( "nest ", was.nest, now.nest, "" );
-    add( "deep ", was.deep, now.deep, " lines" );
-    add( "steer ", was.steer, now.steer, "" );
-    add( "cross ", was.cross, now.cross, "" );   // TANGLE-RULE: locals threaded across top-level blocks (0 on a side that did not measure them)
-    out += out.empty() ? "" : ", ";
-    out += ( isNew || was.loc == 0 || was.loc == now.loc ) ? std::to_string( now.loc ) + " lines" : std::to_string( was.loc ) + "->" + std::to_string( now.loc ) + " lines";
-    return out;
-}
-
-// The fix each rise calls for, with its lines: a new steering local → split the step that sets it from the branch that reads it; a
-// deep rise → extract the largest deep region; a crossing by length alone → split into named phases. At most two, most specific first.
-inline std::string tangleFix( const TangleRise& rise, bool isNew, const TangleInputs& now, const TangleDetailFacts& d )
-{
-    std::vector<std::string> fixes;
-    if( ( rise.steer || ( isNew && now.steer > 0 ) ) && !d.steer.empty() )
-    {
-        const TangleSteerHit& h = d.steer.back();
-        fixes.push_back( "split the step that sets " + h.name + " (L" + std::to_string( h.setLine ) + ") from the branch that reads it (L"
-                         + std::to_string( h.readLine ) + "), or pass " + h.name + " to a named step" );
-    }
-    if( ( rise.nest || rise.deep || ( isNew && now.deep > 0 ) ) && !d.humps.empty() )
-    {
-        const auto widest = std::max_element( d.humps.begin(), d.humps.end(), []( const TangleHumpSpan& a, const TangleHumpSpan& b )
-                                              { return a.endLine - a.startLine < b.endLine - b.startLine; } );
-        fixes.push_back( "extract the " + std::to_string( widest->endLine - widest->startLine + 1u ) + "-line deep region at L"
-                         + std::to_string( widest->startLine ) + "..L" + std::to_string( widest->endLine )
-                         + " into a named function, or invert it into guard clauses" );
-    }
-    if( fixes.empty() )
-    {
-        fixes.push_back( "split into named phases, an orchestrator of steps that each read locally" );
-    }
-    std::string out = fixes[0];
-    if( fixes.size() > 1 )
-    {
-        out += "; " + fixes[1];
-    }
-    return out;
-}
-
-// locals= — the steering locals by name, first-read order, at most six then +N.
-inline std::string tangleLocals( const TangleDetailFacts& d )
-{
-    std::string out;
-    std::size_t shown = 0;
-    for( const TangleSteerHit& h : d.steer )
-    {
-        if( shown == 6 )
-        {
-            out += ",+" + std::to_string( d.steer.size() - shown );
-            break;
-        }
-        out += out.empty() ? "" : ",";
-        out += h.name;
-        ++shown;
-    }
-    return out;
-}
-
-// Each callable key's current inputs: the highest-scoring overload, as computeSnapshot records it.
-struct TangleNow
-{
-    TangleInputs  in;
-    NodeId        at   = kNoNode;
-    std::uint32_t defs = 0;   // the key's definitions (an overload set shares one key)
-};
-// capKnown: the baseline recorded block facts. Against one that did not, the overloads are ranked uncapped, as tangleSidesOf compares.
-inline gtl::btree_map<std::uint64_t, TangleNow> tangleNowByKey( const IngestResult& ing, const Graph& g, const std::vector<std::uint64_t>& keyByNode,
-                                                                bool capKnown )
-{
-    gtl::btree_map<std::uint64_t, TangleNow> nowByKey;
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        const Symbol& s = ing.symbols[i];
-        if( i >= g.canonId.size() || g.canonId[i].empty() || ( s.kind != SymKind::Function && s.kind != SymKind::Method ) )
-        {
-            continue;
-        }
-        TangleNow& slot = nowByKey[ keyByNode[i] ];
-        ++slot.defs;   // every overload: the body guard's "one definition" reads the baseline's defsBySym, which counts them all
-        if( isTestSymbol( ing, i ) )
-        {
-            continue;   // test code never supplies a key's inputs (recordTangleOf)
-        }
-        const TangleInputs in = tangleInputsOf( ing, s );
-        if( slot.at == kNoNode || ( capKnown ? tangleOutranks( in, slot.in ) : tangleOutranks( tangleWithoutCap( in ), tangleWithoutCap( slot.in ) ) ) )
-        {
-            slot.in = in;
-            slot.at = i;
-        }
-    }
-    gtl::erase_if( nowByKey, []( const auto& kv ) { return kv.second.at == kNoNode; } );   // keys with test overloads only
-    return nowByKey;
-}
-
-// A key's baseline inputs: its record, else (under every recording bar) only its nesting is known.
-inline TangleInputs tangleBaseInputs( const Snapshot& base, std::uint64_t key )
-{
-    TangleInputs was;
-    if( base.tangleBySym.contains( key ) )
-    {
-        was = recordedTangle( base.tangleBySym, base.tangleCapBySym, key );
-    }
-    else if( const auto nest = base.nestBySym.find( key ); nest != base.nestBySym.end() )
-    {
-        was.nest = nest->second;   // no record: under the nesting bar, 50 lines or fewer, no deep line, no steering local
-    }
-    return was;
-}
-
-// The re-walk of ONE function for its row's fix= and locals= (ingest.h tangleDetailOf), reading each file once across a key-ordered pass.
-struct TangleDetailReader
-{
-    const IngestResult& ing;
-    std::string         fileBytes;
-    std::uint32_t       fileOf = 0xFFFFFFFFu;
-    TangleDetailFacts   of( const Symbol& s )
-    {
-        if( s.fileId != fileOf )
-        {
-            fileOf    = s.fileId;
-            fileBytes = docparse::detail::readWholeFile( diskPath( ing, s.fileId ) ).value_or( std::string() );
-        }
-        return tangleDetailOf( fileBytes, diskPath( ing, s.fileId ), s.sigStartByte, s.endByte );
-    }
-};
-
-// What made a row over the bar (QD-LESSONS-2, owner 11-21): the function is new or crossed the bar (rule (b)); already over it,
-// its score grew against the range base (the RATCHET, QD-RATCHET-BASE); or an input rose by the rise rule while the score did
-// not grow. The caller has already left out a function under the bar now.
-enum class TangleCause : std::uint8_t
-{
-    None,      // over the bar before and after, the score did not grow and nothing rose: no row
-    New,       // a new function at or over the bar
-    Crossed,   // under the bar at the baseline, at or over it now
-    Grew,      // over the bar at the baseline and the score is higher now (a tenth is enough: log-length scaling keeps steps small)
-    Rose,      // over the bar at the baseline, the score not higher, an input rose (nest +1, deep +kTangleDeepRise, a steering local)
-};
-inline TangleCause tangleCauseOf( bool isNew, std::uint32_t was10, std::uint32_t now10, const TangleRise& rise ) noexcept
-{
-    if( isNew )
-    {
-        return TangleCause::New;
-    }
-    if( was10 < kTangleBar10 )
-    {
-        return TangleCause::Crossed;
-    }
-    if( now10 > was10 )
-    {
-        return TangleCause::Grew;
-    }
-    return rise.any() ? TangleCause::Rose : TangleCause::None;
-}
-
-// The inputs that grew at all (the fix= reading of a ratchet row, whose growth can be under the rise rule's steps).
-inline TangleRise tangleGrowth( const TangleInputs& was, const TangleInputs& now ) noexcept
-{
-    return { now.nest > was.nest, now.deep > was.deep, now.steer > was.steer, now.cross > was.cross };
-}
-
-// What gates (owner 11-21): rule (b), a new function at or over the bar or one that crossed it, and the ratchet, a function over the
-// bar whose score grew against the range base — except a moved body (its code is not new; the re-census found no such row). Test
-// code is never judged at all (appendTangleRows; the census's test-harness mains were its false class, and QD-ENTRY-CEILING exempts
-// test drivers the same way). A row of a rising input whose score did not grow stays sev="minor". Expected effect (replay 11-21): a
-// change that grows buildGraph, serialize or captureTagsFacts by a tenth blocks until it is acked or the function is split.
-inline bool tangleCauseGates( TangleCause cause, bool moved ) noexcept
-{
-    return ( cause == TangleCause::New || cause == TangleCause::Crossed || cause == TangleCause::Grew ) && !moved;
-}
-
-// A row's gate after its language's TangleLang::gate (tanglelang.h; owner 12-15): a row the cause would gate, in a Minor language, is reported
-// minor with the reason as a why= tail — the walk does not yet tell flat dispatch and independent pockets from tangle there.
-struct TangleGateCall
-{
-    bool        gates = false;
-    std::string minorWhy;   // "" unless the language demoted a gating row
-};
-inline TangleGateCall tangleGateOf( TangleCause cause, bool moved, Lang lang )
-{
-    if( !tangleCauseGates( cause, moved ) )
-    {
-        return {};
-    }
-    const TangleLang& row = tangleLang( lang );
-    if( row.gate != TangleGate::Minor )
-    {
-        return { true, {} };
-    }
-    return { false, std::string( "; minor: tangle does not gate for lang=" ) + langTag( lang ) + " yet, " + std::string( row.minorWhy ) };
-}
-
-// QD-CREDIT-ROW for tangle (STAGE0 2.5): over the bar at the baseline, an input fell by the rise rule (tangleRise read backwards) and none rose, and the score is lower.
-inline bool tangleCredited( const TangleInputs& was, const TangleInputs& now ) noexcept
-{
-    // The rise rule read backwards (a level past the free ones, kTangleDeepRise deep lines, a steering local): a credit is as big a
-    // step as a row. Replay 11-19: "an input fell" alone credited buildGraph 56.9 -> 56.8 for one deep line.
-    return tangleScore10( was ) >= kTangleBar10 && tangleRise( now, was ).any() && !tangleRise( was, now ).any() && tangleScore10( now ) < tangleScore10( was );
-}
-
-// D4 (QD-RATCHET-BASE: a facet, never a row of its own): each tangle row on a function that existed at the baseline, against its best
-// since the reference point (`bestSince` over those rows' files only). When the score is above that best AND an input rose over
-// its minimum by the rise rule, the row gets ratchet="<ref>" and why= adds "best since <ref>: ...": the context of a function that
-// crept up across merges. Whether a function is judged at all is the range base's question (tangleCauseOf); replay 11-21: four of the
-// nine rows the tag-best compare made on its own were functions this change did not grow (buildGraph twice, serialize, and a
-// captureTagsFacts that fell 29.2 -> 29.1). A key the history never held (created after the tag) is not judged.
-inline void appendTangleRatchet( std::vector<Regression>& regs, const IngestResult& ing,
-                                 const std::vector<std::pair<std::uint64_t, const TangleNow*>>& rowed, const gtl::btree_map<std::uint64_t, std::size_t>& rowOfKey,
-                                 std::string_view root, const BestSinceSource& bestSince, DeltaNotes::Ratchet& ratchet )
-{
-    std::vector<std::string> paths;
-    paths.reserve( rowed.size() );
-    for( const auto& [ key, nowOfKey ] : rowed )
-    {
-        paths.emplace_back( relForHash( ing.files[ ing.symbols[ nowOfKey->at ].fileId ], root ) );
-    }
-    rw::sortutil::sortUnique( paths );
-    const BestSinceStore store = bestSince( paths );
-    ratchet.ref                = store.ref;
-    ratchet.unread             = store.unread;
-    ratchet.cut                = store.cut;
-    if( store.ref.empty() )
-    {
-        return;
-    }
-    for( const auto& [ key, nowOfKey ] : rowed )
-    {
-        const BestSinceRow* row = store.find( key );
-        const auto          at  = rowOfKey.find( key );
-        if( row == nullptr || at == rowOfKey.end() )
-        {
-            continue;
-        }
-        ++ratchet.judged;
-        const TangleBest best = unpackTangleBest( row->value );
-        if( tangleScore10( nowOfKey->in ) <= best.score10 || !tangleRise( best.minima, nowOfKey->in ).any() )
-        {
-            continue;
-        }
-        Regression& r = regs[ at->second ];
-        r.facet       = store.ref;
-        r.why        += "; best since " + store.ref + ": " + tangleWhy( best.minima, nowOfKey->in, /*isNew=*/false );
-    }
 }
 
 // ─── QD-SHRINK-PAIR — a clone row that crossed the bar only because a member SHRANK ───────────────────────────────────────────────
@@ -15826,7 +15204,7 @@ inline void appendRepeatedDecisionFixes( std::vector<Regression>& regs, const In
     gtl::btree_map<std::uint64_t, NodeId> atOfKey;   // only the keys of the rows the facet can ride
     for( const Regression& r : regs )
     {
-        if( r.kind == "complexity" || r.kind == "tangle" )
+        if( r.kind == "complexity" || r.kind == tangle_kind::kName )
         {
             atOfKey.emplace( r.key, NodeId( -1 ) );
         }
@@ -15843,7 +15221,7 @@ inline void appendRepeatedDecisionFixes( std::vector<Regression>& regs, const In
     for( std::size_t k = 0; k < regs.size(); ++k )
     {
         const auto it = atOfKey.find( regs[k].key );
-        if( ( regs[k].kind == "complexity" || regs[k].kind == "tangle" ) && it != atOfKey.end() && it->second != NodeId( -1 ) )
+        if( ( regs[k].kind == "complexity" || regs[k].kind == tangle_kind::kName ) && it != atOfKey.end() && it->second != NodeId( -1 ) )
         {
             order.emplace_back( k, it->second );
         }
@@ -15865,120 +15243,6 @@ inline void appendRepeatedDecisionFixes( std::vector<Regression>& regs, const In
         {
             regs[k].fix += regs[k].fix.empty() ? fix : "; " + fix;
         }
-    }
-}
-
-// The rows, appended to `regs`. `origin` is computeDelta's own (existed, moved, the locator), so a tangle row's origin= reads exactly
-// as every other per-symbol kind's. Also the tangle credits (`improved`) and, with a `bestSince` source, the D4 facet on the rows
-// (appendTangleRatchet, its disclosure in `ratchet`).
-// Judged only when the kind is selected and against a floor that recorded the tangle inputs — an older sidecar or blob has none, and
-// reading every function as new would bury the answer in rows that are not about this change.
-// QD-RATCHET-BASE — a score moves only when the code does. Both sides are scored by ONE rule: against a floor recorded without the
-// block facts (an older sidecar or blob: tangleCapKnown false) the head's inputs are taken without them too. And a function whose body
-// is the very body the floor recorded (QD-RENAME-IDENTITY's identity, one definition on each side) is not judged at all: whatever
-// moved its reading was the measurement, not the code, so it earns no row and no credit.
-inline bool tangleBodyUnchanged( const Snapshot& base, std::uint64_t key, const TangleNow& now, const std::vector<std::uint64_t>& nowBody ) noexcept
-{
-    if( now.defs != 1 || now.at >= nowBody.size() || nowBody[ now.at ] == 0 )
-    {
-        return false;
-    }
-    const auto defs = base.defsBySym.find( key );
-    const auto cid  = base.bodyCidBySym.find( key );
-    return defs != base.defsBySym.end() && defs->second == 1 && cid != base.bodyCidBySym.end() && cid->second == nowBody[ now.at ];
-}
-
-// The two sides of a key's compare, scored by one rule (QD-RATCHET-BASE): uncapped both when the floor has no block facts.
-struct TangleSides
-{
-    TangleInputs  was, now;
-    std::uint32_t was10 = 0, now10 = 0;
-};
-inline TangleSides tangleSidesOf( const Snapshot& base, std::uint64_t key, const TangleInputs& head )
-{
-    TangleSides out{ tangleBaseInputs( base, key ), head };
-    if( !base.tangleCapKnown )
-    {
-        out.was = tangleWithoutCap( out.was );
-        out.now = tangleWithoutCap( out.now );
-    }
-    out.was10 = tangleScore10( out.was );
-    out.now10 = tangleScore10( out.now );
-    return out;
-}
-// Whether a key is judged at all: not when no row and no credit can come of it (under the bar now and new or under it then), not test
-// code (filter.h isTestSymbol: a test path — test/, tests/, __tests__/, test_*, *_test.*, … — or an in-file test scope; TANGLE-RULE F5:
-// the labelled census's test-harness mains and integration helpers were its false class; bench/ is not test code), and not the body
-// the floor recorded (`nowBody`: the head's body identity per node, MoveIdentities::body).
-inline bool tangleJudged( const IngestResult& ing, const Snapshot& base, std::uint64_t key, const TangleNow& now, const TangleSides& sides, bool isNew,
-                          const std::vector<std::uint64_t>& nowBody )
-{
-    if( sides.now10 < kTangleBar10 && ( isNew || sides.was10 < kTangleBar10 ) )
-    {
-        return false;
-    }
-    if( isTestSymbol( ing, now.at ) )
-    {
-        return false;
-    }
-    return isNew || !tangleBodyUnchanged( base, key, now, nowBody );
-}
-
-inline void appendTangleRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, std::string_view root,
-                              const KindScope& scope, const BestSinceSource& bestSince, std::vector<Improvement>& improved, DeltaNotes::Ratchet& ratchet )
-{
-    PROFILE_SCOPE_DESCRIBE( "qd delta: appendTangleRows" );
-    const Snapshot&                   base    = origin.base();
-    const std::vector<std::uint64_t>& nowBody = origin.moveIds().body;
-    if( !kindSelected( scope.kinds, "tangle" ) || !base.tangleKnown )
-    {
-        return;
-    }
-    const gtl::btree_map<std::uint64_t, TangleNow> nowByKey = tangleNowByKey( ing, g, origin.keys(), base.tangleCapKnown );
-    TangleDetailReader                             detailOf{ ing };
-    gtl::btree_map<std::uint64_t, std::size_t>     rowOfKey;     // the row this pass emitted for a key (the ratchet adds its facet there)
-    std::vector<std::pair<std::uint64_t, const TangleNow*>> rowed;   // the rows on functions that existed at the baseline (D4 reads their history)
-    for( const auto& [ key, best ] : nowByKey )
-    {
-        const bool        isNew = !origin.existed( key );
-        const TangleSides sides = tangleSidesOf( base, key, best.in );
-        if( !tangleJudged( ing, base, key, best, sides, isNew, nowBody ) )
-        {
-            continue;
-        }
-        const auto& [ was, now, was10, now10 ] = sides;
-        if( !isNew && tangleCredited( was, now ) )
-        {
-            improved.push_back( improvementAt( "tangle", g.canonId[ best.at ], was10, now10, ing, best.at, root ) );
-        }
-        if( now10 < kTangleBar10 )
-        {
-            continue;   // under the bar now: no row, whatever it was
-        }
-        const TangleRise  rise  = tangleRise( was, now );
-        const TangleCause cause = tangleCauseOf( isNew, was10, now10, rise );
-        if( cause == TangleCause::None )
-        {
-            continue;   // already over the bar and nothing rose: the change did not make it so
-        }
-        const bool              moved  = isNew && origin.isMoved( best.at );
-        const TangleGateCall    gate   = tangleGateOf( cause, moved, ing.symbols[ best.at ].lang );
-        const TangleDetailFacts detail = detailOf.of( ing.symbols[ best.at ] );
-        Regression r{ "tangle", g.canonId[ best.at ], isNew ? 0u : was10, now10, key, /*isMinor=*/!gate.gates, {}, isNew, moved };
-        r.why    = tangleWhy( was, now, isNew ) + gate.minorWhy;
-        r.fix    = tangleFix( cause == TangleCause::Grew ? tangleGrowth( was, now ) : rise, isNew, now, detail );
-        r.locals = tangleLocals( detail );
-        rowOfKey[ key ] = regs.size();
-        regs.push_back( std::move( r ) );
-        origin.stamp( regs, best.at );
-        if( !isNew )
-        {
-            rowed.emplace_back( key, &best );
-        }
-    }
-    if( bestSince && !rowed.empty() )
-    {
-        appendTangleRatchet( regs, ing, rowed, rowOfKey, root, bestSince, ratchet );
     }
 }
 
@@ -16213,7 +15477,10 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     perSymbolKind( kMaterialityBars[1], newSymbolCeiling( kLocBar ), base.locBySym,    [ & ]( NodeId i ){ return nowCodeLoc[i]; } );
     perSymbolKind( kMaterialityBars[2], 0,                           base.nestBySym,   [ & ]( NodeId i ){ return std::uint32_t( ing.symbols[i].maxNest ); } );
     perSymbolKind( kMaterialityBars[3], 0,                           base.paramsBySym, [ & ]( NodeId i ){ return std::uint32_t( ing.symbols[i].params ); } );
-    appendTangleRows( regs, ing, g, origin, root, scope, sources.bestSince, notes.improved, notes.ratchet );   // QD-TANGLE
+    if( kindSelected( scope.kinds, tangle_kind::kName ) )
+    {
+        tangle_kind::judge( ing, g, origin, root, sources.bestSince, notes.improved, notes.ratchet, regs );   // QD-TANGLE (qdkind_tangle.h)
+    }
     appendRepeatedDecisionFixes( regs, ing, keyByNode );   // QD-REPEATED-DECISION: fix= on the complexity and tangle rows above
 
     // PERF (P5W2) — the working-tree clone pass is the dominant --quality-delta cost: on a large private C++ corpus the
@@ -16396,12 +15663,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
         reportNewClones( blockClones, std::vector<CloneIdiomVerdict>( blockClones.size() ) );
     }
 
-    if( kindSelected( scope.kinds, "dead-code" ) )   // qd-memory-degrade: the pass and its four evidence structures, only for its kind
+    if( kindSelected( scope.kinds, deadcode_kind::kName ) )   // qd-memory-degrade: the pass and its four evidence structures, only for its kind
     {
-        const std::size_t deadFrom = regs.size();
-        appendDeadCodeRows( regs, ing, g, origin, facts.macroIds( ing ), facts.deadEvidence( ing ), notes.dead );
-        contentMoves.markMovedDeadRows( regs, deadFrom );   // QD-RENAME-IDENTITY
-        markRenamedDeadRows( regs, deadFrom, base.renamedKeys );   // QD-GIT-RENAME-HEAL: the same reading for a file rename git recorded
+        deadcode_kind::judge( ing, g, origin, facts, notes.dead, regs );   // qdkind_deadcode.h: the rows, then the moved/renamed marks on them
     }
 
     // api-surface (contract drift) — B10.2e TIERED into two shapes on the PUBLIC/exported surface:
@@ -16625,9 +15889,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     {
         coupling_kind::judge( ing, base, facts, regs, notes.coupling, scope.kinds == kindBit( coupling_kind::kName ) );   // the fourteenth kind (qdkind_coupling.h); alone: every finding a row
     }
-    if( kindSelected( scope.kinds, "super-linear" ) )
+    if( kindSelected( scope.kinds, superlinear_kind::kName ) )
     {
-        appendSuperLinearRows( regs, ing, g, origin, root );   // the fifteenth kind (see its doc)
+        superlinear_kind::judge( ing, g, origin, root, regs );   // the fifteenth kind (qdkind_superlinear.h)
     }
     if( kindSelected( scope.kinds, perfshape_kind::kName ) )
     {

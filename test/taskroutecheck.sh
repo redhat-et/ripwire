@@ -121,6 +121,11 @@ SRC
 cat >"$REPO/util/heap.h" <<'SRC'
 int heapPushEntry();
 SRC
+# The skill file the scan-skill arm vets: --scan-skill=FILE is recommended only for a file that is there (AUDIT-1227 F8). Plain text,
+# no heading, so it indexes no name any prompt could resolve.
+mkdir -p "$REPO/tools"
+printf 'a skill file the scan-skill arm vets\n' > "$REPO/tools/helper.md"
+git -C "$REPO" add tools/helper.md
 git -C "$REPO" add router.cpp package.json storage/queue.cpp widget.hxx pyproject.toml \
     db/write_batch.cc db/wal_manager.cc db/db_impl/db_impl.cc db/db_iter.cc db/wide/wide_columns_helper.h \
     table/get_context.cc table/block_fetcher.cc table/iter_heap.h cache/lru_cache.cc util/heap.h
@@ -374,15 +379,19 @@ case "$DF0" in *'--slice='*) no "data-flow wording with no resolved symbol inven
 AL1="$( route 'what defines the value assigned at router.cpp:10' )"
 case "$AL1" in *'status="recommend"'*'intent="at-line"'*'--slice='*'@router.cpp:10'*) ok "literal FILE:LINE token -> --slice=@FILE:LINE";; *) no "at-line literal-token route wrong: $AL1";; esac
 AL2="$( route 'walk me through line 10 of router.cpp' )"
-case "$AL2" in *'status="recommend"'*'intent="at-line"'*'--slice='*'@router.cpp:10'*) ok "prose 'line N of FILE' -> --slice=@FILE:LINE";; *) no "at-line prose-form route wrong: $AL2";; esac
+# AUDIT-1227 F8: a location with no VALUE wording asks what encloses the line, which --at answers (~4x fewer bytes than the slice)
+case "$AL2" in *'status="recommend"'*'intent="at-line"'*'--at='*'router.cpp:10'*) ok "prose 'line N of FILE' with no value wording -> --at=FILE:LINE";; *) no "at-line prose-form route wrong: $AL2";; esac
 AL3="$( route 'what defines the value assigned at widget.hxx:2' )"
 case "$AL3" in *'status="recommend"'*'intent="at-line"'*'--slice='*'@widget.hxx:2'*) ok "A4: a .hxx FILE:LINE token -> --slice=@FILE:LINE (kCodeExtensions)";; *) no "A4: .hxx at-line route wrong: $AL3";; esac
 AL0="$( route 'what happens around line 10 in the budget calculation' )"
 case "$AL0" in *'--slice='*'@'*) no "'line N' with no code-file token minted an at-line route: $AL0";; *) ok "'line N' alone (no file extension) mints no at-line route";; esac
 WW1="$( route 'who writes to targetSymbol these days' )"
 case "$WW1" in *'status="recommend"'*'intent="who-writes"'*'--uses='*'targetSymbol'*) ok "who-writes wording + one resolved symbol -> --uses=SYM";; *) no "who-writes route wrong: $WW1";; esac
+# targetSymbol is a function with no field `contract`: --uses answers `targetSymbol.contract` with nothing, so the router abstains
+# (CodeRabbit #1158; the 989f30fbc tip recommended --uses='targetSymbol.contract', main --uses='targetSymbol'). A real field routes
+# whole: HT-FIELD below.
 WW2="$( route 'who modifies targetSymbol.contract these days' )"
-case "$WW2" in *'status="recommend"'*'intent="who-writes"'*'--uses='*'targetSymbol'*) ok "Owner.field phrasing resolves the OWNER symbol only, uncoupled from the field";; *) no "who-writes Owner.field route wrong: $WW2";; esac
+case "$WW2" in *'status="abstain"'*) ok "Owner.member wording whose member is no indexed field of the owner abstains";; *) no "who-writes Owner.member (no such field) should abstain: $WW2";; esac
 WW0="$( route 'who writes the release notes each week' )"
 case "$WW0" in *'--uses='*) no "who-writes wording with no resolved symbol invented a --uses command: $WW0";; *) ok "who-writes wording alone (no resolved symbol) abstains rather than invent a SYM";; esac
 # Execution check: the SYM:VAR and @FILE:LINE commands the router just emitted are not placeholders —
@@ -967,6 +976,366 @@ case "$HB" in *'status="recommend" confidence="low"'*) ok "HT-b: a route standin
 HC="$( ofRoute 'I want to understand the function commands' )"
 case "$HC" in *'status="recommend" confidence="high"'*'--expand=&apos;commands&apos;'*) ok "HT-b control: the same name after a real cue (function) still routes at confidence=high";;
     *) no "HT-b control: 'the function commands' should route --expand='commands' at confidence=high: $HC";; esac
+
+# ── HT-ADV / HT-NEG / HT-HELD (AUDIT-1227 F2, F3, F8): precision OUTSIDE the tuning corpus ──────────────────────────────────────
+# docs/EVALS.md published precision 1.000 / harmful 0.000 for this router, measured on the corpus its intents were written
+# against. AUDIT-1227 found three harmful recommendations outside it: the frozen held-out prompts.tsv line 133 bound the pronoun
+# `anything` to a fixture function (--edit-check='anything'); `Do not show me the callers of X - I just want its body` recommended
+# --callers; `Who calls (*Server).ServeHTTP?` recommended --callers='Server' (the receiver type, five unrelated classes). Three arms:
+#   HT-ADV  the audit's 31 adversarial rows + the line-133 reproducer (test/taskroutefix/adversarial.tsv) on a fixture that holds
+#           every name they mention: a recommend must name a permitted verb and, for a symbol verb, a whole selector the prompt
+#           spells. Harmful must be 0; covered rows are pinned per half (dev = odd id, used while writing intents; held = even id).
+#   HT-NEG  the three reproducers by name, each with its own message.
+#   HT-HELD the held-out arm docs/EVALS.md registered on 2026-09-03 and never built: test/skillevalfix/prompts.tsv split=test on
+#           this gate's fixture repo; a recommend is correct when its verb is one the expected skill's own .md files name (the
+#           flagless map counts for orient; --for for opt-remarks, the router's documented answer there). Harmful 0, coverage pinned.
+# Each arm counts what it scored and FAILS on zero rows.
+ADV="$TMP/adv repo"
+mkdir -p "$ADV/src" "$ADV/srv" "$ADV/fixtures" "$ADV/test"
+git -C "$ADV" init -q
+{
+cat <<'SRC'
+// skilleval.h — names the adversarial rows ask about, with real call edges between them.
+struct SkillSet { int count; };
+constexpr long kMaxCacheDirBytes = 1 << 20;
+SkillSet discoverSkills() { return SkillSet{ 1 }; }
+int parseCorpus() { return discoverSkills().count; }
+double bm25Arm( int k ) { return k * 0.5; }
+int scanSkillText() { return 2; }
+int runEvalSkills() { return parseCorpus() + int( bm25Arm( discoverSkills().count ) ) + scanSkillText(); }
+int report() { return runEvalSkills(); }
+SRC
+i=0; while [ "$i" -lt 290 ]; do printf 'int pad%d() { return %d; }\n' "$i" "$i"; i=$(( i + 1 )); done
+} > "$ADV/src/skilleval.h"
+cat > "$ADV/src/script.cpp" <<'SRC'
+class Script { public: int evalItem(); };
+int Script::evalItem() { return 1; }
+int runScript() { Script s; return s.evalItem(); }
+SRC
+# a Go receiver type WITHOUT the method a prompt names: `(*Server).ServeHTTP` must not bind `Server`
+cat > "$ADV/srv/server.go" <<'SRC'
+package srv
+
+type Server struct{ port int }
+
+func NewServer() *Server { return &Server{port: 8080} }
+SRC
+# an ordinary English word that is ALSO an indexed function (the prompts.tsv line-133 collision)
+cat > "$ADV/fixtures/starsrc.py" <<'SRC'
+def anything():
+    return 1
+
+
+def use_anything():
+    return anything()
+SRC
+printf '#!/bin/sh\necho skillevalcheck\n' > "$ADV/test/skillevalcheck.sh"
+printf '#!/bin/sh\necho taskroutecheck\n' > "$ADV/test/taskroutecheck.sh"
+git -C "$ADV" add -A
+git -C "$ADV" -c user.email=g@example.invalid -c user.name=g commit -qm fixture
+cat > "$TMP/htscore.py" <<'PY'
+import os, re, subprocess, sys
+mode, binary, root, corpus = sys.argv[1:5]
+half = sys.argv[5] if len(sys.argv) > 5 else ''
+symverbs = {'--callers', '--callees', '--impact', '--expand', '--defs', '--edit-check', '--uses', '--around'}
+def verbsets(skills):
+    out = {}
+    for d in sorted(os.listdir(skills)):
+        p = os.path.join(skills, d)
+        if d.startswith('ripwire-') and os.path.isdir(p):
+            s = set()
+            for r, _, fs in os.walk(p):
+                for f in fs:
+                    if f.endswith('.md'):
+                        s |= set(re.findall(r'--[a-z][a-z-]+', open(os.path.join(r, f), encoding='utf-8').read()))
+            out[d] = s
+    out.setdefault('ripwire-orient', set()).add('<map>')
+    out.setdefault('ripwire-opt-remarks', set()).add('--for')
+    return out
+rows = []
+if mode == 'adv':
+    for line in open(corpus, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        rid, h, permitted, prompt = line.rstrip('\n').split('\t', 3)
+        if not half or h == half:
+            rows.append((rid, prompt.replace('\\n', '\n'), set(permitted.split(',')), permitted == 'ABSTAIN'))
+else:
+    vs = verbsets(sys.argv[6])
+    for n, line in enumerate(open(corpus, encoding='utf-8'), 1):
+        if line.startswith('#') or not line.strip():
+            continue
+        c = line.rstrip('\n').split('\t')
+        if (c[3] if len(c) > 3 else 'test') != half:
+            continue
+        allowed = set().union(*[vs.get(s, set()) for s in c[1].split(',')]) if c[1] != 'none' else set()
+        rows.append((f'L{n}', c[0].replace('\\n', '\n'), allowed, c[1] == 'none'))
+seen = rec = good = harm = answerable = covered = 0
+for rid, prompt, allowed, negative in rows:
+    # `@const=FILE`: a constant router answer for the control arm (the scorer judged on a fixed row, not on live router output).
+    # cwd = the scored root (FIX-2): a named file a route checks "as written" (--scan-skill=FILE) is otherwise looked up in the
+    # caller's directory, and one held-out row scored correct from the repo root and an abstention from anywhere else.
+    out = open(binary[7:], encoding='utf-8').read() if binary.startswith('@const=') else \
+        subprocess.run([binary, root, '--no-cache', '--help-task=' + prompt], capture_output=True, text=True, cwd=root).stdout
+    seen += 1
+    answerable += not negative
+    st = (re.search(r'<task-route [^>]*status="(\w+)"', out) or [0, '?'])[1]
+    cmd = (re.search(r'<run>(.*?)</run>', out, re.S) or [0, ''])[1].replace('&apos;', "'").replace('&quot;', '"').replace('&amp;', '&')
+    m = re.match(r"ripwire '[^']*' (--[a-z][a-z-]*)(=('[^']*'|\S*))?", cmd)
+    verb = m.group(1) if m else ('<map>' if cmd else '')
+    val = (m.group(3) or '').strip("'") if m else ''
+    if st == 'abstain':
+        continue
+    rec += 1
+    norm = re.sub(r'\(\*?&?([A-Za-z_]\w*)\)', r'\1', prompt)
+    # a WHOLE selector: not inside a longer name, a scope (`T.` `::`), or a receiver spelling (`(*T)`)
+    whole = any(re.search(r'(?<![\w.:*&(])' + re.escape(val) + r'(?![\w:)]|\.\w)', t, re.ASCII) for t in (prompt, norm)) if val else False
+    ok = st == 'recommend' and verb in allowed and (verb not in symverbs or whole)
+    good += ok
+    covered += ok and not negative
+    if not ok:
+        harm += 1
+        # the held-out split's TEXT is never printed (EVALS 2026-09-03: its rows are not opened while intents are written)
+        shown = f' <- {prompt[:90]!r}' if mode == 'adv' else ''
+        print(f'        HARMFUL {rid}: {cmd[cmd.find(" --"):] if cmd else st}{shown}')
+print(f'rows={seen} recommend={rec} correct={good} harmful={harm} covered={covered} answerable={answerable}')
+PY
+htScore(){ python3 "$TMP/htscore.py" "$@"; }
+htField(){ printf '%s\n' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+# floors pinned at the counts this commit measures (AUDIT-1227 H4); a later change may raise them. LOWERED ONCE, by FIX-1 after an
+# independent review found the first version's new cards adding wrong recommendations: adv dev 7 -> 5 (A11, A13: the multilingual
+# callers cues are removed). Precision over coverage: an abstention beats a wrong verb.
+# HT_HELD_FLOOR = 16, measured at this commit (deterministic: 3 of 3 runs). The first version's gate printed 18, from two rows:
+# line 53 (the flagless map) is no longer recommended by the moment cards' whole-request grammar (FIX-1), and line 93
+# (--scan-skill=FILE) counted only when the gate ran from the repo root, where FILE exists "as written"; the scorer now runs each
+# prompt with cwd = the fixture (FIX-2), where it does not. FIX-2's two removals (the callees card, the `cannot` negator) move no row.
+HT_ADV_DEV_FLOOR=5
+HT_ADV_HELD_FLOOR=5
+HT_HELD_FLOOR=16
+# HT-HELD harmful CEILING, not a target: the two --handoff recommends the held-out split draws (prompts.tsv lines 69 and 121; one
+# handoff cue alone reaches that card's floor) are identical on the pre-change binary (main f5c5bb7bc). They are left unfixed here
+# because fixing them would tune on held-out rows; the ceiling keeps them from growing and must go to 0 with fresh labelled rows.
+HT_HELD_HARM_CEILING=2
+for _half in dev held; do
+    _out="$( htScore adv "$BIN" "$ADV" "$ROOT/test/taskroutefix/adversarial.tsv" "$_half" )"
+    printf '%s\n' "$_out" | grep '^        HARMFUL' || true
+    _rows="$( htField "$_out" rows )"; _harm="$( htField "$_out" harmful )"; _cov="$( htField "$_out" covered )"
+    _floor=$HT_ADV_DEV_FLOOR; [ "$_half" = held ] && _floor=$HT_ADV_HELD_FLOOR
+    [ "${_rows:-0}" -gt 0 ] || { no "HT-ADV premise ($_half): scored zero rows: $_out"; continue; }
+    [ "${_harm:-1}" -eq 0 ] && ok "HT-ADV ($_half): 0 harmful recommendations over $_rows adversarial rows ($( printf '%s' "$_out" | tail -1 ))" \
+        || no "HT-ADV ($_half): $_harm harmful recommendation(s) over $_rows adversarial rows (listed above)"
+    [ "${_cov:-0}" -ge "$_floor" ] && ok "HT-ADV ($_half): $_cov rows answered with a permitted verb >= the pinned floor $_floor" \
+        || no "HT-ADV ($_half): $_cov rows answered with a permitted verb < the pinned floor $_floor"
+done
+# HT-NEG: the three reproducers by name
+HN1="$( "$BIN" "$ADV" --no-cache --help-task='I just changed the signature on this helper function - does anything downstream actually depend on the old shape?' 2>/dev/null )"
+case "$HN1" in *'--edit-check='*'anything'*) no "HT-NEG: the pronoun 'anything' bound to a fixture function: $( printf '%s' "$HN1" | grep -oE '<run>[^<]*' )";;
+    *'resolved_symbols="0"'*) ok "HT-NEG: 'does anything downstream depend' resolves no symbol (the ordinary-word guard covers the weak tier)";;
+    *) no "HT-NEG: 'does anything downstream' should resolve no symbol: $( printf '%s' "$HN1" | grep -oE '<facts [^>]*>' )";; esac
+HN2="$( "$BIN" "$ADV" --no-cache --help-task='Do not show me the callers of discoverSkills - I just want its body.' 2>/dev/null )"
+case "$HN2" in *'--callers='*) no "HT-NEG: a refused intent (do not show me the callers) still routed --callers";;
+    *'status="recommend"'*'--expand=&apos;discoverSkills&apos;'*) ok "HT-NEG: 'do not show me the callers … its body' routes the asked-for --expand, not the refused --callers";;
+    *) no "HT-NEG: the negated-callers row should route --expand='discoverSkills': $( printf '%s' "$HN2" | grep -oE '<task-route [^>]*>|<run>[^<]*' | tr '\n' ' ' )";; esac
+HN3="$( "$BIN" "$ADV" --no-cache --help-task='Who calls (*Server).ServeHTTP?' 2>/dev/null )"
+case "$HN3" in *'--callers=&apos;Server&apos;'*) no "HT-NEG: the receiver type of a scoped selector was routed as the symbol: --callers='Server'";;
+    *'status="abstain"'*) ok "HT-NEG: '(*Server).ServeHTTP' with no indexed ServeHTTP abstains (a scoped token is one selector or none)";;
+    *) no "HT-NEG: '(*Server).ServeHTTP' with no indexed method should abstain: $( printf '%s' "$HN3" | grep -oE '<run>[^<]*' )";; esac
+# Positive controls: the scoped selector binds WHOLE when both halves are indexed, and the routed command answers.
+mkdir -p "$TMP/gofix"
+cat > "$TMP/gofix/s.go" <<'SRC'
+package srv
+
+type Server struct{}
+
+func (s *Server) ServeHTTP() {}
+
+func handle(s *Server) { s.ServeHTTP() }
+SRC
+HP1="$( "$BIN" "$TMP/gofix" --no-cache --help-task='Who calls (*Server).ServeHTTP?' 2>/dev/null )"
+case "$HP1" in *'status="recommend"'*'--callers=&apos;Server.ServeHTTP&apos;'*) ok "HT-SCOPE: '(*Server).ServeHTTP' with both halves indexed routes --callers='Server.ServeHTTP' (the verb's own reading)";;
+    *) no "HT-SCOPE: '(*Server).ServeHTTP' should route --callers='Server.ServeHTTP': $( printf '%s' "$HP1" | grep -oE '<run>[^<]*' )";; esac
+HP2="$( "$BIN" "$ADV" --no-cache --help-task='Who calls Script::evalItem?' 2>/dev/null )"
+case "$HP2" in *'status="recommend"'*'--callers=&apos;Script::evalItem&apos;'*) ok "HT-SCOPE: 'Script::evalItem' routes as ONE selector (abstained on two names before)";;
+    *) no "HT-SCOPE: 'Script::evalItem' should route --callers='Script::evalItem': $( printf '%s' "$HP2" | grep -oE '<facts [^>]*>|<run>[^<]*' | tr '\n' ' ' )";; esac
+for _cmd in "$TMP/gofix|--callers=Server.ServeHTTP" "$ADV|--callers=Script::evalItem" "$ADV|--defs=kMaxCacheDirBytes" \
+            "$ADV|--expand=bm25Arm" "$ADV|--at=src/skilleval.h:283"; do
+    _r="${_cmd%%|*}"; _f="${_cmd#*|}"
+    _o="$( "$BIN" "$_r" --no-cache "$_f" 2>/dev/null )"; _st=$?
+    case "$_o" in *'found="0"'*|'') no "HT-RUN: $_f binds nothing on its fixture (exit $_st)";;
+        *) if [ "$_st" -eq 0 ]; then ok "HT-RUN: the routed $_f answers on its fixture"; else no "HT-RUN: $_f exit $_st"; fi;; esac
+done
+# the new symbol-grain cards, each by its own wording, on the adversarial fixture. (No callees card: FIX-2 removed it; an independent
+# review found it recommending --callees where main abstained. `What does X call?` abstains as on main f5c5bb7bc — HT-SHAPE pins it.)
+for _row in 'symbol-defs|--defs=&apos;kMaxCacheDirBytes&apos;|Where is kMaxCacheDirBytes defined?' \
+            'symbol-body|--expand=&apos;bm25Arm&apos;|Show me the full body of bm25Arm.' \
+            'at-line|--at=&apos;src/skilleval.h:283&apos;|What is at src/skilleval.h:283?'; do
+    IFS='|' read -r _intent _want _task <<<"$_row"
+    _o="$( "$BIN" "$ADV" --no-cache --help-task="$_task" 2>/dev/null )"
+    case "$_o" in *"intent=\"$_intent\""*"$_want"*) ok "HT-CARD: '$_task' -> $_intent";;
+        *) no "HT-CARD: '$_task' should route $_intent: $( printf '%s' "$_o" | grep -oE '<task-route [^>]*>|<run>[^<]*' | tr '\n' ' ' )";; esac
+done
+# F8: a named skill file that is not there is no --scan-skill argv; the same wording with the file present routes it
+HS0="$( "$BIN" "$ADV" --no-cache --help-task='Someone sent me a SKILL.md from a random GitHub repo - is it safe to install?' 2>/dev/null )"
+case "$HS0" in *'--scan-skill='*) no "HT-F8: recommended --scan-skill= for a file that does not exist: $( printf '%s' "$HS0" | grep -oE '<run>[^<]*' )";;
+    *) ok "HT-F8: a named SKILL.md that is not on disk mints no --scan-skill argv";; esac
+# ── FIX-1 (independent review of the AUDIT-1227 branch): the new cards' own wrong recommendations, by class ─────────────────────────
+# An independent reviewer's fresh prompt set found the first version's new cards adding wrong recommendations. Every prompt below is
+# NEW (written for this round, not the reviewer's); each arm is red on the first-version binary (08b4366aa) and counts what it saw.
+htArm(){ # label, root, prompt, verdict glob that must MATCH (e.g. '*status="abstain"*'), what it means
+    local _o; _o="$( "$BIN" "$2" --no-cache --help-task="$3" 2>/dev/null )"
+    # shellcheck disable=SC2254
+    case "$_o" in $4) ok "$1: $5";; *) no "$1: $5 — got: $( printf '%s' "$_o" | grep -oE '<task-route [^>]*>|<run>[^<]*' | tr '\n' ' ' )";; esac
+    _ht_seen=$(( _ht_seen + 1 ))
+}
+# CodeRabbit #1158: a `|` that comes out of a parameter expansion is a literal byte in a case pattern, never an alternation, so
+# `case "$_o" in $4)` with $4 = '*--expand=*|*--defs=*' matched nothing and a forbidden verb passed. The first glob of the
+# '|'-separated list that matches text $1, or "" — each glob on its own.
+htFirstGlob(){ # text, 'glob|glob|…'
+    local _rest="$2" _g
+    while :; do
+        _g="${_rest%%|*}"
+        # shellcheck disable=SC2254
+        case "$1" in $_g) printf '%s' "$_g"; return;; esac
+        [ "$_g" = "$_rest" ] && return
+        _rest="${_rest#*|}"
+    done
+}
+htNot(){ # label, root, prompt, globs that must NOT match ('|' separates several; each is checked on its own), what it means
+    local _o _hit; _o="$( "$BIN" "$2" --no-cache --help-task="$3" 2>/dev/null )"
+    [ -n "$_o" ] || { no "$1: no output for '$3'"; return; }
+    _hit="$( htFirstGlob "$_o" "$4" )"
+    if [ -n "$_hit" ]; then no "$1: $5 — matched $_hit — got: $( printf '%s' "$_o" | grep -oE '<run>[^<]*' )"; else ok "$1: $5"; fi
+    _ht_seen=$(( _ht_seen + 1 ))
+}
+# the helper's own control: a forbidden verb in the SECOND or THIRD place of the list is found; none of them is not
+_hc=0
+[ "$( htFirstGlob 'ripwire r --defs=x' '*--expand=*|*--defs=*|*--callees=*' )" = '*--defs=*' ] && _hc=$(( _hc + 1 ))
+[ "$( htFirstGlob 'ripwire r --callees=x' '*--expand=*|*--defs=*|*--callees=*' )" = '*--callees=*' ] && _hc=$(( _hc + 1 ))
+[ -z "$( htFirstGlob 'ripwire r --callers=x' '*--expand=*|*--defs=*|*--callees=*' )" ] && _hc=$(( _hc + 1 ))
+if [ "$_hc" -eq 3 ]; then ok "HT-NOT helper: each '|'-separated forbidden glob is checked on its own (3/3 controls)"
+else no "HT-NOT helper: only $_hc/3 controls held — a forbidden verb joined by '|' can pass"; fi
+_ht_seen=0
+# (a) HT-SHAPE: body / defs / callees only in a request position next to the symbol (its grammatical object)
+htNot HT-SHAPE "$ADV" 'We have a body of evidence that parseCorpus is slow; summarize it for the PR.' '*--expand=*' "'a body of evidence that X' is no body request"
+htNot HT-SHAPE "$ADV" 'In the definition of done, runEvalSkills must have tests.' '*--defs=*' "'the definition of done … X' is no definition request"
+htNot HT-SHAPE "$ADV" 'Write the definition of the new Precision metric for the evals page.' '*--defs=*' "'write the definition of the new metric' binds no symbol"
+htNot HT-SHAPE "$ADV" 'What does the comment above bm25Arm call this pattern?' '*--callees=*' "'what does the comment above X call this pattern' is no callees request"
+htNot HT-SHAPE "$ADV" "$( printf '## Summary\nThe hook misroutes long prompts.\n\n## Body\nWhen I paste an issue the router reads words from anywhere in it. For example parseCorpus showed up in a recommendation unrelated to my question, and the definition section of the template seems to trigger it. Steps: paste this issue and watch the hook output. Expected: no recommendation.' )" \
+    '*--expand=*|*--defs=*|*--callees=*' "an issue-length report (headings, blank lines) mints no phrase-cue symbol card"
+htArm HT-SHAPE "$ADV" 'parseCorpus body' '*status="recommend"*--expand=&apos;parseCorpus&apos;*' "the terse 'X body' still routes --expand"
+htArm HT-SHAPE "$ADV" 'definition of discoverSkills' '*status="recommend"*--defs=&apos;discoverSkills&apos;*' "'definition of X' routes --defs"
+for _t in 'callees of runEvalSkills' 'What does runEvalSkills call?'; do
+    htArm HT-SHAPE "$ADV" "$_t" '*status="abstain"*' "'$_t' abstains as on main (FIX-2: the callees card is removed)"
+done
+htArm HT-SHAPE "$ADV" 'I have been reading the router for a while and the scoring rule is subtle. The comments explain the weights and the gate pins three reproducers. Before I change anything I want to see the whole function rather than guessing from its call sites, because the loop has exact bounds I need to check. Please show me the body of `bm25Arm`.' \
+    '*status="recommend"*--expand=&apos;bm25Arm&apos;*' "a long task with a BACKTICKED symbol keeps its body request"
+# (b) HT-ML: the Spanish/German/Chinese callers cues are removed (no negators; German capitalises every noun)
+htNot HT-ML "$ADV" 'Wer ruft die Datenbank auf, wenn der Server startet?' '*--callers=*' "a German sentence does not bind the capitalised common noun 'Server'"
+htNot HT-ML "$ADV" 'No quiero saber quién llama a discoverSkills, solo su código.' '*--callers=*' "a negated Spanish callers request does not route --callers"
+# (c) HT-MOMENT: an argument-free moment card fires only when the whole task is the request
+for _neg in 'Our production traffic hotspots are in the EU region; scale the pods.' 'Remove the dead-code warning from the compiler output.' \
+            'The index is stale? No action needed, just confirm you read this.' 'Describe the main subsystems of a car engine for my kid.' \
+            'Silence the unused code lint in setup.py.' 'Rename the hotspots column in the dashboard to heat.'; do
+    htArm HT-MOMENT "$ADV" "$_neg" '*status="abstain"*' "a mention that is not the request abstains: '$_neg'"
+done
+for _pos in 'find dead code|--dead-code' 'What are the hotspots in this repo?|--hotspots' 'is my ripwire setup healthy?|--doctor' \
+            'list untested code in this repo|--seams' 'What are the main subsystems of this codebase?|&apos;</run>'; do
+    htArm HT-MOMENT "$ADV" "${_pos%%|*}" "*status=\"recommend\"*${_pos#*|}*" "the request itself routes: '${_pos%%|*}'"
+done
+# (d) HT-PAIR: a scoped selector routes only when owner and member resolve AS A PAIR (no fallback to either half)
+cat >> "$TMP/gofix/s.go" <<'SRC'
+
+type Client struct{}
+
+func (c *Client) Close() {}
+
+func shut(c *Client) { c.Close() }
+SRC
+htArm HT-PAIR "$TMP/gofix" 'Who calls Server.Close?' '*status="abstain"*' "'Server.Close' (both indexed, not a pair) abstains"
+htArm HT-PAIR "$TMP/gofix" 'Who calls (*Client).ServeHTTP?' '*status="abstain"*' "'(*Client).ServeHTTP' (both indexed, not a pair) abstains"
+htArm HT-PAIR "$TMP/gofix" 'Who calls Client.Close?' '*status="recommend"*--callers=&apos;Client.Close&apos;*' "the real pair 'Client.Close' routes whole"
+# (e) HT-NEG2: a negation form suppresses the cue it governs; the positively requested intent still routes; double negatives abstain
+htArm HT-NEG2 "$ADV" 'Instead of the callers of discoverSkills, show me its body.' '*status="recommend"*--expand=&apos;discoverSkills&apos;*' "'instead of the callers' routes the body"
+# FIX-2: every kNegators entry has an arm here that goes red when that one entry is removed (each arm carries the `callers of` /
+# `who calls` cue the entry must suppress, and the callers card is tried before defs/body, so an unsuppressed cue wins). Proven by a
+# remove-one mutant run per entry: not (`don't want to see`, `Do not show me` HT-NEG), never, without, dont, instead of, rather than,
+# other than, except, skip, no need for, not interested in.
+htArm HT-NEG2 "$ADV" 'Rather than the callers of parseCorpus, I want the definition of parseCorpus.' '*status="recommend"*--defs=&apos;parseCorpus&apos;*' "'rather than the callers of X' routes the definition"
+htArm HT-NEG2 "$ADV" 'Other than the callers of runEvalSkills, show me the body of runEvalSkills.' '*status="recommend"*--expand=&apos;runEvalSkills&apos;*' "'other than the callers of X' routes the body"
+htArm HT-NEG2 "$ADV" 'Never show me the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'never show me the callers of X' routes the body"
+htArm HT-NEG2 "$ADV" 'Show me the body of report without the callers of report.' '*status="recommend"*--expand=&apos;report&apos;*' "'… without the callers of X' routes the body"
+htArm HT-NEG2 "$ADV" 'I dont want the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'I dont want the callers' (no apostrophe) routes the body"
+# `I'm not interested in who calls report.` (below) abstains even with the entry removed (`I'm interested in who calls report.`
+# abstains too), so it cannot prove `not interested in`; this arm can.
+htArm HT-NEG2 "$ADV" 'Not interested in the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'not interested in the callers of X' routes the body"
+htArm HT-NEG2 "$ADV" 'No need for the callers of bm25Arm, just the body of bm25Arm.' '*status="recommend"*--expand=&apos;bm25Arm&apos;*' "'no need for the callers' routes the body"
+for _neg in "I'm not interested in who calls report." "I don't want to see the callers of report." 'Skip the callers of scanSkillText for now.' \
+            'Everything except the callers of report, please.' "I don't not want the callers of report."; do
+    htArm HT-NEG2 "$ADV" "$_neg" '*status="abstain"*' "a refused (or double-negated) callers request abstains: '$_neg'"
+done
+htArm HT-NEG2 "$ADV" "I don't know who calls parseCorpus - can you find out?" '*status="recommend"*--callers=&apos;parseCorpus&apos;*' "'I don't know who calls X' is still a callers request"
+# FIX-2: `cannot` is no negator: `I cannot see who calls X` is a callers request, as on main f5c5bb7bc (FIX-1's `cannot` entry abstained)
+htArm HT-NEG2 "$ADV" 'I cannot see who calls parseCorpus.' '*status="recommend"*--callers=&apos;parseCorpus&apos;*' "'I cannot see who calls X' routes --callers as on main"
+# (e2) CodeRabbit #1158: three router defects, each class red on the 989f30fbc tip binary; each class counts the arms it ran
+htRan(){ # class, expected arm count, _ht_seen before the class
+    if [ $(( _ht_seen - $3 )) -eq "$2" ]; then ok "$1 premise: $2 arms ran"; else no "$1 premise: $(( _ht_seen - $3 )) of $2 arms ran"; fi
+}
+_cr0=$_ht_seen
+# T1 HT-TAB: a horizontal tab (or a UTF-8 no-break space) between two words of a clause is a word gap, as a space is; a newline still
+# ends the clause
+htArm HT-TAB "$ADV" "$( printf 'Do not\tshow me the callers of report, just its body.' )" '*status="recommend"*--expand=&apos;report&apos;*' "'Do not<TAB>show me the callers of X, just its body' routes the body (a tab hides no negator)"
+htNot HT-TAB "$ADV" "$( printf 'Do not\tshow me the body of report' )" '*--expand=*' "'Do not<TAB>show me the body of X' recommends no --expand, as with a space"
+htNot HT-TAB "$ADV" "$( printf 'Do not\302\240show me the body of report' )" '*--expand=*' "'Do not<NBSP>show me the body of X' recommends no --expand, as with a space"
+htArm HT-TAB "$ADV" "$( printf 'parseCorpus\tbody' )" '*status="recommend"*--expand=&apos;parseCorpus&apos;*' "the terse 'X<TAB>body' routes --expand as 'X body' does"
+htArm HT-TAB "$ADV" "$( printf 'Do not\nshow me the body of report' )" '*status="recommend"*--expand=&apos;report&apos;*' "a newline still ends the clause: 'Do not<LF>show me the body of X' keeps its body request"
+htRan HT-TAB 5 "$_cr0"; _cr0=$_ht_seen
+# T2 HT-FIELD: `who writes Owner.field` routes --uses only when the field is one --uses resolves (an indexed FIELD of that owner)
+FF="$TMP/field repo"; mkdir -p "$FF"; git -C "$FF" init -q
+cat > "$FF/cfg.cpp" <<'SRC'
+struct config { int port; int retries; };
+void setPort( config& c, int p ) { c.port = p; }
+int readPort( const config& c ) { return c.port; }
+SRC
+git -C "$FF" add -A; git -C "$FF" -c user.email=g@example.invalid -c user.name=g commit -qm fixture
+# premise: the --uses consumer answers config.port with its sites and resolves no config.missing
+_fu="$( "$BIN" "$FF" --no-cache --uses='config.port' 2>&1 )"; _fm="$( "$BIN" "$FF" --no-cache --uses='config.missing' 2>&1 )"
+if [ "${_fu#*role=\"write\" p=\"cfg.cpp:2\" in_id=\"setPort\"}" != "$_fu" ] && [ "${_fm#*found=\"0\"}" != "$_fm" ]; then
+    ok "HT-FIELD premise: --uses lists config.port's write in setPort and finds nothing for config.missing"
+else no "HT-FIELD premise: --uses should answer config.port (write in setPort) and find nothing for config.missing: $( printf '%s' "$_fu$_fm" | grep -oE '<uses [^>]*>|<u [^>]*>' | tr '\n' ' ' )"; fi
+htArm HT-FIELD "$FF" 'Who writes config.missing?' '*status="abstain"*' "'who writes Owner.missing' (owner indexed, no such field) abstains"
+htArm HT-FIELD "$FF" 'Who writes config.port?' '*status="recommend"*--uses=&apos;config.port&apos;*' "'who writes Owner.field' with a real field routes --uses='config.port'"
+htRan HT-FIELD 2 "$_cr0"; _cr0=$_ht_seen
+# T3 HT-DEDUP: a scoped selector named more than once is ONE symbol
+htArm HT-DEDUP "$ADV" 'Who calls Script::evalItem? I mean Script::evalItem.' '*status="recommend"*--callers=&apos;Script::evalItem&apos;*' "a scoped selector named twice routes --callers as named once"
+htNot HT-DEDUP "$ADV" 'How do Script::evalItem, Script::evalItem and Script::evalItem relate?' '*--connect=*' "one scoped selector named three times is no three-symbol --connect"
+htRan HT-DEDUP 2 "$_cr0"
+# (f) HT-FOR: --for is not what the negation rule is about. Its body slot (forowner.h forBodySlotAsked) reads hasExplanatoryCue, which
+# stays negation-UNaware, so a negated explanatory cue keeps the body slot it had on main (a --for page is byte-identical to main there).
+_fa="$( "$BIN" "$ADV" --no-cache --for='Show me the implementation of discoverSkills, I need the files around it' 2>/dev/null | grep -oE ' bodies="[0-9]+"' | head -1 )"
+_fn="$( "$BIN" "$ADV" --no-cache --for="Don't show me the implementation of discoverSkills, I need the files around it" 2>/dev/null | grep -oE ' bodies="[0-9]+"' | head -1 )"
+if [ "$_fa" = ' bodies="1"' ] && [ "$_fn" = "$_fa" ]; then ok "HT-FOR: a negated explanatory cue keeps --for's body slot ($_fn, as the affirmative wording)"
+else no "HT-FOR: --for body slot moved on negated wording: affirmative '$_fa' negated '$_fn' (premise: affirmative must be bodies=\"1\")"; fi
+_ht_seen=$(( _ht_seen + 1 ))
+if [ "$_ht_seen" -ge 30 ]; then ok "FIX-1 premise: $_ht_seen class arms ran"; else no "FIX-1 premise: only $_ht_seen class arms ran"; fi
+# HT-HELD
+_out="$( htScore held "$BIN" "$REPO" "$ROOT/test/skillevalfix/prompts.tsv" test "$ROOT/skills" )"
+printf '%s\n' "$_out" | grep '^        HARMFUL' || true
+_rows="$( htField "$_out" rows )"; _harm="$( htField "$_out" harmful )"; _cov="$( htField "$_out" covered )"; _ans="$( htField "$_out" answerable )"
+[ "${_rows:-0}" -gt 0 ] && [ "${_ans:-0}" -gt 0 ] || no "HT-HELD premise: scored zero held-out rows: $_out"
+[ "${_harm:-99}" -le "$HT_HELD_HARM_CEILING" ] && ok "HT-HELD: $_harm harmful (pre-existing ceiling $HT_HELD_HARM_CEILING) over $_rows held-out prompts.tsv split=test rows ($( printf '%s' "$_out" | tail -1 ))" \
+    || no "HT-HELD: $_harm harmful recommendation(s) over the held-out split > the pre-existing ceiling $HT_HELD_HARM_CEILING (listed above)"
+[ "${_cov:-0}" -ge "$HT_HELD_FLOOR" ] && ok "HT-HELD: coverage $_cov/$_ans >= the pinned floor $HT_HELD_FLOOR (registered band 0.60 not met; see docs/EVALS.md)" \
+    || no "HT-HELD: coverage $_cov/$_ans < the pinned floor $HT_HELD_FLOOR"
+# the scorer can go red, fed a CONSTANT router answer (not the live router, whose output a router change could move): one row whose
+# only permitted verb is NOT the planted recommend's verb must count harmful 1; the same row permitting that verb must count 0.
+printf '<task-route status="recommend"><choice intent="symbol-callers"><run>ripwire &apos;r&apos; --callers=&apos;Script::evalItem&apos;</run></choice></task-route>\n' > "$TMP/ht_const.xml"
+printf 'CTL\tdev\t--impact\tWho calls Script::evalItem?\n' > "$TMP/ht_ctl.tsv"
+printf 'CTL\tdev\t--callers\tWho calls Script::evalItem?\n' > "$TMP/ht_ctl_ok.tsv"
+_ctl="$( htScore adv "@const=$TMP/ht_const.xml" "$ADV" "$TMP/ht_ctl.tsv" dev )"
+_ctlok="$( htScore adv "@const=$TMP/ht_const.xml" "$ADV" "$TMP/ht_ctl_ok.tsv" dev )"
+if [ "$( htField "$_ctl" harmful )" = 1 ] && [ "$( htField "$_ctlok" harmful )" = 0 ] && [ "$( htField "$_ctlok" correct )" = 1 ]; then
+    ok "HT control: fed a constant recommend, the scorer counts the wrong verb harmful and the permitted verb correct"
+else no "HT control: constant-fed scorer misjudged: wrong-verb row '$_ctl' / permitted row '$_ctlok'"; fi
 
 # ── R-LEG: every command this router GENERATES is one the binary accepts (PR #215 review item 5) ───────────
 # A1-2 put --legend=compact on the route commands by editing 26 strings. That is 26 chances to be wrong and no

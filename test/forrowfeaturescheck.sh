@@ -208,6 +208,24 @@ run joff "" . --no-cache --json "--for=$TASK"
 run jon "RIPWIRE_ROW_FEATURES=$TMP/json.tsv" . --no-cache --json "--for=$TASK"
 n="$( seen jon "$NOTDUMPED" )"
 if same2 joff jon && [ "$n" -ge 1 ] && [ ! -e "$TMP/json.tsv" ]; then ok "(j) --json: stdout + rc unchanged, $n notice(s), nothing written"; else no "(j) the --json posture ($n notices)"; fi
+rejected(){
+    if same2 off "$1" && [ "$( seen "$1" 'could not write the file' )" -ge 1 ] && { [ "$#" = 1 ] || cmp -s "$2" "$TMP/$1.tsv"; };
+    then ok "$1: write rejected"; else no "$1: expected rejection without changes"; fi
+}
+# The version and width match, but the column names do not.
+printf '# ripwire.row_features/v1 columns=47\ntask\tpath\n' >"$TMP/oldhdr.orig" || exit 2
+cp "$TMP/oldhdr.orig" "$TMP/oldhdr.tsv" || exit 2
+run oldhdr "RIPWIRE_ROW_FEATURES=$TMP/oldhdr.tsv" . --no-cache "--for=$TASK"
+rejected oldhdr "$TMP/oldhdr.orig"
+cp "$TSV" "$TMP/writeonly.tsv" && chmod 200 "$TMP/writeonly.tsv" || exit 2
+if [ ! -r "$TMP/writeonly.tsv" ] && [ -w "$TMP/writeonly.tsv" ]; then
+    run writeonly "RIPWIRE_ROW_FEATURES=$TMP/writeonly.tsv" . --no-cache "--for=$TASK"
+    chmod 600 "$TMP/writeonly.tsv" && rejected writeonly "$TSV" || no "writeonly: cannot restore permissions"
+fi
+if mkfifo "$TMP/rows.fifo" 2>/dev/null; then
+    perl -e 'alarm 5; exec @ARGV' env "RIPWIRE_ROW_FEATURES=$TMP/rows.fifo" "$BIN" . --no-cache "--for=$TASK" >"$TMP/fifo.out" 2>"$TMP/fifo.err"; echo $? >"$TMP/fifo.rc"
+    rejected fifo
+fi
 # every switch forFileSymsWanted (src/verbs_for.h) ORs in; RIPWIRE_NO_DECL_TWIN is main's DECL-TWIN (a binary without it ignores it)
 SW='RIPWIRE_NO_FILE_SYMS=1 RIPWIRE_NO_ONE_SIDE_REACH=1 RIPWIRE_NO_SIBLING_DEMOTE=1 RIPWIRE_NO_DECL_TWIN=1'
 env $SW "$BIN" . --no-cache "--for=$TASK" >"$TMP/swoff.out" 2>"$TMP/swoff.err"; echo $? >"$TMP/swoff.rc"
